@@ -10,7 +10,7 @@ pub const ENTORNO_ITEM_MENU_HEIGHT: f32 = 76.0;
 const MENU_MARGIN: f32 = 8.0;
 const SUBMENU_GAP: f32 = 4.0;
 const ENTORNO_SWITCHER_HEIGHT: f32 = 72.0;
-const ENTORNO_ITEM_HEIGHT: f32 = 36.0;
+pub const ENTORNO_ITEM_HEIGHT: f32 = 36.0;
 const ENTORNO_MENU_CHROME: f32 = 42.0;
 
 #[derive(Debug, Clone, Copy)]
@@ -86,6 +86,50 @@ pub fn entorno_item_menu_origin(
         window_width,
         window_height,
     )
+}
+
+pub fn capped_entorno_menu_height(
+    entorno_count: usize,
+    creating: bool,
+    has_error: bool,
+    editing: bool,
+    edit_error: bool,
+    sidebar: &Sidebar,
+) -> f32 {
+    let uncapped = entorno_menu_height(entorno_count, creating, has_error, editing, edit_error);
+    uncapped.min(entorno_menu_max_height(sidebar))
+}
+
+pub fn entorno_menu_list_height(
+    entorno_count: usize,
+    creating: bool,
+    has_error: bool,
+    editing: bool,
+    edit_error: bool,
+    sidebar: &Sidebar,
+) -> f32 {
+    let natural = entorno_count.max(1) as f32 * ENTORNO_ITEM_HEIGHT;
+    let chrome = entorno_menu_height(entorno_count, creating, has_error, editing, edit_error) - natural;
+    let available = capped_entorno_menu_height(
+        entorno_count,
+        creating,
+        has_error,
+        editing,
+        edit_error,
+        sidebar,
+    ) - chrome;
+
+    natural.min(available.max(ENTORNO_ITEM_HEIGHT))
+}
+
+fn entorno_menu_max_height(sidebar: &Sidebar) -> f32 {
+    let reserved = if sidebar.position.is_vertical_bar() {
+        ENTORNO_SWITCHER_HEIGHT
+    } else {
+        sidebar.visible_size()
+    };
+
+    (sidebar.window_height - reserved - MENU_MARGIN * 2.0).max(120.0)
 }
 
 pub fn entorno_menu_origin(sidebar: &Sidebar, menu_height: f32) -> (f32, f32) {
@@ -167,6 +211,20 @@ mod tests {
 
         assert_eq!(x, MENU_MARGIN);
         assert!(y + height <= sidebar.window_height - ENTORNO_SWITCHER_HEIGHT);
+        assert!(y >= MENU_MARGIN);
+    }
+
+    #[test]
+    fn caps_entorno_menu_height_when_there_are_many_entornos() {
+        let sidebar = Sidebar::default();
+        let uncapped = entorno_menu_height(24, false, false, false, false);
+        let capped = capped_entorno_menu_height(24, false, false, false, false, &sidebar);
+        let (_, y) = entorno_menu_origin(&sidebar, capped);
+
+        assert!(uncapped > sidebar.window_height);
+        assert!(capped < uncapped);
+        assert!(capped <= sidebar.window_height - ENTORNO_SWITCHER_HEIGHT - MENU_MARGIN * 2.0);
+        assert!(y + capped <= sidebar.window_height - ENTORNO_SWITCHER_HEIGHT);
         assert!(y >= MENU_MARGIN);
     }
 }

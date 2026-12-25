@@ -44,7 +44,7 @@ impl Workspace {
         if self
             .entornos
             .iter()
-            .any(|entorno| entorno.name().eq_ignore_ascii_case(name))
+            .any(|entorno| names_match(entorno.name(), name))
         {
             return Err(CreateEntornoError::DuplicateName);
         }
@@ -68,7 +68,7 @@ impl Workspace {
         if self
             .entornos
             .iter()
-            .any(|entorno| entorno.id() != id && entorno.name().eq_ignore_ascii_case(name))
+            .any(|entorno| entorno.id() != id && names_match(entorno.name(), name))
         {
             return Err(CreateEntornoError::DuplicateName);
         }
@@ -131,7 +131,7 @@ impl Workspace {
         }
 
         if self.proyectos.iter().any(|proyecto| {
-            proyecto.entorno_id() == entorno_id && proyecto.name().eq_ignore_ascii_case(name)
+            proyecto.entorno_id() == entorno_id && names_match(proyecto.name(), name)
         }) {
             return Err(CreateProyectoError::DuplicateName);
         }
@@ -163,7 +163,7 @@ impl Workspace {
         if self.proyectos.iter().any(|proyecto| {
             proyecto.id() != id
                 && proyecto.entorno_id() == entorno_id
-                && proyecto.name().eq_ignore_ascii_case(name)
+                && names_match(proyecto.name(), name)
         }) {
             return Err(CreateProyectoError::DuplicateName);
         }
@@ -289,4 +289,8 @@ impl Workspace {
             next_tarea_id,
         }
     }
+}
+
+fn names_match(left: &str, right: &str) -> bool {
+    left.to_lowercase() == right.to_lowercase()
 }

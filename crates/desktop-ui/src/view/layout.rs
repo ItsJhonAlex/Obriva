@@ -6,8 +6,8 @@ use iced::{mouse, Background, Border, Color, Element, Fill, Length};
 use taskflow_core::{Entorno, EntornoId, Proyecto, ProyectoId, Tarea, TareaId};
 
 use crate::menu::{
-    entorno_menu_height, entorno_menu_origin, ContextMenu, ENTORNO_ITEM_MENU_WIDTH,
-    ENTORNO_MENU_WIDTH, MENU_WIDTH, SUBMENU_WIDTH,
+    capped_entorno_menu_height, entorno_menu_list_height, entorno_menu_origin, ContextMenu,
+    ENTORNO_ITEM_HEIGHT, ENTORNO_ITEM_MENU_WIDTH, ENTORNO_MENU_WIDTH, MENU_WIDTH, SUBMENU_WIDTH,
 };
 use crate::sidebar::{Sidebar, SidebarPosition, DIVIDER_THICKNESS};
 use crate::Message;
@@ -27,6 +27,8 @@ pub struct EntornoPanel<'a> {
     pub edit_draft: &'a str,
     pub edit_error: Option<&'a str>,
     pub rename_input_id: &'static str,
+    pub name_input_id: &'static str,
+    pub confirm_delete: Option<(&'a str, usize)>,
 }
 
 #[derive(Clone, Copy)]
@@ -164,7 +166,16 @@ pub fn main_layout<'a>(
             ..container::Style::default()
         });
 
-    if let Some(menu) = menu {
+    if let Some((name, proyecto_count)) = entornos.confirm_delete {
+        stack![
+            shell,
+            confirm_delete_backdrop(),
+            confirm_delete_dialog(name, proyecto_count)
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into()
+    } else if let Some(menu) = menu {
         let mut layers = stack![shell, menu_backdrop()];
         layers = layers.push(menu_panel(sidebar, menu));
         if menu.lado_open {
@@ -215,7 +226,7 @@ fn sidebar_panel<'a>(
     let content: Element<'_, Message> = if sidebar.expanded {
         expanded_sidebar(sidebar, entornos, proyectos)
     } else {
-        collapsed_sidebar()
+        collapsed_sidebar(sidebar, entornos)
     };
 
     let panel = container(content)
@@ -263,8 +274,26 @@ fn expanded_sidebar<'a>(
     }
 }
 
-fn collapsed_sidebar() -> Element<'static, Message> {
-    space().width(Fill).height(Fill).into()
+fn collapsed_sidebar<'a>(sidebar: &Sidebar, entornos: EntornoPanel<'a>) -> Element<'a, Message> {
+    let name = entornos.current_name();
+    let initial = name.chars().next().unwrap_or('?').to_uppercase().to_string();
+    let avatar = entorno_avatar(initial);
+
+    if sidebar.position.is_vertical_bar() {
+        container(avatar)
+            .width(Fill)
+            .height(Fill)
+            .align_x(iced::Center)
+            .padding([8, 0])
+            .into()
+    } else {
+        container(avatar)
+            .width(Fill)
+            .height(Fill)
+            .align_y(iced::Center)
+            .padding([0, 8])
+            .into()
+    }
 }
 
 fn footer_divider(vertical: bool) -> Element<'static, Message> {
@@ -333,12 +362,21 @@ fn entorno_menu_backdrop<'a>() -> Element<'a, Message> {
 }
 
 fn entorno_menu<'a>(sidebar: &'a Sidebar, entornos: EntornoPanel<'a>) -> Element<'a, Message> {
-    let height = entorno_menu_height(
+    let height = capped_entorno_menu_height(
         entornos.entornos.len(),
         entornos.creating,
         entornos.error.is_some(),
         entornos.editing.is_some(),
         entornos.edit_error.is_some(),
+        sidebar,
+    );
+    let list_height = entorno_menu_list_height(
+        entornos.entornos.len(),
+        entornos.creating,
+        entornos.error.is_some(),
+        entornos.editing.is_some(),
+        entornos.edit_error.is_some(),
+        sidebar,
     );
     let (x, y) = entorno_menu_origin(sidebar, height);
 
@@ -357,7 +395,15 @@ fn entorno_menu<'a>(sidebar: &'a Sidebar, entornos: EntornoPanel<'a>) -> Element
                 items = items.push(text(error).size(12).color(DANGER));
             }
         }
-        items.into()
+        let natural = entornos.entornos.len() as f32 * ENTORNO_ITEM_HEIGHT;
+        if natural > list_height {
+            scrollable(items)
+                .height(Length::Fixed(list_height))
+                .width(Fill)
+                .into()
+        } else {
+            items.into()
+        }
     };
 
     let mut content = column![
@@ -500,9 +546,64 @@ fn proyecto_item_menu_backdrop<'a>() -> Element<'a, Message> {
         .into()
 }
 
+fn confirm_delete_backdrop<'a>() -> Element<'a, Message> {
+    mouse_area(space().width(Fill).height(Fill))
+        .on_press(Message::CancelDeleteEntorno)
+        .on_right_press(Message::CancelDeleteEntorno)
+        .into()
+}
+
+fn confirm_delete_dialog(name: &str, proyecto_count: usize) -> Element<'_, Message> {
+    let detail = match proyecto_count {
+        0 => format!("Se eliminará el entorno {name}."),
+        1 => format!("Se eliminará el entorno {name} y su proyecto."),
+        count => format!("Se eliminará el entorno {name} y sus {count} proyectos."),
+    };
+
+    container(
+        container(
+            column![
+                text("Eliminar entorno").size(16).color(TEXT),
+                text(detail).size(13).color(MUTED),
+                row![
+                    button(text("Cancelar").size(13).color(TEXT))
+                        .padding([7, 12])
+                        .on_press(Message::CancelDeleteEntorno)
+                        .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+                    button(text("Eliminar").size(13).color(DANGER))
+                        .padding([7, 12])
+                        .on_press(Message::ConfirmDeleteEntorno)
+                        .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12)
+            .width(Fill),
+        )
+        .width(Length::Fixed(320.0))
+        .padding(16)
+        .style(|_| container::Style {
+            background: Some(MENU_BG.into()),
+            text_color: Some(TEXT),
+            border: Border {
+                color: MENU_BORDER,
+                width: 1.0,
+                radius: 8.0.into(),
+            },
+            ..container::Style::default()
+        }),
+    )
+    .width(Fill)
+    .height(Fill)
+    .center_x(Fill)
+    .center_y(Fill)
+    .into()
+}
+
 fn create_entorno_form<'a>(entornos: EntornoPanel<'a>) -> Element<'a, Message> {
     let mut form = column![
         text_input("Nombre del entorno", entornos.draft_name)
+            .id(entornos.name_input_id)
             .on_input(Message::EntornoNameChanged)
             .on_submit(Message::CreateEntorno)
             .padding(8)

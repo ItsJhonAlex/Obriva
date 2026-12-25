@@ -2,7 +2,7 @@ use std::fmt;
 
 pub const MIN_SIZE: f32 = 168.0;
 pub const DEFAULT_SIZE: f32 = 260.0;
-pub const COLLAPSED_SIZE: f32 = 14.0;
+pub const COLLAPSED_SIZE: f32 = 40.0;
 pub const DIVIDER_THICKNESS: f32 = 6.0;
 pub const CONTENT_MIN_SIZE: f32 = 220.0;
 pub const DEFAULT_WINDOW_WIDTH: f32 = 1024.0;
@@ -218,6 +218,14 @@ mod tests {
         sidebar.drag_to(2000.0, 0.0);
         let max = DEFAULT_WINDOW_WIDTH - CONTENT_MIN_SIZE - DIVIDER_THICKNESS;
         assert_eq!(sidebar.visible_size(), max);
+    }
+
+    #[test]
+    fn collapsed_sidebar_is_wide_enough_for_an_initial() {
+        let mut sidebar = Sidebar::default();
+        sidebar.toggle();
+
+        assert!(sidebar.visible_size() >= 32.0);
     }
 
     #[test]

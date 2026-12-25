@@ -56,6 +56,21 @@ mod tests {
     }
 
     #[test]
+    fn rejects_duplicate_entorno_names_ignoring_unicode_case() {
+        let mut workspace = Workspace::new();
+        workspace
+            .create_entorno("Área")
+            .expect("first entorno should be created");
+
+        let error = workspace
+            .create_entorno("área")
+            .expect_err("unicode case-insensitive duplicates must be rejected");
+
+        assert_eq!(error, CreateEntornoError::DuplicateName);
+        assert_eq!(workspace.entornos().len(), 1);
+    }
+
+    #[test]
     fn assigns_incremental_ids() {
         let mut workspace = Workspace::new();
 
@@ -119,6 +134,32 @@ mod tests {
     }
 
     #[test]
+    fn allows_renaming_an_entorno_to_the_same_name_with_different_unicode_case() {
+        let mut workspace = Workspace::new();
+        let id = workspace.create_entorno("Área").unwrap();
+
+        workspace
+            .rename_entorno(id, "área")
+            .expect("same entorno can change unicode casing");
+
+        assert_eq!(workspace.entorno(id).unwrap().name(), "área");
+    }
+
+    #[test]
+    fn rejects_duplicate_entorno_rename_ignoring_unicode_case() {
+        let mut workspace = Workspace::new();
+        workspace.create_entorno("Área").unwrap();
+        let trabajo = workspace.create_entorno("Trabajo").unwrap();
+
+        let error = workspace
+            .rename_entorno(trabajo, "área")
+            .expect_err("unicode duplicate rename must be rejected");
+
+        assert_eq!(error, CreateEntornoError::DuplicateName);
+        assert_eq!(workspace.entorno(trabajo).unwrap().name(), "Trabajo");
+    }
+
+    #[test]
     fn deletes_an_entorno() {
         let mut workspace = Workspace::new();
         let personal = workspace.create_entorno("Personal").unwrap();
@@ -175,6 +216,22 @@ mod tests {
         let error = workspace
             .create_proyecto(entorno, "casa")
             .expect_err("duplicate names in the same entorno must be rejected");
+
+        assert_eq!(error, CreateProyectoError::DuplicateName);
+        assert_eq!(workspace.proyectos_of(entorno).len(), 1);
+    }
+
+    #[test]
+    fn rejects_duplicate_proyecto_names_ignoring_unicode_case() {
+        let mut workspace = Workspace::new();
+        let entorno = workspace.create_entorno("Personal").unwrap();
+        workspace
+            .create_proyecto(entorno, "Área")
+            .expect("first proyecto should be created");
+
+        let error = workspace
+            .create_proyecto(entorno, "área")
+            .expect_err("unicode case-insensitive duplicates must be rejected");
 
         assert_eq!(error, CreateProyectoError::DuplicateName);
         assert_eq!(workspace.proyectos_of(entorno).len(), 1);
@@ -276,6 +333,34 @@ mod tests {
             .expect("same proyecto can change casing");
 
         assert_eq!(workspace.proyecto(id).unwrap().name(), "casa");
+    }
+
+    #[test]
+    fn allows_renaming_a_proyecto_to_the_same_name_with_different_unicode_case() {
+        let mut workspace = Workspace::new();
+        let entorno = workspace.create_entorno("Personal").unwrap();
+        let id = workspace.create_proyecto(entorno, "Área").unwrap();
+
+        workspace
+            .rename_proyecto(id, "área")
+            .expect("same proyecto can change unicode casing");
+
+        assert_eq!(workspace.proyecto(id).unwrap().name(), "área");
+    }
+
+    #[test]
+    fn rejects_duplicate_proyecto_rename_ignoring_unicode_case() {
+        let mut workspace = Workspace::new();
+        let entorno = workspace.create_entorno("Personal").unwrap();
+        workspace.create_proyecto(entorno, "Área").unwrap();
+        let oficina = workspace.create_proyecto(entorno, "Oficina").unwrap();
+
+        let error = workspace
+            .rename_proyecto(oficina, "área")
+            .expect_err("unicode duplicate rename must be rejected");
+
+        assert_eq!(error, CreateProyectoError::DuplicateName);
+        assert_eq!(workspace.proyecto(oficina).unwrap().name(), "Oficina");
     }
 
     #[test]

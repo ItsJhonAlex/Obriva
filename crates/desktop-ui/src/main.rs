@@ -15,6 +15,7 @@ use taskflow_core::{
     default_db_path, load, save, EntornoId, ProyectoId, TareaId, UiPrefs, Workspace,
 };
 
+const ENTORNO_NAME_ID: &str = "entorno-name";
 const ENTORNO_RENAME_ID: &str = "entorno-rename";
 const PROYECTO_NAME_ID: &str = "proyecto-name";
 const PROYECTO_RENAME_ID: &str = "proyecto-rename";
@@ -65,6 +66,8 @@ enum Message {
     EntornoRenameChanged(String),
     SaveEntornoRename,
     DeleteEntorno,
+    ConfirmDeleteEntorno,
+    CancelDeleteEntorno,
     StartCreateProyecto,
     ProyectoNameChanged(String),
     CreateProyecto,
@@ -117,6 +120,7 @@ struct TaskflowApp {
     tarea_rename_draft: String,
     tarea_rename_error: Option<String>,
     persist_error: Option<String>,
+    confirming_delete_entorno: Option<EntornoId>,
 }
 
 impl Default for TaskflowApp {
@@ -186,6 +190,7 @@ impl TaskflowApp {
             tarea_rename_draft: String::new(),
             tarea_rename_error: None,
             persist_error: persist_error.map(str::to_owned),
+            confirming_delete_entorno: None,
         }
     }
 
@@ -341,7 +346,9 @@ impl TaskflowApp {
                 self.creating_entorno = true;
                 self.entorno_error = None;
                 self.entorno_item_menu = None;
+                self.confirming_delete_entorno = None;
                 self.cancel_entorno_edit();
+                return iced::widget::operation::focus(ENTORNO_NAME_ID);
             }
             Message::CloseEntornoMenu => {
                 if self.entorno_item_menu.is_some() {
@@ -351,7 +358,9 @@ impl TaskflowApp {
                 }
             }
             Message::CloseOverlays => {
-                if self.tarea_item_menu.is_some() {
+                if self.confirming_delete_entorno.is_some() {
+                    self.confirming_delete_entorno = None;
+                } else if self.tarea_item_menu.is_some() {
                     self.tarea_item_menu = None;
                 } else if self.editing_tarea.is_some() {
                     self.cancel_tarea_edit();
@@ -413,9 +422,17 @@ impl TaskflowApp {
                 }
             }
             Message::DeleteEntorno => {
-                if let Some(menu) = self.entorno_item_menu {
-                    if self.workspace.delete_entorno(menu.id).is_ok()
-                        && self.selected_entorno == Some(menu.id)
+                if let Some(menu) = self.entorno_item_menu
+                    && self.workspace.entorno(menu.id).is_some()
+                {
+                    self.confirming_delete_entorno = Some(menu.id);
+                }
+                self.entorno_item_menu = None;
+            }
+            Message::ConfirmDeleteEntorno => {
+                if let Some(id) = self.confirming_delete_entorno {
+                    if self.workspace.delete_entorno(id).is_ok()
+                        && self.selected_entorno == Some(id)
                     {
                         self.selected_entorno =
                             self.workspace.entornos().first().map(|entorno| entorno.id());
@@ -425,11 +442,15 @@ impl TaskflowApp {
                         self.close_tarea_overlays();
                     }
                     self.sync_selected_proyecto();
-                    if self.editing_entorno == Some(menu.id) {
+                    if self.editing_entorno == Some(id) {
                         self.cancel_entorno_edit();
                     }
                 }
+                self.confirming_delete_entorno = None;
                 self.entorno_item_menu = None;
+            }
+            Message::CancelDeleteEntorno => {
+                self.confirming_delete_entorno = None;
             }
             Message::StartCreateProyecto => {
                 if self.selected_entorno.is_some() && !self.creating_proyecto {
@@ -664,6 +685,7 @@ impl TaskflowApp {
         self.creating_entorno = false;
         self.entorno_error = None;
         self.entorno_item_menu = None;
+        self.confirming_delete_entorno = None;
         self.cancel_entorno_edit();
     }
 
@@ -718,6 +740,12 @@ impl TaskflowApp {
                 edit_draft: &self.entorno_rename_draft,
                 edit_error: self.entorno_rename_error.as_deref(),
                 rename_input_id: ENTORNO_RENAME_ID,
+                name_input_id: ENTORNO_NAME_ID,
+                confirm_delete: self.confirming_delete_entorno.and_then(|id| {
+                    self.workspace.entorno(id).map(|entorno| {
+                        (entorno.name(), self.workspace.proyectos_of(id).len())
+                    })
+                }),
             },
             view::layout::ProjectPanel {
                 proyectos: self.workspace.proyectos(),
