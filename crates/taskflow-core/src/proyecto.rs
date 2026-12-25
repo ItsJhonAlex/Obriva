@@ -1,0 +1,79 @@
+use crate::entorno::EntornoId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ProyectoId(u64);
+
+impl ProyectoId {
+    pub(crate) fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proyecto {
+    id: ProyectoId,
+    entorno_id: EntornoId,
+    name: String,
+}
+
+impl Proyecto {
+    pub(crate) fn new(id: ProyectoId, entorno_id: EntornoId, name: String) -> Self {
+        Self {
+            id,
+            entorno_id,
+            name,
+        }
+    }
+
+    pub fn id(&self) -> ProyectoId {
+        self.id
+    }
+
+    pub fn entorno_id(&self) -> EntornoId {
+        self.entorno_id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn rename(&mut self, name: String) {
+        self.name = name;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreateProyectoError {
+    EmptyName,
+    DuplicateName,
+    EntornoNotFound,
+    NotFound,
+}
+
+impl CreateProyectoError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::EmptyName => "El nombre del proyecto no puede estar vacío.",
+            Self::DuplicateName => "Ya existe un proyecto con ese nombre en este entorno.",
+            Self::EntornoNotFound => "Ese entorno ya no existe.",
+            Self::NotFound => "Ese proyecto ya no existe.",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteProyectoError {
+    NotFound,
+}
+
+impl DeleteProyectoError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::NotFound => "Ese proyecto ya no existe.",
+        }
+    }
+}

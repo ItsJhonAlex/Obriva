@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/taskflow-core",
+    "crates/mcp-server",
+    "crates/desktop-ui"
+]
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
