@@ -7,6 +7,8 @@ pub const SUBMENU_HEIGHT: f32 = 148.0;
 pub const ENTORNO_MENU_WIDTH: f32 = 268.0;
 pub const ENTORNO_ITEM_MENU_WIDTH: f32 = 168.0;
 pub const ENTORNO_ITEM_MENU_HEIGHT: f32 = 76.0;
+pub const KANBAN_ITEM_MENU_WIDTH: f32 = 196.0;
+pub const KANBAN_ITEM_MENU_HEIGHT: f32 = 188.0;
 const MENU_MARGIN: f32 = 8.0;
 const SUBMENU_GAP: f32 = 4.0;
 const ENTORNO_SWITCHER_HEIGHT: f32 = 72.0;
@@ -78,7 +80,7 @@ pub fn entorno_item_menu_origin(
     window_width: f32,
     window_height: f32,
 ) -> (f32, f32) {
-    clamp_origin(
+    item_menu_origin(
         x,
         y,
         ENTORNO_ITEM_MENU_WIDTH,
@@ -86,6 +88,33 @@ pub fn entorno_item_menu_origin(
         window_width,
         window_height,
     )
+}
+
+pub fn kanban_item_menu_origin(
+    x: f32,
+    y: f32,
+    window_width: f32,
+    window_height: f32,
+) -> (f32, f32) {
+    item_menu_origin(
+        x,
+        y,
+        KANBAN_ITEM_MENU_WIDTH,
+        KANBAN_ITEM_MENU_HEIGHT,
+        window_width,
+        window_height,
+    )
+}
+
+fn item_menu_origin(
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    window_width: f32,
+    window_height: f32,
+) -> (f32, f32) {
+    clamp_origin(x, y, width, height, window_width, window_height)
 }
 
 pub fn capped_entorno_menu_height(

@@ -1,4 +1,5 @@
 use crate::entorno::EntornoId;
+use crate::tarea::TaskBoard;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProyectoId(u64);
@@ -18,14 +19,25 @@ pub struct Proyecto {
     id: ProyectoId,
     entorno_id: EntornoId,
     name: String,
+    board: TaskBoard,
 }
 
 impl Proyecto {
     pub(crate) fn new(id: ProyectoId, entorno_id: EntornoId, name: String) -> Self {
+        Self::restore(id, entorno_id, name, TaskBoard::Checklist)
+    }
+
+    pub(crate) fn restore(
+        id: ProyectoId,
+        entorno_id: EntornoId,
+        name: String,
+        board: TaskBoard,
+    ) -> Self {
         Self {
             id,
             entorno_id,
             name,
+            board,
         }
     }
 
@@ -41,8 +53,16 @@ impl Proyecto {
         &self.name
     }
 
+    pub fn board(&self) -> TaskBoard {
+        self.board
+    }
+
     pub(crate) fn rename(&mut self, name: String) {
         self.name = name;
+    }
+
+    pub(crate) fn set_board(&mut self, board: TaskBoard) {
+        self.board = board;
     }
 }
 

@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::entorno::{Entorno, EntornoId};
 use crate::proyecto::{Proyecto, ProyectoId};
-use crate::tarea::{Tarea, TareaId};
+use crate::tarea::{KanbanColumn, TaskBoard, Tarea, TareaId};
 use crate::workspace::Workspace;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -109,13 +109,14 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
 
     let mut proyectos = Vec::new();
     {
-        let mut statement =
-            connection.prepare("SELECT id, entorno_id, name FROM proyectos ORDER BY id")?;
+        let mut statement = connection
+            .prepare("SELECT id, entorno_id, name, board FROM proyectos ORDER BY id")?;
         let rows = statement.query_map([], |row| {
-            Ok(Proyecto::new(
+            Ok(Proyecto::restore(
                 ProyectoId::new(row.get::<_, i64>(0)? as u64),
                 EntornoId::new(row.get::<_, i64>(1)? as u64),
                 row.get(2)?,
+                TaskBoard::from_key(&row.get::<_, String>(3)?),
             ))
         })?;
         for row in rows {
@@ -126,13 +127,23 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
     let mut tareas = Vec::new();
     {
         let mut statement =
-            connection.prepare("SELECT id, proyecto_id, title, done FROM tareas ORDER BY id")?;
+            connection.prepare(
+                "SELECT id, proyecto_id, title, done, board, kanban_column FROM tareas ORDER BY id",
+            )?;
         let rows = statement.query_map([], |row| {
+            let board = TaskBoard::from_key(&row.get::<_, String>(4)?);
+            let column = row
+                .get::<_, Option<String>>(5)?
+                .as_deref()
+                .map(KanbanColumn::from_key)
+                .unwrap_or(KanbanColumn::Todo);
             Ok(Tarea::restore(
                 TareaId::new(row.get::<_, i64>(0)? as u64),
                 ProyectoId::new(row.get::<_, i64>(1)? as u64),
                 row.get(2)?,
+                board,
                 row.get::<_, i64>(3)? != 0,
+                column,
             ))
         })?;
         for row in rows {
@@ -188,24 +199,30 @@ fn write_app(
     }
     {
         let mut insert = transaction
-            .prepare("INSERT INTO proyectos (id, entorno_id, name) VALUES (?1, ?2, ?3)")?;
+            .prepare("INSERT INTO proyectos (id, entorno_id, name, board) VALUES (?1, ?2, ?3, ?4)")?;
         for proyecto in workspace.proyectos() {
             insert.execute((
                 proyecto.id().get() as i64,
                 proyecto.entorno_id().get() as i64,
                 proyecto.name(),
+                proyecto.board().as_key(),
             ))?;
         }
     }
     {
         let mut insert = transaction
-            .prepare("INSERT INTO tareas (id, proyecto_id, title, done) VALUES (?1, ?2, ?3, ?4)")?;
+            .prepare(
+                "INSERT INTO tareas (id, proyecto_id, title, done, board, kanban_column)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
         for tarea in workspace.tareas() {
             insert.execute((
                 tarea.id().get() as i64,
                 tarea.proyecto_id().get() as i64,
                 tarea.title(),
                 i64::from(tarea.done()),
+                tarea.board().as_key(),
+                tarea.column().map(KanbanColumn::as_key),
             ))?;
         }
     }
@@ -240,13 +257,16 @@ fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
          CREATE TABLE IF NOT EXISTS proyectos (
             id INTEGER PRIMARY KEY,
             entorno_id INTEGER NOT NULL,
-            name TEXT NOT NULL
+            name TEXT NOT NULL,
+            board TEXT NOT NULL DEFAULT 'checklist'
          );
          CREATE TABLE IF NOT EXISTS tareas (
             id INTEGER PRIMARY KEY,
             proyecto_id INTEGER NOT NULL,
             title TEXT NOT NULL,
-            done INTEGER NOT NULL
+            done INTEGER NOT NULL,
+            board TEXT NOT NULL DEFAULT 'checklist',
+            kanban_column TEXT
          );
          CREATE TABLE IF NOT EXISTS app_state (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -256,5 +276,40 @@ fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
             sidebar_expanded INTEGER NOT NULL,
             sidebar_size REAL NOT NULL
          );",
-    )
+    )?;
+    ensure_column(
+        connection,
+        "proyectos",
+        "board",
+        "TEXT NOT NULL DEFAULT 'checklist'",
+    )?;
+    ensure_column(
+        connection,
+        "tareas",
+        "board",
+        "TEXT NOT NULL DEFAULT 'checklist'",
+    )?;
+    ensure_column(connection, "tareas", "kanban_column", "TEXT")?;
+    Ok(())
+}
+
+fn ensure_column(
+    connection: &Connection,
+    table: &str,
+    column: &str,
+    declaration: &str,
+) -> rusqlite::Result<()> {
+    let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
+    let exists = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .any(|name| name == column);
+    if !exists {
+        connection.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN {column} {declaration}"),
+            [],
+        )?;
+    }
+    Ok(())
 }

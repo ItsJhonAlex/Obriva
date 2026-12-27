@@ -1,6 +1,9 @@
 use crate::entorno::{CreateEntornoError, DeleteEntornoError, Entorno, EntornoId};
 use crate::proyecto::{CreateProyectoError, DeleteProyectoError, Proyecto, ProyectoId};
-use crate::tarea::{CreateTareaError, DeleteTareaError, Tarea, TareaId, ToggleTareaError};
+use crate::tarea::{
+    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, TaskBoard, Tarea, TareaId,
+    ToggleTareaError,
+};
 
 #[derive(Debug, Default)]
 pub struct Workspace {
@@ -198,6 +201,26 @@ impl Workspace {
             .collect()
     }
 
+    pub fn tareas_of_board(&self, proyecto_id: ProyectoId, board: TaskBoard) -> Vec<&Tarea> {
+        self.tareas
+            .iter()
+            .filter(|tarea| tarea.proyecto_id() == proyecto_id && tarea.board() == board)
+            .collect()
+    }
+
+    pub fn set_proyecto_board(
+        &mut self,
+        id: ProyectoId,
+        board: TaskBoard,
+    ) -> Result<(), CreateProyectoError> {
+        let Some(proyecto) = self.proyectos.iter_mut().find(|proyecto| proyecto.id() == id) else {
+            return Err(CreateProyectoError::NotFound);
+        };
+
+        proyecto.set_board(board);
+        Ok(())
+    }
+
     pub fn create_tarea(
         &mut self,
         proyecto_id: ProyectoId,
@@ -216,6 +239,28 @@ impl Workspace {
         self.next_tarea_id += 1;
         self.tareas
             .push(Tarea::new(id, proyecto_id, title.to_owned()));
+        Ok(id)
+    }
+
+    pub fn create_kanban_tarea(
+        &mut self,
+        proyecto_id: ProyectoId,
+        title: impl AsRef<str>,
+        column: KanbanColumn,
+    ) -> Result<TareaId, CreateTareaError> {
+        if self.proyecto(proyecto_id).is_none() {
+            return Err(CreateTareaError::ProyectoNotFound);
+        }
+
+        let title = title.as_ref().trim();
+        if title.is_empty() {
+            return Err(CreateTareaError::EmptyTitle);
+        }
+
+        let id = TareaId::new(self.next_tarea_id);
+        self.next_tarea_id += 1;
+        self.tareas
+            .push(Tarea::kanban(id, proyecto_id, title.to_owned(), column));
         Ok(id)
     }
 
@@ -242,7 +287,28 @@ impl Workspace {
             return Err(ToggleTareaError::NotFound);
         };
 
+        if tarea.board() != TaskBoard::Checklist {
+            return Err(ToggleTareaError::WrongBoard);
+        }
+
         tarea.toggle();
+        Ok(())
+    }
+
+    pub fn move_kanban_tarea(
+        &mut self,
+        id: TareaId,
+        column: KanbanColumn,
+    ) -> Result<(), MoveTareaError> {
+        let Some(tarea) = self.tareas.iter_mut().find(|tarea| tarea.id() == id) else {
+            return Err(MoveTareaError::NotFound);
+        };
+
+        if tarea.board() != TaskBoard::Kanban {
+            return Err(MoveTareaError::WrongBoard);
+        }
+
+        tarea.move_to(column);
         Ok(())
     }
 

@@ -2,12 +2,15 @@ use iced::widget::{
     button, checkbox, column, container, mouse_area, pin, rich_text, row, scrollable, space, span,
     stack, text, text_input,
 };
-use iced::{mouse, Background, Border, Color, Element, Fill, Length};
-use taskflow_core::{Entorno, EntornoId, Proyecto, ProyectoId, Tarea, TareaId};
+use iced::{mouse, Background, Border, Color, Element, Fill, Length, Point};
+use taskflow_core::{
+    Entorno, EntornoId, KanbanColumn, Proyecto, ProyectoId, Tarea, TareaId, TaskBoard,
+};
 
 use crate::menu::{
     capped_entorno_menu_height, entorno_menu_list_height, entorno_menu_origin, ContextMenu,
-    ENTORNO_ITEM_HEIGHT, ENTORNO_ITEM_MENU_WIDTH, ENTORNO_MENU_WIDTH, MENU_WIDTH, SUBMENU_WIDTH,
+    ENTORNO_ITEM_HEIGHT, ENTORNO_ITEM_MENU_WIDTH, ENTORNO_MENU_WIDTH, KANBAN_ITEM_MENU_WIDTH,
+    MENU_WIDTH, SUBMENU_WIDTH,
 };
 use crate::sidebar::{Sidebar, SidebarPosition, DIVIDER_THICKNESS};
 use crate::Message;
@@ -51,20 +54,26 @@ pub struct OverlayMenus {
     pub entorno_item: Option<(f32, f32)>,
     pub proyecto_item: Option<(f32, f32)>,
     pub tarea_item: Option<(f32, f32)>,
+    pub tarea_kanban_column: Option<KanbanColumn>,
 }
 
 #[derive(Clone, Copy)]
 pub struct TaskPanel<'a> {
     pub tareas: &'a [Tarea],
     pub selected_proyecto: Option<ProyectoId>,
+    pub board: TaskBoard,
     pub draft_title: &'a str,
     pub error: Option<&'a str>,
     pub creating: bool,
+    pub creating_column: Option<KanbanColumn>,
     pub title_input_id: &'static str,
     pub editing: Option<TareaId>,
     pub edit_draft: &'a str,
     pub edit_error: Option<&'a str>,
     pub rename_input_id: &'static str,
+    pub dragging: Option<TareaId>,
+    pub hover_column: Option<KanbanColumn>,
+    pub cursor: Point,
 }
 
 impl<'a> TaskPanel<'a> {
@@ -75,7 +84,9 @@ impl<'a> TaskPanel<'a> {
 
         self.tareas
             .iter()
-            .filter(|tarea| tarea.proyecto_id() == proyecto_id)
+            .filter(|tarea| {
+                tarea.proyecto_id() == proyecto_id && tarea.board() == self.board
+            })
             .collect()
     }
 }
@@ -202,13 +213,46 @@ pub fn main_layout<'a>(
         .height(Fill)
         .into()
     } else if let Some((x, y)) = menus.tarea_item {
-        stack![shell, tarea_item_menu_backdrop(), tarea_context_menu(x, y)]
+        stack![
+            shell,
+            tarea_item_menu_backdrop(),
+            tarea_context_menu(x, y, menus.tarea_kanban_column)
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into()
+    } else if let Some(id) = tareas.dragging {
+        stack![shell, kanban_drag_ghost(tareas, id)]
             .width(Fill)
             .height(Fill)
             .into()
     } else {
         shell.into()
     }
+}
+
+fn kanban_drag_ghost<'a>(tareas: TaskPanel<'a>, id: TareaId) -> Element<'a, Message> {
+    let title = tareas
+        .tareas
+        .iter()
+        .find(|tarea| tarea.id() == id)
+        .map(Tarea::title)
+        .unwrap_or("");
+
+    pin(container(text(title).size(13).color(TEXT))
+        .padding([8, 10])
+        .style(|_| container::Style {
+            background: Some(SELECTED_BG.into()),
+            border: Border {
+                color: MENU_BORDER,
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            ..container::Style::default()
+        }))
+    .x(tareas.cursor.x + 12.0)
+    .y(tareas.cursor.y + 12.0)
+    .into()
 }
 
 fn sidebar_panel<'a>(
@@ -503,8 +547,41 @@ fn proyecto_context_menu(x: f32, y: f32) -> Element<'static, Message> {
     item_context_menu(x, y, Message::StartEditProyecto, Message::DeleteProyecto)
 }
 
-fn tarea_context_menu(x: f32, y: f32) -> Element<'static, Message> {
-    item_context_menu(x, y, Message::StartEditTarea, Message::DeleteTarea)
+fn tarea_context_menu(
+    x: f32,
+    y: f32,
+    kanban_column: Option<KanbanColumn>,
+) -> Element<'static, Message> {
+    let Some(current) = kanban_column else {
+        return item_context_menu(x, y, Message::StartEditTarea, Message::DeleteTarea);
+    };
+
+    let mut actions = column![menu_action("Editar", "", Message::StartEditTarea)].spacing(2);
+    for column in KanbanColumn::ALL {
+        if column != current {
+            actions = actions.push(menu_action(
+                match column {
+                    KanbanColumn::Todo => "Mover a Pendiente",
+                    KanbanColumn::Doing => "Mover a En curso",
+                    KanbanColumn::Done => "Mover a Hecho",
+                },
+                "",
+                Message::MoveKanbanTarea(column),
+            ));
+        }
+    }
+    actions = actions.push(
+        button(row![text("Eliminar").size(13).color(DANGER)].align_y(iced::Center))
+            .width(Fill)
+            .padding([7, 10])
+            .on_press(Message::DeleteTarea)
+            .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+    );
+
+    pin(menu_surface(actions, KANBAN_ITEM_MENU_WIDTH))
+        .x(x)
+        .y(y)
+        .into()
 }
 
 fn tarea_item_menu_backdrop<'a>() -> Element<'a, Message> {
@@ -816,6 +893,33 @@ fn create_proyecto_form<'a>(proyectos: ProjectPanel<'a>) -> Element<'a, Message>
 }
 
 fn task_board<'a>(proyecto_name: &'a str, tareas: TaskPanel<'a>) -> Element<'a, Message> {
+    match tareas.board {
+        TaskBoard::Checklist => checklist_board(proyecto_name, tareas),
+        TaskBoard::Kanban => kanban_board(proyecto_name, tareas),
+    }
+}
+
+fn board_tabs(current: TaskBoard) -> Element<'static, Message> {
+    row![
+        board_tab("Checklist", TaskBoard::Checklist, current),
+        board_tab("Kanban", TaskBoard::Kanban, current),
+    ]
+    .spacing(6)
+    .into()
+}
+
+fn board_tab(label: &'static str, board: TaskBoard, current: TaskBoard) -> Element<'static, Message> {
+    let selected = board == current;
+    button(text(label).size(13).color(TEXT))
+        .padding([6, 10])
+        .on_press(Message::SelectTaskBoard(board))
+        .style(move |_, status| {
+            menu_button_style(if selected { SELECTED_BG } else { Color::TRANSPARENT }, status)
+        })
+        .into()
+}
+
+fn checklist_board<'a>(proyecto_name: &'a str, tareas: TaskPanel<'a>) -> Element<'a, Message> {
     let items = tareas.of_selected_proyecto();
     let list: Element<'_, Message> = if items.is_empty() {
         text("Este proyecto todavía no tiene tareas.")
@@ -837,6 +941,7 @@ fn task_board<'a>(proyecto_name: &'a str, tareas: TaskPanel<'a>) -> Element<'a, 
 
     let mut board = column![
         text(proyecto_name).size(22).color(TEXT),
+        board_tabs(tareas.board),
         task_header(),
         scrollable(list).height(Fill).width(Fill),
     ]
@@ -849,6 +954,127 @@ fn task_board<'a>(proyecto_name: &'a str, tareas: TaskPanel<'a>) -> Element<'a, 
     }
 
     board.into()
+}
+
+fn kanban_board<'a>(proyecto_name: &'a str, tareas: TaskPanel<'a>) -> Element<'a, Message> {
+    let items = tareas.of_selected_proyecto();
+    let mut columns = row([]).spacing(10).width(Fill).height(Fill);
+    for column in KanbanColumn::ALL {
+        columns = columns.push(kanban_column(column, &items, tareas));
+    }
+
+    column![
+        text(proyecto_name).size(22).color(TEXT),
+        board_tabs(tareas.board),
+        columns,
+    ]
+    .spacing(12)
+    .width(Fill)
+    .height(Fill)
+    .into()
+}
+
+fn kanban_column<'a>(
+    kanban_col: KanbanColumn,
+    items: &[&'a Tarea],
+    tareas: TaskPanel<'a>,
+) -> Element<'a, Message> {
+    let cards: Vec<&'a Tarea> = items
+        .iter()
+        .copied()
+        .filter(|tarea| tarea.column() == Some(kanban_col))
+        .collect();
+
+    let list: Element<'_, Message> = if cards.is_empty() {
+        text("Sin tareas").size(12).color(MUTED).into()
+    } else {
+        let mut list = column([]).spacing(6).width(Fill);
+        for tarea in cards {
+            list = list.push(kanban_card(tarea, tareas));
+            if tareas.editing == Some(tarea.id())
+                && let Some(error) = tareas.edit_error
+            {
+                list = list.push(text(error).size(12).color(DANGER));
+            }
+        }
+        list.into()
+    };
+
+    let mut body = column![
+        row![
+            text(kanban_col.label()).size(12).color(MUTED),
+            space().width(Fill),
+            button(text("+").size(16).color(TEXT))
+                .padding([1, 7])
+                .on_press(Message::StartCreateKanbanTarea(kanban_col))
+                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center)
+        .width(Fill),
+        scrollable(list).height(Fill).width(Fill),
+    ]
+    .spacing(8)
+    .width(Fill)
+    .height(Fill);
+
+    if tareas.creating && tareas.creating_column == Some(kanban_col) {
+        body = body.push(create_tarea_form(tareas));
+    }
+
+    let hovered = tareas.dragging.is_some() && tareas.hover_column == Some(kanban_col);
+    mouse_area(
+        container(body)
+            .width(Fill)
+            .height(Fill)
+            .padding(10)
+            .style(move |_| container::Style {
+                background: Some(if hovered { MENU_HOVER } else { MENU_BG }.into()),
+                border: Border {
+                    color: if hovered { SELECTED_BG } else { MENU_BORDER },
+                    width: 1.0,
+                    radius: 8.0.into(),
+                },
+                ..container::Style::default()
+            }),
+    )
+    .on_enter(Message::HoverKanbanColumn(kanban_col))
+    .on_exit(Message::LeaveKanbanColumn(kanban_col))
+    .into()
+}
+
+fn kanban_card<'a>(tarea: &'a Tarea, tareas: TaskPanel<'a>) -> Element<'a, Message> {
+    if tareas.editing == Some(tarea.id()) {
+        return task_item(tarea, tareas);
+    }
+
+    let dragging = tareas.dragging == Some(tarea.id());
+    mouse_area(
+        container(
+            text(tarea.title())
+                .size(13)
+                .color(if dragging { MUTED } else { TEXT }),
+        )
+            .width(Fill)
+            .padding([8, 10])
+            .style(move |_| container::Style {
+                background: Some(if dragging { MENU_HOVER } else { CONTENT_BG }.into()),
+                border: Border {
+                    color: MENU_BORDER,
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..container::Style::default()
+            }),
+    )
+    .on_press(Message::StartKanbanDrag(tarea.id()))
+    .on_right_press(Message::OpenTareaItemMenu(tarea.id()))
+    .interaction(if dragging {
+        mouse::Interaction::Grabbing
+    } else {
+        mouse::Interaction::Grab
+    })
+    .into()
 }
 
 fn task_header<'a>() -> Element<'a, Message> {

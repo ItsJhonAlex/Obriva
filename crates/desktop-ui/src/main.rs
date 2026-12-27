@@ -1,3 +1,4 @@
+mod kanban_drag;
 mod menu;
 mod shortcuts;
 mod sidebar;
@@ -8,11 +9,13 @@ use iced::keyboard;
 use iced::mouse;
 use iced::window;
 use iced::{Element, Point, Subscription, Task};
-use menu::{entorno_item_menu_origin, ContextMenu};
+use kanban_drag::KanbanDrag;
+use menu::{entorno_item_menu_origin, kanban_item_menu_origin, ContextMenu};
 use shortcuts::Shortcut;
 use sidebar::Sidebar;
 use taskflow_core::{
-    default_db_path, load, save, EntornoId, ProyectoId, TareaId, UiPrefs, Workspace,
+    default_db_path, load, save, EntornoId, KanbanColumn, ProyectoId, TareaId, TaskBoard, UiPrefs,
+    Workspace,
 };
 
 const ENTORNO_NAME_ID: &str = "entorno-name";
@@ -49,8 +52,11 @@ enum Message {
     SetSidebarPosition(sidebar::SidebarPosition),
     StartSidebarResize,
     CursorMoved { x: f32, y: f32 },
-    StopSidebarResize,
+    PointerReleased,
     WindowResized { width: f32, height: f32 },
+    StartKanbanDrag(TareaId),
+    HoverKanbanColumn(KanbanColumn),
+    LeaveKanbanColumn(KanbanColumn),
     OpenSidebarMenu,
     OpenLadoSubmenu,
     CloseSidebarMenu,
@@ -78,7 +84,9 @@ enum Message {
     ProyectoRenameChanged(String),
     SaveProyectoRename,
     DeleteProyecto,
+    SelectTaskBoard(TaskBoard),
     StartCreateTarea,
+    StartCreateKanbanTarea(KanbanColumn),
     TareaTitleChanged(String),
     CreateTarea,
     ToggleTarea(TareaId),
@@ -87,6 +95,7 @@ enum Message {
     StartEditTarea,
     TareaRenameChanged(String),
     SaveTareaRename,
+    MoveKanbanTarea(KanbanColumn),
     DeleteTarea,
 }
 
@@ -113,6 +122,7 @@ struct TaskflowApp {
     proyecto_rename_draft: String,
     proyecto_rename_error: Option<String>,
     creating_tarea: bool,
+    creating_kanban_column: Option<KanbanColumn>,
     tarea_title_draft: String,
     tarea_error: Option<String>,
     tarea_item_menu: Option<TareaItemMenu>,
@@ -121,6 +131,7 @@ struct TaskflowApp {
     tarea_rename_error: Option<String>,
     persist_error: Option<String>,
     confirming_delete_entorno: Option<EntornoId>,
+    kanban_drag: KanbanDrag,
 }
 
 impl Default for TaskflowApp {
@@ -183,6 +194,7 @@ impl TaskflowApp {
             proyecto_rename_draft: String::new(),
             proyecto_rename_error: None,
             creating_tarea: false,
+            creating_kanban_column: None,
             tarea_title_draft: String::new(),
             tarea_error: None,
             tarea_item_menu: None,
@@ -191,6 +203,7 @@ impl TaskflowApp {
             tarea_rename_error: None,
             persist_error: persist_error.map(str::to_owned),
             confirming_delete_entorno: None,
+            kanban_drag: KanbanDrag::default(),
         }
     }
 
@@ -232,7 +245,13 @@ impl TaskflowApp {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
-        let should_persist = !matches!(message, Message::CursorMoved { .. });
+        let should_persist = !matches!(
+            message,
+            Message::CursorMoved { .. }
+                | Message::StartKanbanDrag(_)
+                | Message::HoverKanbanColumn(_)
+                | Message::LeaveKanbanColumn(_)
+        );
         let task = self.handle_message(message);
         if should_persist {
             self.persist();
@@ -258,7 +277,25 @@ impl TaskflowApp {
                 self.cursor = Point::new(x, y);
                 self.sidebar.drag_to(x, y);
             }
-            Message::StopSidebarResize => self.sidebar.stop_drag(),
+            Message::PointerReleased => {
+                self.sidebar.stop_drag();
+                if let Some((id, column)) = self.kanban_drag.finish() {
+                    let _ = self.workspace.move_kanban_tarea(id, column);
+                }
+            }
+            Message::StartKanbanDrag(id) => {
+                if self
+                    .workspace
+                    .tarea(id)
+                    .is_some_and(|tarea| tarea.board() == TaskBoard::Kanban)
+                    && self.tarea_belongs_to_selected_proyecto(id)
+                {
+                    self.close_overlays();
+                    self.kanban_drag.start(id);
+                }
+            }
+            Message::HoverKanbanColumn(column) => self.kanban_drag.hover(Some(column)),
+            Message::LeaveKanbanColumn(column) => self.kanban_drag.leave(column),
             Message::WindowResized { width, height } => {
                 self.sidebar.set_window_size(width, height);
                 if let Some(menu) = self.menu {
@@ -556,13 +593,29 @@ impl TaskflowApp {
                 }
                 self.proyecto_item_menu = None;
             }
+            Message::SelectTaskBoard(board) => {
+                if let Some(proyecto_id) = self.selected_proyecto {
+                    let _ = self.workspace.set_proyecto_board(proyecto_id, board);
+                    self.close_tarea_overlays();
+                }
+            }
             Message::StartCreateTarea => {
                 if self.selected_proyecto.is_some() && !self.creating_tarea {
                     self.close_overlays();
                     self.creating_tarea = true;
+                    self.creating_kanban_column = None;
                     self.tarea_error = None;
                 }
                 if self.creating_tarea {
+                    return iced::widget::operation::focus(TAREA_TITLE_ID);
+                }
+            }
+            Message::StartCreateKanbanTarea(column) => {
+                if self.selected_proyecto.is_some() {
+                    self.close_overlays();
+                    self.creating_tarea = true;
+                    self.creating_kanban_column = Some(column);
+                    self.tarea_error = None;
                     return iced::widget::operation::focus(TAREA_TITLE_ID);
                 }
             }
@@ -577,10 +630,18 @@ impl TaskflowApp {
                     return Task::none();
                 };
 
-                match self
-                    .workspace
-                    .create_tarea(proyecto_id, &self.tarea_title_draft)
-                {
+                let created = if let Some(column) = self.creating_kanban_column {
+                    self.workspace.create_kanban_tarea(
+                        proyecto_id,
+                        &self.tarea_title_draft,
+                        column,
+                    )
+                } else {
+                    self.workspace
+                        .create_tarea(proyecto_id, &self.tarea_title_draft)
+                };
+
+                match created {
                     Ok(_) => self.cancel_tarea_create(),
                     Err(error) => {
                         self.tarea_error = Some(error.message().to_owned());
@@ -635,6 +696,12 @@ impl TaskflowApp {
                     }
                 }
             }
+            Message::MoveKanbanTarea(column) => {
+                if let Some(menu) = self.tarea_item_menu {
+                    let _ = self.workspace.move_kanban_tarea(menu.id, column);
+                }
+                self.tarea_item_menu = None;
+            }
             Message::DeleteTarea => {
                 if let Some(menu) = self.tarea_item_menu {
                     let _ = self.workspace.delete_tarea(menu.id);
@@ -651,6 +718,7 @@ impl TaskflowApp {
 
     fn close_overlays(&mut self) {
         self.menu = None;
+        self.kanban_drag.cancel();
         self.close_entorno_overlays();
         self.close_proyecto_overlays();
         self.close_tarea_overlays();
@@ -715,6 +783,7 @@ impl TaskflowApp {
 
     fn cancel_tarea_create(&mut self) {
         self.creating_tarea = false;
+        self.creating_kanban_column = None;
         self.tarea_title_draft.clear();
         self.tarea_error = None;
     }
@@ -763,14 +832,23 @@ impl TaskflowApp {
             view::layout::TaskPanel {
                 tareas: self.workspace.tareas(),
                 selected_proyecto: self.selected_proyecto,
+                board: self
+                    .selected_proyecto
+                    .and_then(|id| self.workspace.proyecto(id))
+                    .map(|proyecto| proyecto.board())
+                    .unwrap_or(TaskBoard::Checklist),
                 draft_title: &self.tarea_title_draft,
                 error: self.tarea_error.as_deref(),
                 creating: self.creating_tarea,
+                creating_column: self.creating_kanban_column,
                 title_input_id: TAREA_TITLE_ID,
                 editing: self.editing_tarea,
                 edit_draft: &self.tarea_rename_draft,
                 edit_error: self.tarea_rename_error.as_deref(),
                 rename_input_id: TAREA_RENAME_ID,
+                dragging: self.kanban_drag.dragged(),
+                hover_column: self.kanban_drag.hovered(),
+                cursor: self.cursor,
             },
             view::layout::OverlayMenus {
                 entorno_item: self.entorno_item_menu.map(|menu| {
@@ -790,12 +868,28 @@ impl TaskflowApp {
                     )
                 }),
                 tarea_item: self.tarea_item_menu.map(|menu| {
-                    entorno_item_menu_origin(
-                        menu.x,
-                        menu.y,
-                        self.sidebar.window_width,
-                        self.sidebar.window_height,
-                    )
+                    let kanban = self
+                        .workspace
+                        .tarea(menu.id)
+                        .is_some_and(|tarea| tarea.board() == TaskBoard::Kanban);
+                    if kanban {
+                        kanban_item_menu_origin(
+                            menu.x,
+                            menu.y,
+                            self.sidebar.window_width,
+                            self.sidebar.window_height,
+                        )
+                    } else {
+                        entorno_item_menu_origin(
+                            menu.x,
+                            menu.y,
+                            self.sidebar.window_width,
+                            self.sidebar.window_height,
+                        )
+                    }
+                }),
+                tarea_kanban_column: self.tarea_item_menu.and_then(|menu| {
+                    self.workspace.tarea(menu.id).and_then(|tarea| tarea.column())
                 }),
             },
             self.persist_error.as_deref(),
@@ -823,7 +917,7 @@ fn on_runtime_event(
             y: position.y,
         }),
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-            Some(Message::StopSidebarResize)
+            Some(Message::PointerReleased)
         }
         Event::Keyboard(keyboard::Event::KeyPressed {
             key,
