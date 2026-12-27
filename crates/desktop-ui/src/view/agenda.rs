@@ -4,11 +4,13 @@ use iced::widget::{
 };
 use iced::{Border, Color, Element, Fill};
 use taskflow_core::{
+    AccentColor,
     AgendaBucket, AgendaCounts, AgendaGroup, AgendaScope, DueStatus, Priority, Proyecto, Tarea,
     Workspace, collect_tags,
 };
 use taskflow_ui::agenda::{AgendaState, RescheduleTarget, quick_reschedule_for};
 
+use super::search::progress_bar;
 use crate::message::Message;
 use crate::theme::*;
 
@@ -346,10 +348,27 @@ fn agenda_row<'a>(item: taskflow_core::AgendaItem<'a>, today: &'a str) -> Elemen
     for tag in tarea.tags() {
         badges.push(chip(format!("#{tag}"), muted(), None));
     }
+    if let Some((done, total)) = tarea.subtask_progress() {
+        let color = if done == total {
+            accent_swatch(AccentColor::Green)
+        } else {
+            accent_color()
+        };
+        badges.push(chip(
+            format!("✓ {done}/{total}"),
+            color,
+            Some(tinted_bg(color)),
+        ));
+    }
 
-    let content = column![title, row(badges).spacing(5).wrap()]
+    let mut content = column![title, row(badges).spacing(5).wrap()]
         .spacing(4)
         .width(Fill);
+    if let Some((done, total)) = tarea.subtask_progress() {
+        content = content.push(
+            container(progress_bar(done, total, 4.0)).width(iced::Length::Fixed(140.0)),
+        );
+    }
 
     let mut actions = row![].spacing(4).align_y(iced::Center);
     if let Some(target) = quick_reschedule_for(item.bucket, item.completed) {

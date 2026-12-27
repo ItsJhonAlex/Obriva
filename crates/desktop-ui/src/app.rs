@@ -32,6 +32,7 @@ pub const TAREA_RENAME_ID: &str = "tarea-rename";
 pub const SEARCH_INPUT_ID: &str = "task-search";
 pub const TASK_EDITOR_TITLE_ID: &str = "task-editor-title";
 pub const TASK_EDITOR_TAG_ID: &str = "task-editor-tag";
+pub const TASK_EDITOR_SUBTASK_ID: &str = "task-editor-subtask";
 pub const AGENDA_QUICK_ADD_ID: &str = "agenda-quick-add";
 pub const NEW_KANBAN_COLUMN_ID: &str = "new-kanban-column";
 pub const KANBAN_COLUMN_RENAME_ID: &str = "kanban-column-rename";
@@ -44,6 +45,7 @@ pub struct TaskEditor {
     pub notes: text_editor::Content,
     pub tags: Vec<String>,
     pub tag_input: String,
+    pub subtask_input: String,
     pub error: Option<String>,
 }
 

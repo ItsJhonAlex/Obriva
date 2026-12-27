@@ -1,7 +1,7 @@
 use iced::widget::text_editor;
 use taskflow_core::{
     AccentColor, AgendaBucket, AgendaScope, DueFilter, EntornoId, KanbanColumnId, Priority,
-    ProyectoId, TareaId, TaskBoard,
+    ProyectoId, SubtareaId, TareaId, TaskBoard,
 };
 use taskflow_ui::agenda::RescheduleTarget;
 use taskflow_ui::sidebar::SidebarPosition;
@@ -101,6 +101,11 @@ pub enum Message {
     TaskEditorTagInputChanged(String),
     TaskEditorAddTag,
     TaskEditorRemoveTag(String),
+    TaskEditorSubtaskInputChanged(String),
+    TaskEditorAddSubtask,
+    TaskEditorToggleSubtask(SubtareaId),
+    TaskEditorMoveSubtask(SubtareaId, isize),
+    TaskEditorDeleteSubtask(SubtareaId),
     SaveTaskEditor,
     OpenAgenda,
     SetAgendaScope(AgendaScope),

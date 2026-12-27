@@ -24,8 +24,9 @@ pub use kanban::{
 pub use proyecto::{CreateProyectoError, DeleteProyectoError, Proyecto, ProyectoId};
 pub use style::{AccentColor, PRESET_ICONS, normalize_icon};
 pub use tarea::{
-    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Priority, Tarea,
-    TareaDetails, TareaId, TaskBoard, ToggleTareaError, UpdateTareaError, normalize_tags,
+    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Priority, Subtarea,
+    SubtareaError, SubtareaId, Tarea, TareaDetails, TareaId, TaskBoard, ToggleTareaError,
+    UpdateTareaError, normalize_tags,
 };
 pub use workspace::Workspace;
 
@@ -983,5 +984,84 @@ mod rich_task_tests {
         // Toggle again -> moves to a done column
         workspace.toggle_tarea_completion(card).unwrap();
         assert!(workspace.is_tarea_completed(workspace.tarea(card).unwrap()));
+    }
+
+    #[test]
+    fn creates_toggles_renames_reorders_and_deletes_subtareas() {
+        let mut workspace = Workspace::new();
+        let e = workspace.create_entorno("Work").unwrap();
+        let p = workspace.create_proyecto(e, "Obriva").unwrap();
+        let t = workspace.create_tarea(p, "Ship subtasks").unwrap();
+
+        assert_eq!(workspace.tarea(t).unwrap().subtask_progress(), None);
+
+        // Validation errors
+        assert_eq!(
+            workspace.create_subtarea(t, "   "),
+            Err(SubtareaError::EmptyTitle)
+        );
+        assert_eq!(
+            workspace.create_subtarea(TareaId::new(999), "Ghost"),
+            Err(SubtareaError::TareaNotFound)
+        );
+
+        let s1 = workspace.create_subtarea(t, "  Core model  ").unwrap();
+        let s2 = workspace.create_subtarea(t, "SQLite migration").unwrap();
+        let s3 = workspace.create_subtarea(t, "UI progress bars").unwrap();
+
+        assert_eq!(workspace.tarea(t).unwrap().subtask_progress(), Some((0, 3)));
+        assert_eq!(workspace.tarea(t).unwrap().subtareas()[0].title(), "Core model");
+
+        // Toggle
+        workspace.toggle_subtarea(t, s1).unwrap();
+        workspace.toggle_subtarea(t, s3).unwrap();
+        assert_eq!(workspace.tarea(t).unwrap().subtask_progress(), Some((2, 3)));
+
+        // Rename
+        workspace.rename_subtarea(t, s2, "  DB v4  ").unwrap();
+        assert_eq!(workspace.tarea(t).unwrap().subtareas()[1].title(), "DB v4");
+        assert_eq!(
+            workspace.rename_subtarea(t, s2, " "),
+            Err(SubtareaError::EmptyTitle)
+        );
+
+        // Reorder
+        workspace.move_subtarea(t, s3, -2).unwrap();
+        let ids: Vec<SubtareaId> = workspace
+            .tarea(t)
+            .unwrap()
+            .subtareas()
+            .iter()
+            .map(Subtarea::id)
+            .collect();
+        assert_eq!(ids, vec![s3, s1, s2]);
+
+        // Delete
+        workspace.delete_subtarea(t, s2).unwrap();
+        assert_eq!(workspace.tarea(t).unwrap().subtask_progress(), Some((2, 2)));
+        assert_eq!(
+            workspace.delete_subtarea(t, s2),
+            Err(SubtareaError::NotFound)
+        );
+    }
+
+    #[test]
+    fn continues_subtarea_ids_after_restore() {
+        let mut workspace = Workspace::new();
+        let e = workspace.create_entorno("Personal").unwrap();
+        let p = workspace.create_proyecto(e, "Home").unwrap();
+        let t = workspace.create_tarea(p, "Clean").unwrap();
+        let s1 = workspace.create_subtarea(t, "Desk").unwrap();
+        let s2 = workspace.create_subtarea(t, "Floor").unwrap();
+
+        let mut restored = Workspace::restore_with_columns(
+            workspace.entornos().to_vec(),
+            workspace.proyectos().to_vec(),
+            workspace.kanban_columns().to_vec(),
+            workspace.tareas().to_vec(),
+        );
+        let s3 = restored.create_subtarea(t, "Kitchen").unwrap();
+        assert!(s3.get() > s2.get());
+        assert!(s2.get() > s1.get());
     }
 }

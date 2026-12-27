@@ -1,12 +1,14 @@
 use iced::widget::{
-    button, column, container, mouse_area, opaque, row, space, text, text_editor, text_input,
+    button, checkbox, column, container, mouse_area, opaque, rich_text, row, scrollable, space,
+    span, text, text_editor, text_input,
 };
-use taskflow_core::{AccentColor, PRESET_ICONS, Priority};
+use taskflow_core::{AccentColor, PRESET_ICONS, Priority, Subtarea};
 
 use crate::app::TaskEditor;
 use iced::{Border, Color, Element, Fill, Length};
 
 use super::panels::{EntornoPanel, ProjectPanel, TaskPanel};
+use super::search::progress_bar;
 use crate::message::Message;
 use crate::theme::*;
 
@@ -313,6 +315,7 @@ pub(super) fn task_editor_backdrop<'a>() -> Element<'a, Message> {
 
 pub(super) fn task_editor_dialog<'a>(
     editor: &'a TaskEditor,
+    subtareas: &'a [Subtarea],
     title_input_id: &'static str,
     tag_input_id: &'static str,
 ) -> Element<'a, Message> {
@@ -400,11 +403,117 @@ pub(super) fn task_editor_dialog<'a>(
     let notes_editor = text_editor(&editor.notes)
         .placeholder(strings().notes_placeholder())
         .on_action(Message::TaskEditorNotesAction)
-        .height(Length::Fixed(110.0))
+        .height(Length::Fixed(96.0))
         .padding(8);
 
-    let mut form = column![
-        text(strings().edit_task()).size(scaled(16.0)).color(text_color()),
+    let total_subs = subtareas.len();
+    let done_subs = subtareas.iter().filter(|s| s.done()).count();
+    let mut sub_header = row![
+        text(strings().subtasks_label())
+            .size(scaled(12.0))
+            .color(muted()),
+    ]
+    .spacing(8)
+    .align_y(iced::Center)
+    .width(Fill);
+    if total_subs > 0 {
+        let count_color = if done_subs == total_subs {
+            accent_swatch(AccentColor::Green)
+        } else {
+            accent_color()
+        };
+        sub_header = sub_header
+            .push(space().width(Fill))
+            .push(
+                text(format!("{done_subs}/{total_subs}"))
+                    .size(scaled(11.5))
+                    .color(count_color),
+            );
+    }
+
+    let mut subtasks_section = column![sub_header].spacing(6).width(Fill);
+    if total_subs > 0 {
+        subtasks_section = subtasks_section.push(progress_bar(done_subs, total_subs, 5.0));
+        let mut sub_list = column([]).spacing(4).width(Fill);
+        for (idx, sub) in subtareas.iter().enumerate() {
+            let sub_id = sub.id();
+            let title_color = if sub.done() { muted() } else { text_color() };
+            let mut sub_row = row![
+                checkbox(sub.done())
+                    .size(15.0)
+                    .on_toggle(move |_| Message::TaskEditorToggleSubtask(sub_id)),
+                rich_text![
+                    span::<(), iced::Font>(sub.title())
+                        .strikethrough(sub.done())
+                        .color(title_color)
+                ]
+                .size(scaled(13.0))
+                .width(Fill),
+            ]
+            .spacing(6)
+            .align_y(iced::Center)
+            .width(Fill);
+
+            if idx > 0 {
+                sub_row = sub_row.push(
+                    button(text("↑").size(scaled(11.0)).color(muted()))
+                        .padding([2, 5])
+                        .on_press(Message::TaskEditorMoveSubtask(sub_id, -1))
+                        .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+                );
+            }
+            if idx + 1 < total_subs {
+                sub_row = sub_row.push(
+                    button(text("↓").size(scaled(11.0)).color(muted()))
+                        .padding([2, 5])
+                        .on_press(Message::TaskEditorMoveSubtask(sub_id, 1))
+                        .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+                );
+            }
+            sub_row = sub_row.push(
+                button(text("×").size(scaled(12.0)).color(danger()))
+                    .padding([2, 6])
+                    .on_press(Message::TaskEditorDeleteSubtask(sub_id))
+                    .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+            );
+
+            sub_list = sub_list.push(
+                container(sub_row)
+                    .width(Fill)
+                    .padding([4, 6])
+                    .style(|_| container::Style {
+                        background: Some(content_bg().into()),
+                        border: Border {
+                            color: menu_border(),
+                            width: 1.0,
+                            radius: 6.0.into(),
+                        },
+                        ..container::Style::default()
+                    }),
+            );
+        }
+        subtasks_section = subtasks_section.push(sub_list);
+    }
+
+    let subtask_input_row = row![
+        text_input(strings().subtask_placeholder(), &editor.subtask_input)
+            .id(crate::app::TASK_EDITOR_SUBTASK_ID)
+            .on_input(Message::TaskEditorSubtaskInputChanged)
+            .on_submit(Message::TaskEditorAddSubtask)
+            .padding([6, 8])
+            .size(scaled(13.0))
+            .width(Fill),
+        button(text("+").size(scaled(14.0)).color(text_color()))
+            .padding([5, 10])
+            .on_press(Message::TaskEditorAddSubtask)
+            .style(|_, status| menu_button_style(content_bg(), status)),
+    ]
+    .spacing(6)
+    .align_y(iced::Center)
+    .width(Fill);
+    subtasks_section = subtasks_section.push(subtask_input_row);
+
+    let fields = column![
         column![
             text(strings().tarea_title()).size(scaled(12.0)).color(muted()),
             text_input(strings().tarea_title(), &editor.title)
@@ -430,12 +539,20 @@ pub(super) fn task_editor_dialog<'a>(
         .spacing(6)
         .width(Fill),
         tags_section,
+        subtasks_section,
         column![
             text(strings().notes_label()).size(scaled(12.0)).color(muted()),
             notes_editor,
         ]
         .spacing(6)
         .width(Fill),
+    ]
+    .spacing(12)
+    .width(Fill);
+
+    let mut form = column![
+        text(strings().edit_task()).size(scaled(16.0)).color(text_color()),
+        scrollable(fields).height(Length::Shrink).width(Fill),
     ]
     .spacing(12)
     .width(Fill);
@@ -462,7 +579,8 @@ pub(super) fn task_editor_dialog<'a>(
 
     let dialog = opaque(
         container(form)
-            .width(Length::Fixed(460.0))
+            .width(Length::Fixed(480.0))
+            .max_height(600.0)
             .padding(18)
             .style(|_| container::Style {
                 background: Some(menu_bg().into()),

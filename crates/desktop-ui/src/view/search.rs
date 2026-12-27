@@ -1,6 +1,6 @@
 use iced::widget::{button, column, container, row, text, text_input};
-use iced::{Border, Color, Element, Fill};
-use taskflow_core::{DueFilter, DueStatus, Priority, Tarea};
+use iced::{Border, Color, Element, Fill, Length};
+use taskflow_core::{AccentColor, DueFilter, DueStatus, Priority, Tarea};
 
 use super::panels::TaskPanel;
 use crate::message::Message;
@@ -159,6 +159,20 @@ pub(super) fn task_badges<'a>(tarea: &'a Tarea, today: &'a str) -> Option<Elemen
         badges.push(badge_chip(format!("#{tag}"), muted(), None));
     }
 
+    if let Some((done, total)) = tarea.subtask_progress() {
+        let complete = done == total;
+        let color = if complete {
+            accent_swatch(AccentColor::Green)
+        } else {
+            accent_color()
+        };
+        badges.push(badge_chip(
+            format!("✓ {done}/{total}"),
+            color,
+            Some(tinted_bg(color)),
+        ));
+    }
+
     if !tarea.notes().is_empty() {
         badges.push(badge_chip(
             format!("≡ {}", strings().has_notes_badge()),
@@ -185,6 +199,66 @@ fn badge_chip<'a>(label: String, fg: Color, bg: Option<Color>) -> Element<'a, Me
                 color: border_color,
                 width: 1.0,
                 radius: 10.0.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Slim horizontal progress bar for subtask completion.
+pub(super) fn progress_bar<'a>(
+    done: usize,
+    total: usize,
+    height: f32,
+) -> Element<'a, Message> {
+    let total = total.max(1);
+    let done = done.min(total);
+    let complete = done == total;
+    let fill_color = if complete {
+        accent_swatch(AccentColor::Green)
+    } else {
+        accent_color()
+    };
+    let track_color = menu_border();
+    let radius = height / 2.0;
+
+    let mut bar = row([]).width(Fill).height(Length::Fixed(height));
+    if done > 0 {
+        let done_portion = done.min(u16::MAX as usize) as u16;
+        bar = bar.push(
+            container(iced::widget::space())
+                .width(Length::FillPortion(done_portion))
+                .height(Fill)
+                .style(move |_| container::Style {
+                    background: Some(fill_color.into()),
+                    border: Border {
+                        color: Color::TRANSPARENT,
+                        width: 0.0,
+                        radius: radius.into(),
+                    },
+                    ..container::Style::default()
+                }),
+        );
+    }
+    let remaining = total.saturating_sub(done);
+    if remaining > 0 {
+        let rem_portion = remaining.min(u16::MAX as usize) as u16;
+        bar = bar.push(
+            container(iced::widget::space())
+                .width(Length::FillPortion(rem_portion))
+                .height(Fill),
+        );
+    }
+
+    container(bar)
+        .width(Fill)
+        .height(Length::Fixed(height))
+        .style(move |_| container::Style {
+            background: Some(track_color.into()),
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: radius.into(),
             },
             ..container::Style::default()
         })

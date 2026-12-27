@@ -349,6 +349,15 @@ fn backup_json(workspace: &Workspace, exported_at: &str) -> String {
                 "due_date": tarea.due_date(),
                 "notes": tarea.notes(),
                 "tags": tarea.tags(),
+                "subtareas": tarea
+                    .subtareas()
+                    .iter()
+                    .map(|sub| serde_json::json!({
+                        "id": sub.id().get(),
+                        "title": sub.title(),
+                        "done": sub.done(),
+                    }))
+                    .collect::<Vec<_>>(),
             })
         })
         .collect();
@@ -637,5 +646,26 @@ mod tests {
         assert_eq!(doc["kanban_columns"].as_array().unwrap().len(), 4);
         assert_eq!(doc["tareas"][0]["id"], card.get());
         assert_eq!(doc["tareas"][0]["column_id"], review.get());
+    }
+
+    #[test]
+    fn backup_includes_subtareas_inside_each_task() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Home").unwrap();
+        let t = ws.create_tarea(p, "Prepare trip").unwrap();
+        let s1 = ws.create_subtarea(t, "Passport").unwrap();
+        let s2 = ws.create_subtarea(t, "Tickets").unwrap();
+        ws.toggle_subtarea(t, s1).unwrap();
+
+        let raw = backup_json(&ws, "20261227-113000");
+        let doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let subs = doc["tareas"][0]["subtareas"].as_array().unwrap();
+        assert_eq!(subs.len(), 2);
+        assert_eq!(subs[0]["id"], s1.get());
+        assert_eq!(subs[0]["title"], "Passport");
+        assert_eq!(subs[0]["done"], true);
+        assert_eq!(subs[1]["id"], s2.get());
+        assert_eq!(subs[1]["done"], false);
     }
 }

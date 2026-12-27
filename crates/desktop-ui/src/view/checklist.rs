@@ -8,7 +8,7 @@ use taskflow_core::{Proyecto, Tarea, TaskBoard};
 use super::dialogs::create_tarea_form;
 use super::kanban::kanban_board;
 use super::panels::TaskPanel;
-use super::search::{search_filter_bar, task_badges};
+use super::search::{progress_bar, search_filter_bar, task_badges};
 use crate::message::Message;
 use crate::theme::*;
 
@@ -182,6 +182,11 @@ pub(super) fn task_item<'a>(tarea: &'a Tarea, tareas: TaskPanel<'a>) -> Element<
 
     if let Some(badges) = task_badges(tarea, tareas.today) {
         content_col = content_col.push(badges);
+    }
+    if let Some((done, total)) = tarea.subtask_progress() {
+        content_col = content_col.push(
+            container(progress_bar(done, total, 4.0)).width(iced::Length::Fixed(140.0)),
+        );
     }
 
     let edit_button = button(text(strings().edit()).size(scaled(11.5)).color(muted()))

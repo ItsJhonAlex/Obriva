@@ -122,11 +122,18 @@ pub fn main_layout<'a>(
         .height(Fill)
         .into()
     } else if let Some(editor) = tareas.task_editor {
+        let subtareas = tareas
+            .tareas
+            .iter()
+            .find(|t| t.id() == editor.id)
+            .map(taskflow_core::Tarea::subtareas)
+            .unwrap_or(&[]);
         stack![
             shell,
             task_editor_backdrop(),
             task_editor_dialog(
                 editor,
+                subtareas,
                 tareas.editor_title_input_id,
                 tareas.editor_tag_input_id,
             )

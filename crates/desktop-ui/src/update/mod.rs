@@ -106,6 +106,11 @@ impl TaskflowApp {
             | Message::TaskEditorTagInputChanged(_)
             | Message::TaskEditorAddTag
             | Message::TaskEditorRemoveTag(_)
+            | Message::TaskEditorSubtaskInputChanged(_)
+            | Message::TaskEditorAddSubtask
+            | Message::TaskEditorToggleSubtask(_)
+            | Message::TaskEditorMoveSubtask(_, _)
+            | Message::TaskEditorDeleteSubtask(_)
             | Message::SaveTaskEditor => self.handle_tarea_message(message),
             Message::CloseOverlays => self.handle_overlay_message(message),
             Message::OpenAgenda

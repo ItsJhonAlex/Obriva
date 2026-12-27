@@ -132,4 +132,21 @@ mod tests {
         let after_col = snapshot(&workspace, Some(e), Some(p), &Sidebar::default());
         assert!(should_write(false, &after_col, &after_style));
     }
+
+    #[test]
+    fn writes_when_subtareas_change() {
+        let mut workspace = Workspace::new();
+        let e = workspace.create_entorno("Work").unwrap();
+        let p = workspace.create_proyecto(e, "Obriva").unwrap();
+        let t = workspace.create_tarea(p, "Ship").unwrap();
+        let last = snapshot(&workspace, Some(e), Some(p), &Sidebar::default());
+
+        let s = workspace.create_subtarea(t, "Tests").unwrap();
+        let after_add = snapshot(&workspace, Some(e), Some(p), &Sidebar::default());
+        assert!(should_write(false, &after_add, &last));
+
+        workspace.toggle_subtarea(t, s).unwrap();
+        let after_toggle = snapshot(&workspace, Some(e), Some(p), &Sidebar::default());
+        assert!(should_write(false, &after_toggle, &after_add));
+    }
 }

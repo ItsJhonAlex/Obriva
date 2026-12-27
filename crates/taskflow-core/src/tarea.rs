@@ -145,6 +145,69 @@ impl KanbanColumn {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SubtareaId(u64);
+
+impl SubtareaId {
+    pub fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Subtarea {
+    id: SubtareaId,
+    title: String,
+    done: bool,
+}
+
+impl Subtarea {
+    pub fn restore(id: SubtareaId, title: String, done: bool) -> Self {
+        Self { id, title, done }
+    }
+
+    pub fn id(&self) -> SubtareaId {
+        self.id
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn done(&self) -> bool {
+        self.done
+    }
+
+    pub(crate) fn toggle(&mut self) {
+        self.done = !self.done;
+    }
+
+    pub(crate) fn rename(&mut self, title: String) {
+        self.title = title;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubtareaError {
+    EmptyTitle,
+    TareaNotFound,
+    NotFound,
+}
+
+impl SubtareaError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::EmptyTitle => "El título de la subtarea no puede estar vacío.",
+            Self::TareaNotFound => "Esa tarea ya no existe.",
+            Self::NotFound => "Esa subtarea ya no existe.",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TareaId(u64);
 
 impl TareaId {
@@ -170,6 +233,7 @@ pub struct Tarea {
     due_date: Option<String>,
     notes: String,
     tags: Vec<String>,
+    subtareas: Vec<Subtarea>,
 }
 
 impl Tarea {
@@ -270,6 +334,37 @@ impl Tarea {
         notes: String,
         tags: Vec<String>,
     ) -> Self {
+        Self::restore_with_subtareas(
+            id,
+            proyecto_id,
+            title,
+            board,
+            done,
+            column,
+            column_id,
+            priority,
+            due_date,
+            notes,
+            tags,
+            Vec::new(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_with_subtareas(
+        id: TareaId,
+        proyecto_id: ProyectoId,
+        title: String,
+        board: TaskBoard,
+        done: bool,
+        column: KanbanColumn,
+        column_id: Option<KanbanColumnId>,
+        priority: Priority,
+        due_date: Option<String>,
+        notes: String,
+        tags: Vec<String>,
+        subtareas: Vec<Subtarea>,
+    ) -> Self {
         Self {
             id,
             proyecto_id,
@@ -285,6 +380,7 @@ impl Tarea {
             due_date,
             notes,
             tags: normalize_tags(tags),
+            subtareas,
         }
     }
 
@@ -336,6 +432,22 @@ impl Tarea {
 
     pub fn tags(&self) -> &[String] {
         &self.tags
+    }
+
+    pub fn subtareas(&self) -> &[Subtarea] {
+        &self.subtareas
+    }
+
+    pub fn subtask_progress(&self) -> Option<(usize, usize)> {
+        if self.subtareas.is_empty() {
+            return None;
+        }
+        let done = self.subtareas.iter().filter(|sub| sub.done()).count();
+        Some((done, self.subtareas.len()))
+    }
+
+    pub(crate) fn subtareas_mut(&mut self) -> &mut Vec<Subtarea> {
+        &mut self.subtareas
     }
 
     pub fn due_status(&self, today: &str) -> DueStatus {

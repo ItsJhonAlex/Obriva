@@ -1,6 +1,6 @@
 use taskflow_core::{
     AgendaBucket, AgendaScope, CreateEntornoError, CreateProyectoError, CreateTareaError,
-    KanbanColumnError,
+    KanbanColumnError, SubtareaError,
     DueFilter, DueStatus, KanbanColumn, Priority, UpdateTareaError,
 };
 use taskflow_ui::sidebar::SidebarPosition;
@@ -812,6 +812,29 @@ impl Strings {
         }
     }
 
+    pub fn subtasks_label(self) -> &'static str {
+        match self.language {
+            Language::En => "Subtasks",
+            Language::Es => "Subtareas",
+        }
+    }
+
+    pub fn subtask_placeholder(self) -> &'static str {
+        match self.language {
+            Language::En => "Add a subtask…",
+            Language::Es => "Añadir subtarea…",
+        }
+    }
+
+    pub fn subtask_error(self, error: SubtareaError) -> &'static str {
+        match (self.language, error) {
+            (Language::En, SubtareaError::EmptyTitle) => "The subtask title cannot be empty.",
+            (Language::En, SubtareaError::TareaNotFound) => "That task no longer exists.",
+            (Language::En, SubtareaError::NotFound) => "That subtask no longer exists.",
+            (Language::Es, _) => error.message(),
+        }
+    }
+
     pub fn create_tarea_error(self, error: CreateTareaError) -> &'static str {
         match (self.language, error) {
             (Language::En, CreateTareaError::EmptyTitle) => "The task title cannot be empty.",
@@ -878,5 +901,7 @@ mod tests {
         assert_eq!(es.move_to_column_name("Done"), "Mover a Hecho");
         assert_eq!(en.add_column(), "+ Add column");
         assert_eq!(es.add_column(), "+ Nueva columna");
+        assert_eq!(en.subtasks_label(), "Subtasks");
+        assert_eq!(es.subtasks_label(), "Subtareas");
     }
 }

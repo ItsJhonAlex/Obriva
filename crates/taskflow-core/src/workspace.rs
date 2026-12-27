@@ -6,8 +6,9 @@ use crate::kanban::{
 use crate::proyecto::{CreateProyectoError, DeleteProyectoError, Proyecto, ProyectoId};
 use crate::style::AccentColor;
 use crate::tarea::{
-    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Tarea, TareaDetails,
-    TareaId, TaskBoard, ToggleTareaError, UpdateTareaError, normalize_tags,
+    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Subtarea, SubtareaError,
+    SubtareaId, Tarea, TareaDetails, TareaId, TaskBoard, ToggleTareaError, UpdateTareaError,
+    normalize_tags,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -20,6 +21,7 @@ pub struct Workspace {
     next_proyecto_id: u64,
     next_column_id: u64,
     next_tarea_id: u64,
+    next_subtarea_id: u64,
 }
 
 impl Workspace {
@@ -33,6 +35,7 @@ impl Workspace {
             next_proyecto_id: 1,
             next_column_id: 1,
             next_tarea_id: 1,
+            next_subtarea_id: 1,
         }
     }
 
@@ -710,6 +713,107 @@ impl Workspace {
         Ok(())
     }
 
+    pub fn create_subtarea(
+        &mut self,
+        tarea_id: TareaId,
+        title: impl AsRef<str>,
+    ) -> Result<SubtareaId, SubtareaError> {
+        let title = title.as_ref().trim();
+        if title.is_empty() {
+            return Err(SubtareaError::EmptyTitle);
+        }
+        let Some(tarea) = self.tareas.iter_mut().find(|t| t.id() == tarea_id) else {
+            return Err(SubtareaError::TareaNotFound);
+        };
+        let id = SubtareaId::new(self.next_subtarea_id);
+        self.next_subtarea_id += 1;
+        tarea
+            .subtareas_mut()
+            .push(Subtarea::restore(id, title.to_owned(), false));
+        Ok(id)
+    }
+
+    pub fn toggle_subtarea(
+        &mut self,
+        tarea_id: TareaId,
+        subtarea_id: SubtareaId,
+    ) -> Result<(), SubtareaError> {
+        let Some(tarea) = self.tareas.iter_mut().find(|t| t.id() == tarea_id) else {
+            return Err(SubtareaError::TareaNotFound);
+        };
+        let Some(sub) = tarea
+            .subtareas_mut()
+            .iter_mut()
+            .find(|s| s.id() == subtarea_id)
+        else {
+            return Err(SubtareaError::NotFound);
+        };
+        sub.toggle();
+        Ok(())
+    }
+
+    pub fn rename_subtarea(
+        &mut self,
+        tarea_id: TareaId,
+        subtarea_id: SubtareaId,
+        title: impl AsRef<str>,
+    ) -> Result<(), SubtareaError> {
+        let title = title.as_ref().trim();
+        if title.is_empty() {
+            return Err(SubtareaError::EmptyTitle);
+        }
+        let Some(tarea) = self.tareas.iter_mut().find(|t| t.id() == tarea_id) else {
+            return Err(SubtareaError::TareaNotFound);
+        };
+        let Some(sub) = tarea
+            .subtareas_mut()
+            .iter_mut()
+            .find(|s| s.id() == subtarea_id)
+        else {
+            return Err(SubtareaError::NotFound);
+        };
+        sub.rename(title.to_owned());
+        Ok(())
+    }
+
+    pub fn move_subtarea(
+        &mut self,
+        tarea_id: TareaId,
+        subtarea_id: SubtareaId,
+        delta: isize,
+    ) -> Result<(), SubtareaError> {
+        let Some(tarea) = self.tareas.iter_mut().find(|t| t.id() == tarea_id) else {
+            return Err(SubtareaError::TareaNotFound);
+        };
+        let list = tarea.subtareas_mut();
+        let Some(pos) = list.iter().position(|s| s.id() == subtarea_id) else {
+            return Err(SubtareaError::NotFound);
+        };
+        let target = (pos as isize + delta).clamp(0, list.len().saturating_sub(1) as isize)
+            as usize;
+        if target != pos {
+            let item = list.remove(pos);
+            list.insert(target, item);
+        }
+        Ok(())
+    }
+
+    pub fn delete_subtarea(
+        &mut self,
+        tarea_id: TareaId,
+        subtarea_id: SubtareaId,
+    ) -> Result<(), SubtareaError> {
+        let Some(tarea) = self.tareas.iter_mut().find(|t| t.id() == tarea_id) else {
+            return Err(SubtareaError::TareaNotFound);
+        };
+        let list = tarea.subtareas_mut();
+        let Some(pos) = list.iter().position(|s| s.id() == subtarea_id) else {
+            return Err(SubtareaError::NotFound);
+        };
+        list.remove(pos);
+        Ok(())
+    }
+
     pub fn restore(entornos: Vec<Entorno>, proyectos: Vec<Proyecto>, tareas: Vec<Tarea>) -> Self {
         Self::restore_with_columns(entornos, proyectos, Vec::new(), tareas)
     }
@@ -744,6 +848,13 @@ impl Workspace {
             .max()
             .unwrap_or(0)
             + 1;
+        let next_subtarea_id = tareas
+            .iter()
+            .flat_map(|tarea| tarea.subtareas().iter())
+            .map(|sub| sub.id().get())
+            .max()
+            .unwrap_or(0)
+            + 1;
 
         let mut workspace = Self {
             entornos,
@@ -754,6 +865,7 @@ impl Workspace {
             next_proyecto_id,
             next_column_id,
             next_tarea_id,
+            next_subtarea_id,
         };
 
         let project_ids: Vec<ProyectoId> =

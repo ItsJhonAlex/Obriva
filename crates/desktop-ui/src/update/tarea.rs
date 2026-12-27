@@ -45,6 +45,7 @@ impl TaskflowApp {
             notes: text_editor::Content::with_text(tarea.notes()),
             tags: tarea.tags().to_vec(),
             tag_input: String::new(),
+            subtask_input: String::new(),
             error: None,
         };
 
@@ -236,6 +237,43 @@ impl TaskflowApp {
                     editor
                         .tags
                         .retain(|existing| existing.to_lowercase() != needle);
+                }
+            }
+            Message::TaskEditorSubtaskInputChanged(value) => {
+                if let Some(editor) = self.task_editor.as_mut() {
+                    editor.subtask_input = value;
+                    editor.error = None;
+                }
+            }
+            Message::TaskEditorAddSubtask => {
+                if let Some(editor) = self.task_editor.as_mut() {
+                    let tarea_id = editor.id;
+                    let draft = editor.subtask_input.clone();
+                    match self.workspace.create_subtarea(tarea_id, &draft) {
+                        Ok(_) => {
+                            editor.subtask_input.clear();
+                            editor.error = None;
+                        }
+                        Err(err) => {
+                            editor.error =
+                                Some(crate::theme::strings().subtask_error(err).to_owned());
+                        }
+                    }
+                }
+            }
+            Message::TaskEditorToggleSubtask(sub_id) => {
+                if let Some(editor) = self.task_editor.as_ref() {
+                    let _ = self.workspace.toggle_subtarea(editor.id, sub_id);
+                }
+            }
+            Message::TaskEditorMoveSubtask(sub_id, delta) => {
+                if let Some(editor) = self.task_editor.as_ref() {
+                    let _ = self.workspace.move_subtarea(editor.id, sub_id, delta);
+                }
+            }
+            Message::TaskEditorDeleteSubtask(sub_id) => {
+                if let Some(editor) = self.task_editor.as_ref() {
+                    let _ = self.workspace.delete_subtarea(editor.id, sub_id);
                 }
             }
             Message::SaveTaskEditor => {

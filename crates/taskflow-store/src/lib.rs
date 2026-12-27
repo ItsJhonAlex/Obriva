@@ -1,10 +1,12 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension};
 use taskflow_core::{
     AccentColor, DEFAULT_KANBAN_COLUMNS, Entorno, EntornoId, KanbanColumn, KanbanColumnDef,
-    KanbanColumnId, Priority, Proyecto, ProyectoId, Tarea, TareaId, TaskBoard, Workspace,
+    KanbanColumnId, Priority, Proyecto, ProyectoId, Subtarea, SubtareaId, Tarea, TareaId,
+    TaskBoard, Workspace,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +114,7 @@ pub fn load(path: &Path) -> Result<LoadedApp, LoadError> {
     }
 
     let connection = Connection::open(path).map_err(|_| LoadError::Corrupt)?;
+    let _ = connection.pragma_update(None, "foreign_keys", "ON");
     read_app(&connection).map_err(|_| LoadError::Corrupt)
 }
 
@@ -121,6 +124,7 @@ pub fn save(path: &Path, workspace: &Workspace, prefs: &UiPrefs) -> Result<(), S
     }
 
     let mut connection = Connection::open(path).map_err(|_| SaveError::Database)?;
+    let _ = connection.pragma_update(None, "foreign_keys", "ON");
     write_app(&mut connection, workspace, prefs).map_err(|_| SaveError::Database)
 }
 
@@ -188,6 +192,28 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
         }
     }
 
+    let mut subtareas_by_tarea: HashMap<u64, Vec<Subtarea>> = HashMap::new();
+    {
+        let mut statement = connection.prepare(
+            "SELECT id, tarea_id, title, done
+             FROM subtareas ORDER BY tarea_id, position, id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(1)? as u64,
+                Subtarea::restore(
+                    SubtareaId::new(row.get::<_, i64>(0)? as u64),
+                    row.get(2)?,
+                    row.get::<_, i64>(3)? != 0,
+                ),
+            ))
+        })?;
+        for row in rows {
+            let (tarea_id, sub) = row?;
+            subtareas_by_tarea.entry(tarea_id).or_default().push(sub);
+        }
+    }
+
     let mut tareas = Vec::new();
     {
         let mut statement = connection.prepare(
@@ -195,6 +221,7 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
              FROM tareas ORDER BY id",
         )?;
         let rows = statement.query_map([], |row| {
+            let tarea_id_raw = row.get::<_, i64>(0)? as u64;
             let board = TaskBoard::from_key(&row.get::<_, String>(4)?);
             let column = row
                 .get::<_, Option<String>>(5)?
@@ -209,8 +236,9 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
             let notes: String = row.get(9)?;
             let tags_json: String = row.get(10)?;
             let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
-            Ok(Tarea::restore_full(
-                TareaId::new(row.get::<_, i64>(0)? as u64),
+            let subs = subtareas_by_tarea.remove(&tarea_id_raw).unwrap_or_default();
+            Ok(Tarea::restore_with_subtareas(
+                TareaId::new(tarea_id_raw),
                 ProyectoId::new(row.get::<_, i64>(1)? as u64),
                 row.get(2)?,
                 board,
@@ -221,6 +249,7 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
                 due_date,
                 notes,
                 tags,
+                subs,
             ))
         })?;
         for row in rows {
@@ -263,6 +292,7 @@ fn write_app(
 ) -> rusqlite::Result<()> {
     ensure_schema(connection)?;
     let transaction = connection.transaction()?;
+    transaction.execute("DELETE FROM subtareas", [])?;
     transaction.execute("DELETE FROM tareas", [])?;
     transaction.execute("DELETE FROM kanban_columns", [])?;
     transaction.execute("DELETE FROM proyectos", [])?;
@@ -334,6 +364,23 @@ fn write_app(
             ))?;
         }
     }
+    {
+        let mut insert = transaction.prepare(
+            "INSERT INTO subtareas (id, tarea_id, title, done, position)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for tarea in workspace.tareas() {
+            for (pos, sub) in tarea.subtareas().iter().enumerate() {
+                insert.execute((
+                    sub.id().get() as i64,
+                    tarea.id().get() as i64,
+                    sub.title(),
+                    i64::from(sub.done()),
+                    pos as i64,
+                ))?;
+            }
+        }
+    }
 
     transaction.execute(
         "INSERT INTO app_state (
@@ -356,7 +403,7 @@ fn write_app(
     transaction.commit()
 }
 
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
 fn schema_version(connection: &Connection) -> rusqlite::Result<i32> {
     connection.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -402,6 +449,13 @@ fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
             due_date TEXT,
             notes TEXT NOT NULL DEFAULT '',
             tags TEXT NOT NULL DEFAULT '[]'
+         );
+         CREATE TABLE IF NOT EXISTS subtareas (
+            id INTEGER PRIMARY KEY,
+            tarea_id INTEGER NOT NULL REFERENCES tareas(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            done INTEGER NOT NULL DEFAULT 0,
+            position INTEGER NOT NULL DEFAULT 0
          );
          CREATE TABLE IF NOT EXISTS app_state (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -946,7 +1000,7 @@ mod rich_migration_tests {
         let version: i32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, SCHEMA_VERSION);
 
         let ws = loaded.workspace;
         let p = ProyectoId::new(10);
@@ -1006,6 +1060,93 @@ mod rich_migration_tests {
         assert_eq!(cols[2].id(), review);
         assert_eq!(cols[2].name(), "Review");
         assert_eq!(loaded.tarea(card).unwrap().column_id(), Some(review));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrates_v3_database_to_v4_and_persists_subtareas() {
+        let dir = std::env::temp_dir().join(format!(
+            "obriva-v3-to-v4-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("obriva.db");
+
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE entornos (id INTEGER PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL DEFAULT 'default', icon TEXT);
+                 CREATE TABLE proyectos (id INTEGER PRIMARY KEY, entorno_id INTEGER NOT NULL, name TEXT NOT NULL, board TEXT NOT NULL DEFAULT 'checklist', color TEXT NOT NULL DEFAULT 'default', icon TEXT);
+                 CREATE TABLE kanban_columns (id INTEGER PRIMARY KEY, proyecto_id INTEGER NOT NULL, name TEXT NOT NULL, position INTEGER NOT NULL, is_done INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE tareas (
+                    id INTEGER PRIMARY KEY,
+                    proyecto_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    done INTEGER NOT NULL,
+                    board TEXT NOT NULL DEFAULT 'checklist',
+                    kanban_column TEXT,
+                    column_id INTEGER,
+                    priority INTEGER NOT NULL DEFAULT 0,
+                    due_date TEXT,
+                    notes TEXT NOT NULL DEFAULT '',
+                    tags TEXT NOT NULL DEFAULT '[]'
+                 );
+                 CREATE TABLE app_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    selected_entorno INTEGER,
+                    selected_proyecto INTEGER,
+                    sidebar_position TEXT NOT NULL,
+                    sidebar_expanded INTEGER NOT NULL,
+                    sidebar_size REAL NOT NULL
+                 );
+                 INSERT INTO entornos (id, name, color, icon) VALUES (1, 'Trabajo', 'blue', NULL);
+                 INSERT INTO proyectos (id, entorno_id, name, board, color, icon) VALUES (10, 1, 'Obriva', 'checklist', 'teal', NULL);
+                 INSERT INTO kanban_columns (id, proyecto_id, name, position, is_done) VALUES (1, 10, 'To do', 0, 0), (2, 10, 'Doing', 1, 0), (3, 10, 'Done', 2, 1);
+                 INSERT INTO tareas (id, proyecto_id, title, done, board, kanban_column, column_id, priority, due_date, notes, tags)
+                 VALUES (100, 10, 'Release v0.2', 0, 'checklist', NULL, NULL, 2, '2026-12-30', '', '[]');
+                 PRAGMA user_version = 3;",
+            )
+            .unwrap();
+        }
+
+        let mut loaded = load(&db).expect("v3 database should migrate cleanly to v4");
+        let conn = Connection::open(&db).unwrap();
+        let version: i32 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 4);
+
+        let tid = TareaId::new(100);
+        assert!(loaded.workspace.tarea(tid).unwrap().subtareas().is_empty());
+
+        let s1 = loaded.workspace.create_subtarea(tid, "Write docs").unwrap();
+        let s2 = loaded.workspace.create_subtarea(tid, "Run tests").unwrap();
+        loaded.workspace.toggle_subtarea(tid, s2).unwrap();
+        loaded.workspace.move_subtarea(tid, s2, -1).unwrap();
+
+        save(&db, &loaded.workspace, &loaded.prefs).unwrap();
+        let reloaded = load(&db).unwrap().workspace;
+        let subs = reloaded.tarea(tid).unwrap().subtareas();
+        assert_eq!(subs.len(), 2);
+        assert_eq!(subs[0].id(), s2);
+        assert_eq!(subs[0].title(), "Run tests");
+        assert!(subs[0].done());
+        assert_eq!(subs[1].id(), s1);
+        assert_eq!(subs[1].title(), "Write docs");
+        assert!(!subs[1].done());
+
+        // Deleting parent task cascades and removes subtasks from SQLite
+        let mut ws = reloaded;
+        ws.delete_tarea(tid).unwrap();
+        save(&db, &ws, &loaded.prefs).unwrap();
+        let remaining_subs: i64 = conn
+            .query_row("SELECT COUNT(*) FROM subtareas", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(remaining_subs, 0);
 
         let _ = fs::remove_dir_all(&dir);
     }

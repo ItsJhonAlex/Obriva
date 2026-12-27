@@ -7,7 +7,7 @@ use taskflow_core::{KanbanColumnDef, KanbanColumnId, Proyecto, Tarea, TareaId};
 use super::checklist::{board_tabs, project_title_header, task_item};
 use super::dialogs::create_tarea_form;
 use super::panels::TaskPanel;
-use super::search::{search_filter_bar, task_badges};
+use super::search::{progress_bar, search_filter_bar, task_badges};
 use crate::message::Message;
 use crate::theme::*;
 
@@ -355,6 +355,9 @@ pub(super) fn kanban_card<'a>(
     let mut card_body = column![title_row].spacing(6).width(Fill);
     if let Some(badges) = task_badges(tarea, tareas.today) {
         card_body = card_body.push(badges);
+    }
+    if let Some((done, total)) = tarea.subtask_progress() {
+        card_body = card_body.push(progress_bar(done, total, 4.0));
     }
 
     mouse_area(
