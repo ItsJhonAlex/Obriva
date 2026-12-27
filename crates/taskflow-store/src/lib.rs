@@ -279,7 +279,17 @@ fn write_app(
     transaction.commit()
 }
 
+const SCHEMA_VERSION: i32 = 1;
+
+fn schema_version(connection: &Connection) -> rusqlite::Result<i32> {
+    connection.query_row("PRAGMA user_version", [], |row| row.get(0))
+}
+
 fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
+    if schema_version(connection)? >= SCHEMA_VERSION {
+        return Ok(());
+    }
+
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS entornos (
             id INTEGER PRIMARY KEY,
@@ -321,6 +331,7 @@ fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
         "TEXT NOT NULL DEFAULT 'checklist'",
     )?;
     ensure_column(connection, "tareas", "kanban_column", "TEXT")?;
+    connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
 }
 
@@ -561,5 +572,22 @@ mod tests {
         let root = temp_root("fresh");
         assert_eq!(resolve_db_path(&root), obriva_db_path(&root));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stamps_schema_version_after_the_first_open() {
+        let path = temp_db("schema-version");
+        save(&path, &Workspace::new(), &UiPrefs::default()).unwrap();
+
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        let version: i32 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+
+        let loaded = load(&path).expect("versioned database should still load");
+        assert!(loaded.workspace.entornos().is_empty());
+
+        let _ = std::fs::remove_file(&path);
     }
 }

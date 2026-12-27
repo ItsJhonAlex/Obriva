@@ -96,6 +96,10 @@ impl TaskflowApp {
     pub fn boot(cli: CliArgs) -> Self {
         let look_path = look_json_path();
         let look = load_look(look_path.as_deref(), &cli, system_prefers_dark());
+        Self::boot_prepared(cli, look, look_path)
+    }
+
+    pub fn boot_prepared(cli: CliArgs, look: Look, look_path: Option<std::path::PathBuf>) -> Self {
         theme::install(look.clone());
         let stamp = look_path.as_deref().and_then(look_stamp);
         let mut app = Self::from_storage();
