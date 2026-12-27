@@ -4,5 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-iced = "0.14.0"
-taskflow-core = { version = "0.1.0", path = "../taskflow-core" }
+iced = { workspace = true }
+taskflow-core = { workspace = true }
+taskflow-store = { workspace = true }
+taskflow-ui = { workspace = true }

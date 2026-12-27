@@ -2,11 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension};
-
-use crate::entorno::{Entorno, EntornoId};
-use crate::proyecto::{Proyecto, ProyectoId};
-use crate::tarea::{KanbanColumn, TaskBoard, Tarea, TareaId};
-use crate::workspace::Workspace;
+use taskflow_core::{
+    Entorno, EntornoId, KanbanColumn, Proyecto, ProyectoId, TaskBoard, Tarea, TareaId, Workspace,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct UiPrefs {
@@ -109,8 +107,8 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
 
     let mut proyectos = Vec::new();
     {
-        let mut statement = connection
-            .prepare("SELECT id, entorno_id, name, board FROM proyectos ORDER BY id")?;
+        let mut statement =
+            connection.prepare("SELECT id, entorno_id, name, board FROM proyectos ORDER BY id")?;
         let rows = statement.query_map([], |row| {
             Ok(Proyecto::restore(
                 ProyectoId::new(row.get::<_, i64>(0)? as u64),
@@ -126,10 +124,9 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
 
     let mut tareas = Vec::new();
     {
-        let mut statement =
-            connection.prepare(
-                "SELECT id, proyecto_id, title, done, board, kanban_column FROM tareas ORDER BY id",
-            )?;
+        let mut statement = connection.prepare(
+            "SELECT id, proyecto_id, title, done, board, kanban_column FROM tareas ORDER BY id",
+        )?;
         let rows = statement.query_map([], |row| {
             let board = TaskBoard::from_key(&row.get::<_, String>(4)?);
             let column = row
@@ -191,8 +188,7 @@ fn write_app(
     transaction.execute("DELETE FROM entornos", [])?;
 
     {
-        let mut insert =
-            transaction.prepare("INSERT INTO entornos (id, name) VALUES (?1, ?2)")?;
+        let mut insert = transaction.prepare("INSERT INTO entornos (id, name) VALUES (?1, ?2)")?;
         for entorno in workspace.entornos() {
             insert.execute((entorno.id().get() as i64, entorno.name()))?;
         }
@@ -210,11 +206,10 @@ fn write_app(
         }
     }
     {
-        let mut insert = transaction
-            .prepare(
-                "INSERT INTO tareas (id, proyecto_id, title, done, board, kanban_column)
+        let mut insert = transaction.prepare(
+            "INSERT INTO tareas (id, proyecto_id, title, done, board, kanban_column)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )?;
+        )?;
         for tarea in workspace.tareas() {
             insert.execute((
                 tarea.id().get() as i64,
@@ -312,4 +307,173 @@ fn ensure_column(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use taskflow_core::{KanbanColumn, ProyectoId, TareaId, TaskBoard, Workspace};
+
+    fn temp_db(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "taskflow-persist-{}-{name}.db",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    #[test]
+    fn loads_an_empty_workspace_when_the_database_is_missing() {
+        let path = temp_db("missing");
+
+        let loaded = load(&path).expect("missing database should load as empty");
+
+        assert!(loaded.workspace.entornos().is_empty());
+        assert!(loaded.workspace.proyectos().is_empty());
+        assert!(loaded.workspace.tareas().is_empty());
+        assert_eq!(loaded.prefs, UiPrefs::default());
+    }
+
+    #[test]
+    fn saves_and_loads_workspace_data_and_prefs() {
+        let path = temp_db("roundtrip");
+        let mut workspace = Workspace::new();
+        let personal = workspace.create_entorno("Personal").unwrap();
+        let casa = workspace.create_proyecto(personal, "Casa").unwrap();
+        let pan = workspace.create_tarea(casa, "Comprar pan").unwrap();
+        workspace.toggle_tarea(pan).unwrap();
+        let prefs = UiPrefs {
+            selected_entorno: Some(personal),
+            selected_proyecto: Some(casa),
+            sidebar_position: "Right".to_owned(),
+            sidebar_expanded: false,
+            sidebar_size: 312.0,
+        };
+
+        save(&path, &workspace, &prefs).expect("save should succeed");
+        let loaded = load(&path).expect("saved database should load");
+
+        assert_eq!(loaded.workspace.entorno(personal).unwrap().name(), "Personal");
+        assert_eq!(loaded.workspace.proyecto(casa).unwrap().name(), "Casa");
+        let tarea = loaded.workspace.tarea(pan).unwrap();
+        assert_eq!(tarea.title(), "Comprar pan");
+        assert!(tarea.done());
+        assert_eq!(tarea.board(), TaskBoard::Checklist);
+        assert_eq!(loaded.prefs, prefs);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn saves_and_loads_kanban_tareas_and_proyecto_board() {
+        let path = temp_db("kanban-roundtrip");
+        let mut workspace = Workspace::new();
+        let personal = workspace.create_entorno("Personal").unwrap();
+        let casa = workspace.create_proyecto(personal, "Casa").unwrap();
+        workspace.create_tarea(casa, "Comprar pan").unwrap();
+        let card = workspace
+            .create_kanban_tarea(casa, "Diseñar tablero", KanbanColumn::Doing)
+            .unwrap();
+        workspace
+            .set_proyecto_board(casa, TaskBoard::Kanban)
+            .unwrap();
+
+        save(&path, &workspace, &UiPrefs::default()).expect("save should succeed");
+        let loaded = load(&path).expect("saved database should load");
+
+        let checklist = loaded
+            .workspace
+            .tareas_of_board(casa, TaskBoard::Checklist);
+        let kanban = loaded.workspace.tareas_of_board(casa, TaskBoard::Kanban);
+        assert_eq!(checklist.len(), 1);
+        assert_eq!(checklist[0].title(), "Comprar pan");
+        assert_eq!(kanban.len(), 1);
+        assert_eq!(kanban[0].id(), card);
+        assert_eq!(kanban[0].column(), Some(KanbanColumn::Doing));
+        assert_eq!(
+            loaded.workspace.proyecto(casa).unwrap().board(),
+            TaskBoard::Kanban
+        );
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn loads_legacy_tareas_as_checklist() {
+        let path = temp_db("legacy-tareas");
+        {
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE entornos (
+                        id INTEGER PRIMARY KEY,
+                        name TEXT NOT NULL
+                     );
+                     CREATE TABLE proyectos (
+                        id INTEGER PRIMARY KEY,
+                        entorno_id INTEGER NOT NULL,
+                        name TEXT NOT NULL
+                     );
+                     CREATE TABLE tareas (
+                        id INTEGER PRIMARY KEY,
+                        proyecto_id INTEGER NOT NULL,
+                        title TEXT NOT NULL,
+                        done INTEGER NOT NULL
+                     );
+                     CREATE TABLE app_state (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        selected_entorno INTEGER,
+                        selected_proyecto INTEGER,
+                        sidebar_position TEXT NOT NULL,
+                        sidebar_expanded INTEGER NOT NULL,
+                        sidebar_size REAL NOT NULL
+                     );
+                     INSERT INTO entornos (id, name) VALUES (1, 'Casa');
+                     INSERT INTO proyectos (id, entorno_id, name) VALUES (1, 1, 'Compras');
+                     INSERT INTO tareas (id, proyecto_id, title, done) VALUES (1, 1, 'Leche', 1);",
+                )
+                .unwrap();
+        }
+
+        let loaded = load(&path).expect("legacy database should load");
+        let tarea = loaded.workspace.tarea(TareaId::new(1)).unwrap();
+        assert_eq!(tarea.title(), "Leche");
+        assert!(tarea.done());
+        assert_eq!(tarea.board(), TaskBoard::Checklist);
+        assert_eq!(
+            loaded.workspace.proyecto(ProyectoId::new(1)).unwrap().board(),
+            TaskBoard::Checklist
+        );
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn continues_ids_after_loading() {
+        let path = temp_db("ids");
+        let mut workspace = Workspace::new();
+        let personal = workspace.create_entorno("Personal").unwrap();
+        workspace.create_proyecto(personal, "Casa").unwrap();
+
+        save(&path, &workspace, &UiPrefs::default()).unwrap();
+        let mut loaded = load(&path).unwrap().workspace;
+        let trabajo = loaded.create_entorno("Trabajo").unwrap();
+
+        assert_ne!(trabajo, personal);
+        assert_eq!(loaded.entornos().len(), 2);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn rejects_a_corrupt_database() {
+        let path = temp_db("corrupt");
+        std::fs::write(&path, b"this is not sqlite").unwrap();
+
+        let error = load(&path).expect_err("corrupt database must be rejected");
+        assert_eq!(error, LoadError::Corrupt);
+
+        let _ = std::fs::remove_file(&path);
+    }
 }

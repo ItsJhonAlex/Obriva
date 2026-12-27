@@ -1,0 +1,147 @@
+use iced::widget::{button, checkbox, column, container, mouse_area, rich_text, row, scrollable, space, span, text, text_input};
+use iced::{Border, Color, Element, Fill};
+use taskflow_core::{Tarea, TaskBoard};
+
+use super::dialogs::create_tarea_form;
+use super::kanban::kanban_board;
+use super::panels::TaskPanel;
+use crate::message::Message;
+use crate::theme::*;
+
+pub(super) fn task_board<'a>(proyecto_name: &'a str, tareas: TaskPanel<'a>) -> Element<'a, Message> {
+    match tareas.board {
+        TaskBoard::Checklist => checklist_board(proyecto_name, tareas),
+        TaskBoard::Kanban => kanban_board(proyecto_name, tareas),
+    }
+}
+
+pub(super) fn board_tabs(current: TaskBoard) -> Element<'static, Message> {
+    row![
+        board_tab("Checklist", TaskBoard::Checklist, current),
+        board_tab("Kanban", TaskBoard::Kanban, current),
+    ]
+    .spacing(6)
+    .into()
+}
+
+pub(super) fn board_tab(label: &'static str, board: TaskBoard, current: TaskBoard) -> Element<'static, Message> {
+    let selected = board == current;
+    button(text(label).size(13).color(TEXT))
+        .padding([6, 10])
+        .on_press(Message::SelectTaskBoard(board))
+        .style(move |_, status| {
+            menu_button_style(if selected { SELECTED_BG } else { Color::TRANSPARENT }, status)
+        })
+        .into()
+}
+
+pub(super) fn checklist_board<'a>(proyecto_name: &'a str, tareas: TaskPanel<'a>) -> Element<'a, Message> {
+    let items = tareas.of_selected_proyecto();
+    let list: Element<'_, Message> = if items.is_empty() {
+        text("Este proyecto todavía no tiene tareas.")
+            .size(14)
+            .color(MUTED)
+            .into()
+    } else {
+        let mut column = column([]).spacing(4).width(Fill);
+        for tarea in items {
+            column = column.push(task_item(tarea, tareas));
+            if tareas.editing == Some(tarea.id())
+                && let Some(error) = tareas.edit_error
+            {
+                column = column.push(text(error).size(12).color(DANGER));
+            }
+        }
+        column.into()
+    };
+
+    let mut board = column![
+        text(proyecto_name).size(22).color(TEXT),
+        board_tabs(tareas.board),
+        task_header(),
+        scrollable(list).height(Fill).width(Fill),
+    ]
+    .spacing(12)
+    .width(Fill)
+    .height(Fill);
+
+    if tareas.creating {
+        board = board.push(create_tarea_form(tareas));
+    }
+
+    board.into()
+}
+
+pub(super) fn task_header<'a>() -> Element<'a, Message> {
+    row![
+        text("Tareas").size(12).color(MUTED),
+        space().width(Fill),
+        button(text("+").size(16).color(TEXT))
+            .padding([1, 7])
+            .on_press(Message::StartCreateTarea)
+            .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+    ]
+    .spacing(8)
+    .align_y(iced::Center)
+    .width(Fill)
+    .into()
+}
+
+pub(super) fn task_item<'a>(tarea: &'a Tarea, tareas: TaskPanel<'a>) -> Element<'a, Message> {
+    if tareas.editing == Some(tarea.id()) {
+        return mouse_area(
+            container(
+                text_input("Título de la tarea", tareas.edit_draft)
+                    .id(tareas.rename_input_id)
+                    .on_input(Message::TareaRenameChanged)
+                    .on_submit(Message::SaveTareaRename)
+                    .padding(6)
+                    .width(Fill),
+            )
+            .width(Fill)
+            .padding([4, 6])
+            .style(|_| container::Style {
+                background: Some(MENU_HOVER.into()),
+                border: Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: 6.0.into(),
+                },
+                ..container::Style::default()
+            }),
+        )
+        .on_right_press(Message::OpenTareaItemMenu(tarea.id()))
+        .into();
+    }
+
+    let title_color = if tarea.done() { MUTED } else { TEXT };
+    mouse_area(
+        container(
+            row![
+                checkbox(tarea.done()).on_toggle({
+                    let id = tarea.id();
+                    move |_| Message::ToggleTarea(id)
+                }),
+                rich_text![span::<(), iced::Font>(tarea.title())
+                    .strikethrough(tarea.done())
+                    .color(title_color)]
+                .size(14),
+            ]
+            .spacing(10)
+            .align_y(iced::Center),
+        )
+        .width(Fill)
+        .padding([6, 8])
+        .style(|_| container::Style {
+            background: Some(Color::TRANSPARENT.into()),
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 6.0.into(),
+            },
+            ..container::Style::default()
+        }),
+    )
+    .on_right_press(Message::OpenTareaItemMenu(tarea.id()))
+    .into()
+}

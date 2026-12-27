@@ -5,7 +5,7 @@ use crate::tarea::TaskBoard;
 pub struct ProyectoId(u64);
 
 impl ProyectoId {
-    pub(crate) fn new(value: u64) -> Self {
+    pub fn new(value: u64) -> Self {
         Self(value)
     }
 
@@ -27,7 +27,7 @@ impl Proyecto {
         Self::restore(id, entorno_id, name, TaskBoard::Checklist)
     }
 
-    pub(crate) fn restore(
+    pub fn restore(
         id: ProyectoId,
         entorno_id: EntornoId,
         name: String,

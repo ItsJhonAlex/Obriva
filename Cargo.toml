@@ -2,9 +2,45 @@
 resolver = "2"
 members = [
     "crates/taskflow-core",
+    "crates/taskflow-store",
+    "crates/taskflow-ui",
     "crates/mcp-server",
-    "crates/desktop-ui"
+    "crates/desktop-ui",
 ]
+
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+
+[workspace.dependencies]
+iced = "0.14.0"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+taskflow-core = { path = "crates/taskflow-core" }
+taskflow-store = { path = "crates/taskflow-store" }
+taskflow-ui = { path = "crates/taskflow-ui" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.dev.package.taskflow-core]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+panic = "abort"
+strip = true
+debug = false
+
+# Iterating on optimized builds: release without LTO, incremental.
+#   cargo build --profile fast -p desktop-ui
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

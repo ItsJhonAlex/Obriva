@@ -1,0 +1,93 @@
+use taskflow_core::Workspace;
+use taskflow_store::UiPrefs;
+use taskflow_ui::sidebar::{Sidebar, SidebarPosition};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PersistSnapshot {
+    pub workspace: Workspace,
+    pub prefs: UiPrefs,
+}
+
+pub fn sidebar_position_key(position: SidebarPosition) -> &'static str {
+    match position {
+        SidebarPosition::Left => "Left",
+        SidebarPosition::Right => "Right",
+        SidebarPosition::Top => "Top",
+        SidebarPosition::Bottom => "Bottom",
+    }
+}
+
+pub fn sidebar_position_from_key(value: &str) -> SidebarPosition {
+    match value {
+        "Right" => SidebarPosition::Right,
+        "Top" => SidebarPosition::Top,
+        "Bottom" => SidebarPosition::Bottom,
+        _ => SidebarPosition::Left,
+    }
+}
+
+pub fn snapshot(
+    workspace: &Workspace,
+    selected_entorno: Option<taskflow_core::EntornoId>,
+    selected_proyecto: Option<taskflow_core::ProyectoId>,
+    sidebar: &Sidebar,
+) -> PersistSnapshot {
+    PersistSnapshot {
+        workspace: workspace.clone(),
+        prefs: UiPrefs {
+            selected_entorno,
+            selected_proyecto,
+            sidebar_position: sidebar_position_key(sidebar.position).to_owned(),
+            sidebar_expanded: sidebar.expanded,
+            sidebar_size: sidebar.stored_size(),
+        },
+    }
+}
+
+pub fn should_write(
+    live_cursor_move: bool,
+    current: &PersistSnapshot,
+    last_persisted: &PersistSnapshot,
+) -> bool {
+    !live_cursor_move && current != last_persisted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use taskflow_core::Workspace;
+    use taskflow_ui::sidebar::Sidebar;
+
+    fn empty_snapshot() -> PersistSnapshot {
+        snapshot(&Workspace::new(), None, None, &Sidebar::default())
+    }
+
+    #[test]
+    fn skips_writes_when_only_the_cursor_moved() {
+        let last = empty_snapshot();
+        let mut sidebar = Sidebar::default();
+        sidebar.start_drag();
+        sidebar.drag_to(300.0, 0.0);
+        let current = snapshot(&Workspace::new(), None, None, &sidebar);
+
+        assert_ne!(current, last);
+        assert!(!should_write(true, &current, &last));
+        assert!(should_write(false, &current, &last));
+    }
+
+    #[test]
+    fn skips_writes_when_persisted_state_is_unchanged() {
+        let snapshot = empty_snapshot();
+        assert!(!should_write(false, &snapshot, &snapshot));
+    }
+
+    #[test]
+    fn writes_when_workspace_data_changes() {
+        let last = empty_snapshot();
+        let mut workspace = Workspace::new();
+        workspace.create_entorno("Personal").unwrap();
+        let current = snapshot(&workspace, None, None, &Sidebar::default());
+
+        assert!(should_write(false, &current, &last));
+    }
+}

@@ -2,7 +2,7 @@
 pub struct EntornoId(u64);
 
 impl EntornoId {
-    pub(crate) fn new(value: u64) -> Self {
+    pub fn new(value: u64) -> Self {
         Self(value)
     }
 
@@ -18,7 +18,7 @@ pub struct Entorno {
 }
 
 impl Entorno {
-    pub(crate) fn new(id: EntornoId, name: String) -> Self {
+    pub fn new(id: EntornoId, name: String) -> Self {
         Self { id, name }
     }
 

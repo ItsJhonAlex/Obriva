@@ -61,7 +61,7 @@ impl KanbanColumn {
 pub struct TareaId(u64);
 
 impl TareaId {
-    pub(crate) fn new(value: u64) -> Self {
+    pub fn new(value: u64) -> Self {
         Self(value)
     }
 
@@ -101,7 +101,7 @@ impl Tarea {
         Self::restore(id, proyecto_id, title, TaskBoard::Kanban, false, column)
     }
 
-    pub(crate) fn restore(
+    pub fn restore(
         id: TareaId,
         proyecto_id: ProyectoId,
         title: String,

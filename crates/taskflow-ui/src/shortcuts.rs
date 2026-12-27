@@ -1,0 +1,125 @@
+use crate::sidebar::SidebarPosition;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    ToggleSidebar,
+    SetSidebarPosition(SidebarPosition),
+    CloseMenu,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShortcutKey {
+    Escape,
+    KeyB,
+    ArrowLeft,
+    ArrowRight,
+    ArrowUp,
+    ArrowDown,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ShortcutModifiers {
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+pub fn from_key_press(key: ShortcutKey, modifiers: ShortcutModifiers, repeat: bool) -> Option<Shortcut> {
+    if repeat {
+        return None;
+    }
+
+    if key == ShortcutKey::Escape {
+        return Some(Shortcut::CloseMenu);
+    }
+
+    if modifiers.control && !modifiers.alt && !modifiers.shift && key == ShortcutKey::KeyB {
+        return Some(Shortcut::ToggleSidebar);
+    }
+
+    if modifiers.control && modifiers.alt {
+        return match key {
+            ShortcutKey::ArrowLeft => Some(Shortcut::SetSidebarPosition(SidebarPosition::Left)),
+            ShortcutKey::ArrowRight => Some(Shortcut::SetSidebarPosition(SidebarPosition::Right)),
+            ShortcutKey::ArrowUp => Some(Shortcut::SetSidebarPosition(SidebarPosition::Top)),
+            ShortcutKey::ArrowDown => Some(Shortcut::SetSidebarPosition(SidebarPosition::Bottom)),
+            _ => None,
+        };
+    }
+
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(key: ShortcutKey, modifiers: ShortcutModifiers) -> Option<Shortcut> {
+        from_key_press(key, modifiers, false)
+    }
+
+    #[test]
+    fn ctrl_b_toggles_the_sidebar() {
+        assert_eq!(
+            press(
+                ShortcutKey::KeyB,
+                ShortcutModifiers {
+                    control: true,
+                    ..ShortcutModifiers::default()
+                }
+            ),
+            Some(Shortcut::ToggleSidebar)
+        );
+    }
+
+    #[test]
+    fn ctrl_alt_arrows_move_the_sidebar() {
+        let modifiers = ShortcutModifiers {
+            control: true,
+            alt: true,
+            shift: false,
+        };
+
+        assert_eq!(
+            press(ShortcutKey::ArrowLeft, modifiers),
+            Some(Shortcut::SetSidebarPosition(SidebarPosition::Left))
+        );
+        assert_eq!(
+            press(ShortcutKey::ArrowRight, modifiers),
+            Some(Shortcut::SetSidebarPosition(SidebarPosition::Right))
+        );
+        assert_eq!(
+            press(ShortcutKey::ArrowUp, modifiers),
+            Some(Shortcut::SetSidebarPosition(SidebarPosition::Top))
+        );
+        assert_eq!(
+            press(ShortcutKey::ArrowDown, modifiers),
+            Some(Shortcut::SetSidebarPosition(SidebarPosition::Bottom))
+        );
+    }
+
+    #[test]
+    fn escape_closes_the_menu() {
+        assert_eq!(
+            from_key_press(ShortcutKey::Escape, ShortcutModifiers::default(), false),
+            Some(Shortcut::CloseMenu)
+        );
+    }
+
+    #[test]
+    fn ignores_repeats_and_unrelated_keys() {
+        assert_eq!(
+            from_key_press(
+                ShortcutKey::KeyB,
+                ShortcutModifiers {
+                    control: true,
+                    ..ShortcutModifiers::default()
+                },
+                true,
+            ),
+            None
+        );
+        assert_eq!(press(ShortcutKey::KeyB, ShortcutModifiers::default()), None);
+    }
+}

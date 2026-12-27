@@ -614,6 +614,8 @@ version = "0.1.0"
 dependencies = [
  "iced",
  "taskflow-core",
+ "taskflow-store",
+ "taskflow-ui",
 ]
 
 [[package]]
@@ -1575,6 +1577,7 @@ name = "mcp-server"
 version = "0.1.0"
 dependencies = [
  "taskflow-core",
+ "taskflow-store",
 ]
 
 [[package]]
@@ -2821,8 +2824,20 @@ dependencies = [
 [[package]]
 name = "taskflow-core"
 version = "0.1.0"
+
+[[package]]
+name = "taskflow-store"
+version = "0.1.0"
 dependencies = [
  "rusqlite",
+ "taskflow-core",
+]
+
+[[package]]
+name = "taskflow-ui"
+version = "0.1.0"
+dependencies = [
+ "taskflow-core",
 ]
 
 [[package]]
