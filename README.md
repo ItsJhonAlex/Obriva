@@ -83,16 +83,16 @@ Replace `sha256` and `size` with the values printed by the release workflow.
   "by": "community",
   "author": "ItsJhonAlex",
   "experimental": true,
-  "source": "https://github.com/ItsJhonAlex/taskflow-rs",
+  "source": "https://github.com/ItsJhonAlex/Obriva",
   "files": {
     "x64": {
-      "url": "https://github.com/ItsJhonAlex/taskflow-rs/releases/download/v0.1.0/obriva-windows-x64.zip",
+      "url": "https://github.com/ItsJhonAlex/Obriva/releases/download/v0.1.0/obriva-windows-x64.zip",
       "sha256": "<64 hex digits>",
       "size": 1234567
     }
   },
   "uninstall": "--uninstall",
-  "icon": "https://github.com/ItsJhonAlex/taskflow-rs/releases/download/v0.1.0/obriva.png",
+  "icon": "https://github.com/ItsJhonAlex/Obriva/releases/download/v0.1.0/obriva.png",
   "summary": "A local task workspace with spaces, projects, checklists, and Kanban boards.",
   "description": "Obriva keeps spaces, projects, checklists, and Kanban boards in a local SQLite database. It follows the rustyfiles look while it runs: theme, colours, accent, font, text size, language, and window material. Existing TaskFlow data under %APPDATA%\\TaskFlow is copied into %APPDATA%\\Obriva on first launch. It sends nothing over the network.",
   "usage": "Install it, then Open it. Create a space, add a project, and switch between Checklist and Kanban. Right-click the sidebar to collapse it or move it to another side. Data stays in %APPDATA%\\Obriva."
