@@ -209,10 +209,10 @@ impl TaskflowApp {
         crate::look::map_theme(self.look.theme)
     }
 
-    fn apply_look(&mut self, look: Look) {
+    fn apply_look(&mut self, look: Look) -> Task<Message> {
         theme::install(look.clone());
         self.look = look;
-        crate::material::apply_to_window(&self.look);
+        apply_material(&self.look)
     }
 
     pub(crate) fn reload_look_if_changed(&mut self) -> Task<Message> {
@@ -225,8 +225,7 @@ impl TaskflowApp {
         }
         self.look_stamp = stamp;
         let look = load_look(Some(&path), &self.cli, system_prefers_dark());
-        self.apply_look(look);
-        Task::none()
+        self.apply_look(look)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -351,6 +350,26 @@ impl TaskflowApp {
 
         Subscription::batch([resize, event::listen_with(on_runtime_event), look, opened])
     }
+}
+
+pub(crate) fn apply_material(look: &Look) -> Task<Message> {
+    let look = look.clone();
+    window::oldest().then(move |id| match id {
+        Some(id) => {
+            let look = look.clone();
+            window::run(id, crate::material::hwnd_from_iced_window).then(move |hwnd| {
+                match hwnd {
+                    Some(hwnd) => crate::material::apply_to_native_hwnd(&look, hwnd),
+                    None => crate::material::apply_to_window(&look),
+                }
+                Task::none()
+            })
+        }
+        None => {
+            crate::material::apply_to_window(&look);
+            Task::none()
+        }
+    })
 }
 
 fn on_runtime_event(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
