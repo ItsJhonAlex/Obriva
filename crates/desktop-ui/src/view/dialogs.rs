@@ -2,9 +2,9 @@ use iced::widget::{
     button, checkbox, column, container, mouse_area, opaque, rich_text, row, scrollable, space,
     span, text, text_editor, text_input,
 };
-use taskflow_core::{AccentColor, PRESET_ICONS, Priority, Subtarea};
+use taskflow_core::{AccentColor, PRESET_ICONS, Priority, Recurrence, Subtarea};
 
-use crate::app::TaskEditor;
+use crate::app::{CitaEditor, TaskEditor};
 use iced::{Border, Color, Element, Fill, Length};
 
 use super::panels::{EntornoPanel, ProjectPanel, TaskPanel};
@@ -319,6 +319,19 @@ pub(super) fn task_editor_dialog<'a>(
     title_input_id: &'static str,
     tag_input_id: &'static str,
 ) -> Element<'a, Message> {
+    let recurrence_pills: Vec<Element<'a, Message>> = Recurrence::ALL
+        .into_iter()
+        .map(|recurrence| {
+            let selected = editor.recurrence == recurrence;
+            let tint = recurrence.is_recurring().then(accent_color);
+            button(text(strings().recurrence(recurrence)).size(scaled(12.0)))
+                .padding([4, 10])
+                .on_press(Message::TaskEditorRecurrenceChanged(recurrence))
+                .style(move |_, status| pill_button_style(selected, tint, status))
+                .into()
+        })
+        .collect();
+
     let priority_pills: Vec<Element<'a, Message>> = Priority::ALL
         .into_iter()
         .map(|priority| {
@@ -538,6 +551,12 @@ pub(super) fn task_editor_dialog<'a>(
         ]
         .spacing(6)
         .width(Fill),
+        column![
+            text(strings().recurrence_label()).size(scaled(12.0)).color(muted()),
+            row(recurrence_pills).spacing(6).wrap(),
+        ]
+        .spacing(6)
+        .width(Fill),
         tags_section,
         subtasks_section,
         column![
@@ -599,5 +618,286 @@ pub(super) fn task_editor_dialog<'a>(
         .height(Fill)
         .center_x(Fill)
         .center_y(Fill)
+        .into()
+}
+
+pub(super) fn cita_editor_backdrop<'a>() -> Element<'a, Message> {
+    mouse_area(
+        container(space())
+            .width(Fill)
+            .height(Fill)
+            .style(|_| container::Style {
+                background: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.35).into()),
+                ..container::Style::default()
+            }),
+    )
+    .on_press(Message::CloseCitaEditor)
+    .into()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn cita_editor_dialog<'a>(
+    editor: &'a CitaEditor,
+    entornos: &'a [taskflow_core::Entorno],
+    proyectos: &'a [taskflow_core::Proyecto],
+    title_input_id: &'static str,
+    date_input_id: &'static str,
+    start_input_id: &'static str,
+    end_input_id: &'static str,
+    location_input_id: &'static str,
+) -> Element<'a, Message> {
+    let heading = if editor.editing_id.is_some() {
+        strings().edit_appointment_title()
+    } else {
+        strings().new_appointment_title()
+    };
+
+    let date_row = row![
+        text_input(strings().due_date_placeholder(), &editor.date)
+            .id(date_input_id)
+            .on_input(Message::CitaEditorDateChanged)
+            .on_submit(Message::SaveCitaEditor)
+            .padding([6, 8])
+            .size(scaled(13.0))
+            .width(Fill),
+        button(text(strings().today()).size(scaled(12.0)).color(text_color()))
+            .padding([6, 9])
+            .on_press(Message::CitaEditorSetDateToday)
+            .style(|_, status| menu_button_style(content_bg(), status)),
+        button(
+            text(strings().tomorrow())
+                .size(scaled(12.0))
+                .color(text_color()),
+        )
+        .padding([6, 9])
+        .on_press(Message::CitaEditorSetDateTomorrow)
+        .style(|_, status| menu_button_style(content_bg(), status)),
+    ]
+    .spacing(6)
+    .align_y(iced::Center)
+    .width(Fill);
+
+    let time_row = row![
+        column![
+            text(strings().appointment_start_label())
+                .size(scaled(12.0))
+                .color(muted()),
+            text_input("09:00", &editor.start_time)
+                .id(start_input_id)
+                .on_input(Message::CitaEditorStartTimeChanged)
+                .on_submit(Message::SaveCitaEditor)
+                .padding([6, 8])
+                .size(scaled(13.0))
+                .width(Fill),
+        ]
+        .spacing(4)
+        .width(Fill),
+        column![
+            text(strings().appointment_end_label())
+                .size(scaled(12.0))
+                .color(muted()),
+            text_input("10:00", &editor.end_time)
+                .id(end_input_id)
+                .on_input(Message::CitaEditorEndTimeChanged)
+                .on_submit(Message::SaveCitaEditor)
+                .padding([6, 8])
+                .size(scaled(13.0))
+                .width(Fill),
+        ]
+        .spacing(4)
+        .width(Fill),
+    ]
+    .spacing(8)
+    .width(Fill);
+
+    let mut form = column![
+        row![
+            text(heading).size(scaled(17.0)).color(text_color()),
+            space().width(Fill),
+            button(text("×").size(scaled(16.0)).color(muted()))
+                .padding([2, 8])
+                .on_press(Message::CloseCitaEditor)
+                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+        ]
+        .align_y(iced::Center)
+        .width(Fill),
+        text_input(strings().appointment_title_placeholder(), &editor.title)
+            .id(title_input_id)
+            .on_input(Message::CitaEditorTitleChanged)
+            .on_submit(Message::SaveCitaEditor)
+            .padding([8, 10])
+            .size(scaled(14.0))
+            .width(Fill),
+        column![
+            text(strings().appointment_date_label())
+                .size(scaled(12.0))
+                .color(muted()),
+            date_row,
+        ]
+        .spacing(4)
+        .width(Fill),
+        time_row,
+        column![
+            text(strings().appointment_location_label())
+                .size(scaled(12.0))
+                .color(muted()),
+            text_input(strings().appointment_location_placeholder(), &editor.location)
+                .id(location_input_id)
+                .on_input(Message::CitaEditorLocationChanged)
+                .on_submit(Message::SaveCitaEditor)
+                .padding([6, 8])
+                .size(scaled(13.0))
+                .width(Fill),
+        ]
+        .spacing(4)
+        .width(Fill),
+    ]
+    .spacing(10)
+    .width(Fill);
+
+    if entornos.len() > 1 {
+        let space_pills: Vec<Element<'a, Message>> = entornos
+            .iter()
+            .map(|entorno| {
+                let selected = editor.entorno_id == entorno.id();
+                let tint = accent_swatch(entorno.color());
+                button(text(entorno.name()).size(scaled(11.5)))
+                    .padding([3, 8])
+                    .on_press(Message::CitaEditorEntornoChanged(entorno.id()))
+                    .style(move |_, status| pill_button_style(selected, Some(tint), status))
+                    .into()
+            })
+            .collect();
+        form = form.push(
+            column![
+                text(strings().appointment_space_label())
+                    .size(scaled(12.0))
+                    .color(muted()),
+                row(space_pills).spacing(5).wrap(),
+            ]
+            .spacing(4)
+            .width(Fill),
+        );
+    }
+
+    let active_projects: Vec<&taskflow_core::Proyecto> = proyectos
+        .iter()
+        .filter(|p| p.entorno_id() == editor.entorno_id && !p.is_archived())
+        .collect();
+    if !active_projects.is_empty() {
+        let mut pills: Vec<Element<'a, Message>> = vec![
+            button(text(strings().appointment_no_project()).size(scaled(11.5)))
+                .padding([3, 8])
+                .on_press(Message::CitaEditorProyectoChanged(None))
+                .style(move |_, status| {
+                    pill_button_style(editor.proyecto_id.is_none(), Some(accent_color()), status)
+                })
+                .into(),
+        ];
+        for proyecto in active_projects {
+            let selected = editor.proyecto_id == Some(proyecto.id());
+            let tint = accent_swatch(proyecto.color());
+            pills.push(
+                button(text(proyecto.name()).size(scaled(11.5)))
+                    .padding([3, 8])
+                    .on_press(Message::CitaEditorProyectoChanged(Some(proyecto.id())))
+                    .style(move |_, status| pill_button_style(selected, Some(tint), status))
+                    .into(),
+            );
+        }
+        form = form.push(
+            column![
+                text(strings().appointment_project_label())
+                    .size(scaled(12.0))
+                    .color(muted()),
+                row(pills).spacing(5).wrap(),
+            ]
+            .spacing(4)
+            .width(Fill),
+        );
+    }
+
+    form = form.push(
+        column![
+            text(strings().appointment_color_label())
+                .size(scaled(12.0))
+                .color(muted()),
+            color_swatch_picker(editor.color, Message::CitaEditorColorChanged),
+        ]
+        .spacing(4)
+        .width(Fill),
+    );
+
+    let notes_editor = text_editor(&editor.notes)
+        .placeholder(strings().notes_placeholder())
+        .on_action(Message::CitaEditorNotesAction)
+        .height(Length::Fixed(scaled(84.0)))
+        .size(scaled(13.0));
+    form = form.push(
+        column![
+            text(strings().notes_label()).size(scaled(12.0)).color(muted()),
+            notes_editor,
+        ]
+        .spacing(4)
+        .width(Fill),
+    );
+
+    if let Some(error) = &editor.error {
+        form = form.push(text(error).size(scaled(12.0)).color(danger()));
+    }
+
+    let mut actions = row([]).spacing(8).align_y(iced::Center).width(Fill);
+    if editor.editing_id.is_some() {
+        actions = actions.push(
+            button(text(strings().delete()).size(scaled(12.5)).color(danger()))
+                .padding([7, 12])
+                .on_press(Message::DeleteCitaEditor)
+                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+        );
+    }
+    actions = actions
+        .push(space().width(Fill))
+        .push(
+            button(
+                text(strings().cancel())
+                    .size(scaled(12.5))
+                    .color(text_color()),
+            )
+            .padding([7, 12])
+            .on_press(Message::CloseCitaEditor)
+            .style(|_, status| menu_button_style(content_bg(), status)),
+        )
+        .push(
+            button(
+                text(strings().save())
+                    .size(scaled(12.5))
+                    .color(accent_text()),
+            )
+            .padding([7, 14])
+            .on_press(Message::SaveCitaEditor)
+            .style(|_, status| primary_button_style(status)),
+        );
+    form = form.push(actions);
+
+    let card = container(scrollable(form).height(Length::Shrink))
+        .width(Length::Fixed(scaled(500.0)))
+        .max_height(scaled(620.0))
+        .padding(18)
+        .style(|_| container::Style {
+            background: Some(menu_bg().into()),
+            border: Border {
+                color: menu_border(),
+                width: 1.0,
+                radius: 10.0.into(),
+            },
+            ..container::Style::default()
+        });
+
+    container(card)
+        .width(Fill)
+        .height(Fill)
+        .center_x(Fill)
+        .center_y(Fill)
+        .padding(16)
         .into()
 }

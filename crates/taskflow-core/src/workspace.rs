@@ -1,4 +1,5 @@
-use crate::date::is_valid_iso_date;
+use crate::cita::{Cita, CitaDetails, CitaError, CitaId, validate_cita_fields};
+use crate::date::{is_valid_iso_date, today_iso};
 use crate::entorno::{CreateEntornoError, DeleteEntornoError, Entorno, EntornoId};
 use crate::kanban::{
     DEFAULT_KANBAN_COLUMNS, KanbanColumnDef, KanbanColumnError, KanbanColumnId,
@@ -17,11 +18,13 @@ pub struct Workspace {
     proyectos: Vec<Proyecto>,
     kanban_columns: Vec<KanbanColumnDef>,
     tareas: Vec<Tarea>,
+    citas: Vec<Cita>,
     next_entorno_id: u64,
     next_proyecto_id: u64,
     next_column_id: u64,
     next_tarea_id: u64,
     next_subtarea_id: u64,
+    next_cita_id: u64,
 }
 
 impl Workspace {
@@ -31,11 +34,13 @@ impl Workspace {
             proyectos: Vec::new(),
             kanban_columns: Vec::new(),
             tareas: Vec::new(),
+            citas: Vec::new(),
             next_entorno_id: 1,
             next_proyecto_id: 1,
             next_column_id: 1,
             next_tarea_id: 1,
             next_subtarea_id: 1,
+            next_cita_id: 1,
         }
     }
 
@@ -128,6 +133,7 @@ impl Workspace {
             .retain(|col| !removed_proyectos.contains(&col.proyecto_id()));
         self.tareas
             .retain(|tarea| !removed_proyectos.contains(&tarea.proyecto_id()));
+        self.citas.retain(|cita| cita.entorno_id() != id);
         Ok(())
     }
 
@@ -263,6 +269,11 @@ impl Workspace {
         self.proyectos.remove(index);
         self.kanban_columns.retain(|col| col.proyecto_id() != id);
         self.tareas.retain(|tarea| tarea.proyecto_id() != id);
+        for cita in &mut self.citas {
+            if cita.proyecto_id() == Some(id) {
+                cita.clear_proyecto();
+            }
+        }
         Ok(())
     }
 
@@ -598,7 +609,14 @@ impl Workspace {
 
         let notes = details.notes.trim().to_owned();
         let tags = normalize_tags(details.tags);
-        tarea.update_details(title.to_owned(), details.priority, due_date, notes, tags);
+        tarea.update_details(
+            title.to_owned(),
+            details.priority,
+            due_date,
+            notes,
+            tags,
+            details.recurrence,
+        );
         Ok(())
     }
 
@@ -620,22 +638,132 @@ impl Workspace {
         Ok(())
     }
 
-    pub fn toggle_tarea(&mut self, id: TareaId) -> Result<(), ToggleTareaError> {
-        let Some(tarea) = self.tareas.iter_mut().find(|tarea| tarea.id() == id) else {
-            return Err(ToggleTareaError::NotFound);
+    fn spawn_next_recurrence(&mut self, completed_id: TareaId, today: &str) -> Option<TareaId> {
+        let (
+            proyecto_id,
+            title,
+            board,
+            priority,
+            old_due,
+            notes,
+            tags,
+            recurrence,
+            subtask_titles,
+        ) = {
+            let tarea = self.tareas.iter_mut().find(|t| t.id() == completed_id)?;
+            let recurrence = tarea.recurrence();
+            if !recurrence.is_recurring() {
+                return None;
+            }
+            let snapshot = (
+                tarea.proyecto_id(),
+                tarea.title().to_owned(),
+                tarea.board(),
+                tarea.priority(),
+                tarea.due_date().map(str::to_owned),
+                tarea.notes().to_owned(),
+                tarea.tags().to_vec(),
+                recurrence,
+                tarea
+                    .subtareas()
+                    .iter()
+                    .map(|sub| sub.title().to_owned())
+                    .collect::<Vec<_>>(),
+            );
+            // Clear recurrence on the completed historical task so toggling it
+            // back and forth never spawns duplicate occurrences.
+            tarea.clear_recurrence();
+            snapshot
         };
 
-        if tarea.board() != TaskBoard::Checklist {
-            return Err(ToggleTareaError::WrongBoard);
-        }
+        let next_due = recurrence.next_due_date(old_due.as_deref(), today);
+        let new_id = TareaId::new(self.next_tarea_id);
+        self.next_tarea_id += 1;
 
-        tarea.toggle();
-        Ok(())
+        let fresh_subtareas: Vec<Subtarea> = subtask_titles
+            .into_iter()
+            .map(|sub_title| {
+                let sub_id = SubtareaId::new(self.next_subtarea_id);
+                self.next_subtarea_id += 1;
+                Subtarea::restore(sub_id, sub_title, false)
+            })
+            .collect();
+
+        let (column, column_id) = match board {
+            TaskBoard::Checklist => (KanbanColumn::Todo, None),
+            TaskBoard::Kanban => {
+                let cols = self.kanban_columns_of(proyecto_id);
+                let target_col = cols
+                    .iter()
+                    .find(|col| !col.is_done())
+                    .or_else(|| cols.first())
+                    .copied();
+                match target_col {
+                    Some(col) => (col.legacy_column(), Some(col.id())),
+                    None => (KanbanColumn::Todo, None),
+                }
+            }
+        };
+
+        self.tareas.push(Tarea::restore_with_recurrence(
+            new_id,
+            proyecto_id,
+            title,
+            board,
+            false,
+            column,
+            column_id,
+            priority,
+            next_due,
+            notes,
+            tags,
+            fresh_subtareas,
+            recurrence,
+        ));
+        Some(new_id)
+    }
+
+    pub fn toggle_tarea(&mut self, id: TareaId) -> Result<(), ToggleTareaError> {
+        self.toggle_tarea_on(id, &today_iso()).map(|_| ())
+    }
+
+    pub fn toggle_tarea_on(
+        &mut self,
+        id: TareaId,
+        today: &str,
+    ) -> Result<Option<TareaId>, ToggleTareaError> {
+        let now_done = {
+            let Some(tarea) = self.tareas.iter_mut().find(|tarea| tarea.id() == id) else {
+                return Err(ToggleTareaError::NotFound);
+            };
+
+            if tarea.board() != TaskBoard::Checklist {
+                return Err(ToggleTareaError::WrongBoard);
+            }
+
+            tarea.toggle();
+            tarea.done()
+        };
+
+        if now_done {
+            Ok(self.spawn_next_recurrence(id, today))
+        } else {
+            Ok(None)
+        }
     }
 
     /// Toggles completion for either a Checklist task or a Kanban card (moving
     /// Kanban cards between the project's `is_done` column and first open column).
     pub fn toggle_tarea_completion(&mut self, id: TareaId) -> Result<(), ToggleTareaError> {
+        self.toggle_tarea_completion_on(id, &today_iso())
+            .map(|_| ())
+    }
+
+    pub fn toggle_tarea_completion_on(
+        &mut self,
+        id: TareaId,
+        today: &str,
+    ) -> Result<Option<TareaId>, ToggleTareaError> {
         let (board, proyecto_id, completed) = {
             let Some(tarea) = self.tarea(id) else {
                 return Err(ToggleTareaError::NotFound);
@@ -648,7 +776,7 @@ impl Workspace {
         };
 
         match board {
-            TaskBoard::Checklist => self.toggle_tarea(id),
+            TaskBoard::Checklist => self.toggle_tarea_on(id, today),
             TaskBoard::Kanban => {
                 let cols = self.kanban_columns_of(proyecto_id);
                 let target_col = if completed {
@@ -686,7 +814,14 @@ impl Workspace {
                         tarea.move_to_column(legacy, None);
                     }
                 }
-                Ok(())
+                let now_completed = self
+                    .tarea(id)
+                    .is_some_and(|t| self.is_tarea_completed(t));
+                if !completed && now_completed {
+                    Ok(self.spawn_next_recurrence(id, today))
+                } else {
+                    Ok(None)
+                }
             }
         }
     }
@@ -696,14 +831,24 @@ impl Workspace {
         id: TareaId,
         column: KanbanColumn,
     ) -> Result<(), MoveTareaError> {
-        let proyecto_id = {
+        self.move_kanban_tarea_on(id, column, &today_iso())
+            .map(|_| ())
+    }
+
+    pub fn move_kanban_tarea_on(
+        &mut self,
+        id: TareaId,
+        column: KanbanColumn,
+        today: &str,
+    ) -> Result<Option<TareaId>, MoveTareaError> {
+        let (proyecto_id, was_completed) = {
             let Some(tarea) = self.tarea(id) else {
                 return Err(MoveTareaError::NotFound);
             };
             if tarea.board() != TaskBoard::Kanban {
                 return Err(MoveTareaError::WrongBoard);
             }
-            tarea.proyecto_id()
+            (tarea.proyecto_id(), self.is_tarea_completed(tarea))
         };
 
         let column_id = self.resolve_legacy_column_id(proyecto_id, column);
@@ -717,7 +862,14 @@ impl Workspace {
         if changed {
             self.place_tarea_at_column_end(id);
         }
-        Ok(())
+        let now_completed = self
+            .tarea(id)
+            .is_some_and(|t| self.is_tarea_completed(t));
+        if !was_completed && now_completed {
+            Ok(self.spawn_next_recurrence(id, today))
+        } else {
+            Ok(None)
+        }
     }
 
     pub fn move_kanban_tarea_to_column(
@@ -725,14 +877,24 @@ impl Workspace {
         id: TareaId,
         column_id: KanbanColumnId,
     ) -> Result<(), MoveTareaError> {
-        let proyecto_id = {
+        self.move_kanban_tarea_to_column_on(id, column_id, &today_iso())
+            .map(|_| ())
+    }
+
+    pub fn move_kanban_tarea_to_column_on(
+        &mut self,
+        id: TareaId,
+        column_id: KanbanColumnId,
+        today: &str,
+    ) -> Result<Option<TareaId>, MoveTareaError> {
+        let (proyecto_id, was_completed) = {
             let Some(tarea) = self.tarea(id) else {
                 return Err(MoveTareaError::NotFound);
             };
             if tarea.board() != TaskBoard::Kanban {
                 return Err(MoveTareaError::WrongBoard);
             }
-            tarea.proyecto_id()
+            (tarea.proyecto_id(), self.is_tarea_completed(tarea))
         };
 
         let Some(col) = self.kanban_column(column_id) else {
@@ -753,7 +915,14 @@ impl Workspace {
         if changed {
             self.place_tarea_at_column_end(id);
         }
-        Ok(())
+        let now_completed = self
+            .tarea(id)
+            .is_some_and(|t| self.is_tarea_completed(t));
+        if !was_completed && now_completed {
+            Ok(self.spawn_next_recurrence(id, today))
+        } else {
+            Ok(None)
+        }
     }
 
     /// Moves a task up (negative delta) or down (positive delta) among its
@@ -914,11 +1083,136 @@ impl Workspace {
         Self::restore_with_columns(entornos, proyectos, Vec::new(), tareas)
     }
 
+    pub fn citas(&self) -> &[Cita] {
+        &self.citas
+    }
+
+    pub fn cita(&self, id: CitaId) -> Option<&Cita> {
+        self.citas.iter().find(|cita| cita.id() == id)
+    }
+
+    pub fn citas_of_entorno(&self, entorno_id: EntornoId) -> Vec<&Cita> {
+        let mut items: Vec<&Cita> = self
+            .citas
+            .iter()
+            .filter(|cita| cita.entorno_id() == entorno_id)
+            .collect();
+        items.sort_by(|a, b| {
+            a.date()
+                .cmp(b.date())
+                .then_with(|| a.start_time().cmp(&b.start_time()))
+                .then_with(|| a.end_time().cmp(&b.end_time()))
+                .then_with(|| a.id().cmp(&b.id()))
+        });
+        items
+    }
+
+    pub fn citas_on_date(&self, entorno_id: EntornoId, date: &str) -> Vec<&Cita> {
+        let mut items: Vec<&Cita> = self
+            .citas
+            .iter()
+            .filter(|cita| cita.entorno_id() == entorno_id && cita.date() == date)
+            .collect();
+        items.sort_by(|a, b| {
+            a.start_time()
+                .cmp(&b.start_time())
+                .then_with(|| a.end_time().cmp(&b.end_time()))
+                .then_with(|| a.id().cmp(&b.id()))
+        });
+        items
+    }
+
+    pub fn add_cita(&mut self, details: CitaDetails) -> Result<CitaId, CitaError> {
+        if self.entorno(details.entorno_id).is_none() {
+            return Err(CitaError::EntornoNotFound);
+        }
+        if let Some(proyecto_id) = details.proyecto_id {
+            let Some(proyecto) = self.proyecto(proyecto_id) else {
+                return Err(CitaError::ProyectoNotFound);
+            };
+            if proyecto.entorno_id() != details.entorno_id {
+                return Err(CitaError::ProyectoEntornoMismatch);
+            }
+        }
+        let (title, date, start_time, end_time, location, notes) =
+            validate_cita_fields(&details)?;
+
+        let id = CitaId::new(self.next_cita_id);
+        self.next_cita_id += 1;
+        self.citas.push(Cita::new(
+            id,
+            details.entorno_id,
+            details.proyecto_id,
+            title,
+            date,
+            start_time,
+            end_time,
+            location,
+            notes,
+            details.color,
+        ));
+        Ok(id)
+    }
+
+    pub fn update_cita(&mut self, id: CitaId, details: CitaDetails) -> Result<(), CitaError> {
+        let index = self
+            .citas
+            .iter()
+            .position(|cita| cita.id() == id)
+            .ok_or(CitaError::NotFound)?;
+        if self.entorno(details.entorno_id).is_none() {
+            return Err(CitaError::EntornoNotFound);
+        }
+        if let Some(proyecto_id) = details.proyecto_id {
+            let Some(proyecto) = self.proyecto(proyecto_id) else {
+                return Err(CitaError::ProyectoNotFound);
+            };
+            if proyecto.entorno_id() != details.entorno_id {
+                return Err(CitaError::ProyectoEntornoMismatch);
+            }
+        }
+        let (title, date, start_time, end_time, location, notes) =
+            validate_cita_fields(&details)?;
+
+        self.citas[index].update(
+            details.entorno_id,
+            details.proyecto_id,
+            title,
+            date,
+            start_time,
+            end_time,
+            location,
+            notes,
+            details.color,
+        );
+        Ok(())
+    }
+
+    pub fn delete_cita(&mut self, id: CitaId) -> Result<(), CitaError> {
+        let index = self
+            .citas
+            .iter()
+            .position(|cita| cita.id() == id)
+            .ok_or(CitaError::NotFound)?;
+        self.citas.remove(index);
+        Ok(())
+    }
+
     pub fn restore_with_columns(
         entornos: Vec<Entorno>,
         proyectos: Vec<Proyecto>,
         kanban_columns: Vec<KanbanColumnDef>,
         tareas: Vec<Tarea>,
+    ) -> Self {
+        Self::restore_with_citas(entornos, proyectos, kanban_columns, tareas, Vec::new())
+    }
+
+    pub fn restore_with_citas(
+        entornos: Vec<Entorno>,
+        proyectos: Vec<Proyecto>,
+        kanban_columns: Vec<KanbanColumnDef>,
+        tareas: Vec<Tarea>,
+        citas: Vec<Cita>,
     ) -> Self {
         let next_entorno_id = entornos
             .iter()
@@ -951,17 +1245,25 @@ impl Workspace {
             .max()
             .unwrap_or(0)
             + 1;
+        let next_cita_id = citas
+            .iter()
+            .map(|cita| cita.id().get())
+            .max()
+            .unwrap_or(0)
+            + 1;
 
         let mut workspace = Self {
             entornos,
             proyectos,
             kanban_columns,
             tareas,
+            citas,
             next_entorno_id,
             next_proyecto_id,
             next_column_id,
             next_tarea_id,
             next_subtarea_id,
+            next_cita_id,
         };
 
         let project_ids: Vec<ProyectoId> =
@@ -1121,6 +1423,7 @@ mod ordering_and_archive_tests {
                 due_date: Some(due.to_owned()),
                 notes: String::new(),
                 tags: Vec::new(),
+                recurrence: crate::tarea::Recurrence::None,
             },
         )
         .unwrap();
@@ -1288,5 +1591,185 @@ mod ordering_and_archive_tests {
         // Moving to the same column keeps its place.
         ws.move_kanban_tarea_to_column(c, todo).unwrap();
         assert_eq!(column_titles(&ws, todo), vec!["T3", "T1", "T2", "D1"]);
+    }
+
+    #[test]
+    fn recurrence_next_due_date_handles_all_frequencies_and_edges() {
+        use crate::tarea::Recurrence;
+
+        assert_eq!(
+            Recurrence::None.next_due_date(Some("2026-12-27"), "2026-12-27"),
+            None
+        );
+        // Daily
+        assert_eq!(
+            Recurrence::Daily.next_due_date(Some("2026-12-31"), "2026-12-27"),
+            Some("2027-01-01".to_owned())
+        );
+        // Fallback to today when current_due is None
+        assert_eq!(
+            Recurrence::Daily.next_due_date(None, "2026-12-27"),
+            Some("2026-12-28".to_owned())
+        );
+        // Weekdays: Mon-Thu -> +1, Fri/Sat/Sun -> next Monday
+        // 2026-12-21 is Mon, 2026-12-24 is Thu, 2026-12-25 is Fri, 2026-12-26 is Sat, 2026-12-27 is Sun, 2026-12-28 is Mon
+        assert_eq!(
+            Recurrence::Weekdays.next_due_date(Some("2026-12-21"), "2026-12-27"),
+            Some("2026-12-22".to_owned())
+        );
+        assert_eq!(
+            Recurrence::Weekdays.next_due_date(Some("2026-12-24"), "2026-12-27"),
+            Some("2026-12-25".to_owned())
+        );
+        assert_eq!(
+            Recurrence::Weekdays.next_due_date(Some("2026-12-25"), "2026-12-27"),
+            Some("2026-12-28".to_owned())
+        );
+        assert_eq!(
+            Recurrence::Weekdays.next_due_date(Some("2026-12-26"), "2026-12-27"),
+            Some("2026-12-28".to_owned())
+        );
+        assert_eq!(
+            Recurrence::Weekdays.next_due_date(Some("2026-12-27"), "2026-12-27"),
+            Some("2026-12-28".to_owned())
+        );
+        // Weekly
+        assert_eq!(
+            Recurrence::Weekly.next_due_date(Some("2026-12-27"), "2026-12-27"),
+            Some("2027-01-03".to_owned())
+        );
+        // Monthly: normal, Jan 31 -> Feb 28, leap year Jan 31 -> Feb 29, Dec -> Jan rollover
+        assert_eq!(
+            Recurrence::Monthly.next_due_date(Some("2026-03-15"), "2026-12-27"),
+            Some("2026-04-15".to_owned())
+        );
+        assert_eq!(
+            Recurrence::Monthly.next_due_date(Some("2026-01-31"), "2026-12-27"),
+            Some("2026-02-28".to_owned())
+        );
+        assert_eq!(
+            Recurrence::Monthly.next_due_date(Some("2028-01-31"), "2026-12-27"),
+            Some("2028-02-29".to_owned())
+        );
+        assert_eq!(
+            Recurrence::Monthly.next_due_date(Some("2026-12-15"), "2026-12-27"),
+            Some("2027-01-15".to_owned())
+        );
+    }
+
+    #[test]
+    fn completing_recurring_checklist_task_spawns_next_with_reset_subtasks_and_no_double_spawn() {
+        use crate::tarea::{Priority, Recurrence, TareaDetails};
+
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Rutinas").unwrap();
+        let t1 = ws.create_tarea(p, "Revisar correo").unwrap();
+        ws.update_tarea(
+            t1,
+            TareaDetails {
+                title: "Revisar correo".into(),
+                priority: Priority::High,
+                due_date: Some("2026-12-25".into()),
+                notes: "Bandeja principal".into(),
+                tags: vec!["ops".into()],
+                recurrence: Recurrence::Weekdays,
+            },
+        )
+        .unwrap();
+        let s1 = ws.create_subtarea(t1, "Responder urgentes").unwrap();
+        let _s2 = ws.create_subtarea(t1, "Archivar leídos").unwrap();
+        ws.toggle_subtarea(t1, s1).unwrap();
+
+        let spawned = ws
+            .toggle_tarea_on(t1, "2026-12-25")
+            .unwrap()
+            .expect("completing recurring task should spawn next occurrence");
+
+        // Original is completed and no longer recurring.
+        let orig = ws.tarea(t1).unwrap();
+        assert!(orig.done());
+        assert_eq!(orig.recurrence(), Recurrence::None);
+
+        // Spawned task inherits details, advances due date Fri -> Mon, and resets subtasks.
+        let next = ws.tarea(spawned).unwrap();
+        assert!(!next.done());
+        assert_eq!(next.title(), "Revisar correo");
+        assert_eq!(next.priority(), Priority::High);
+        assert_eq!(next.due_date(), Some("2026-12-28"));
+        assert_eq!(next.notes(), "Bandeja principal");
+        assert_eq!(next.tags(), &["ops".to_owned()]);
+        assert_eq!(next.recurrence(), Recurrence::Weekdays);
+        assert_eq!(next.subtareas().len(), 2);
+        assert!(next.subtareas().iter().all(|sub| !sub.done()));
+        assert_ne!(next.subtareas()[0].id(), s1);
+
+        // Re-toggling the completed original back and forth must NOT double-spawn.
+        assert_eq!(ws.toggle_tarea_on(t1, "2026-12-25").unwrap(), None);
+        assert_eq!(ws.toggle_tarea_on(t1, "2026-12-25").unwrap(), None);
+        assert_eq!(ws.tareas().len(), 2);
+    }
+
+    #[test]
+    fn completing_recurring_kanban_task_spawns_only_on_non_done_to_done_transition() {
+        use crate::tarea::{Priority, Recurrence, TareaDetails};
+
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Trabajo").unwrap();
+        let p = ws.create_proyecto(e, "Sprint").unwrap();
+        let cols: Vec<_> = ws.kanban_columns_of(p).iter().map(|c| c.id()).collect();
+        let (todo, doing, done) = (cols[0], cols[1], cols[2]);
+        let done2 = ws.add_kanban_column(p, "Publicado", true).unwrap();
+
+        let card = ws
+            .create_kanban_tarea_in_column(p, "Backup semanal", todo)
+            .unwrap();
+        ws.update_tarea(
+            card,
+            TareaDetails {
+                title: "Backup semanal".into(),
+                priority: Priority::Medium,
+                due_date: Some("2026-12-27".into()),
+                notes: String::new(),
+                tags: Vec::new(),
+                recurrence: Recurrence::Weekly,
+            },
+        )
+        .unwrap();
+
+        // Moving between non-done columns does NOT spawn.
+        assert_eq!(
+            ws.move_kanban_tarea_to_column_on(card, doing, "2026-12-27")
+                .unwrap(),
+            None
+        );
+        assert_eq!(ws.tareas().len(), 1);
+
+        // Moving from non-done to done spawns next occurrence in first non-done column.
+        let spawned = ws
+            .move_kanban_tarea_to_column_on(card, done, "2026-12-27")
+            .unwrap()
+            .expect("moving recurring Kanban card to Done should spawn next occurrence");
+        let next = ws.tarea(spawned).unwrap();
+        assert_eq!(next.column_id(), Some(todo));
+        assert_eq!(next.due_date(), Some("2027-01-03"));
+        assert_eq!(next.recurrence(), Recurrence::Weekly);
+        assert_eq!(ws.tarea(card).unwrap().recurrence(), Recurrence::None);
+
+        // Moving between two done columns does NOT spawn.
+        assert_eq!(
+            ws.move_kanban_tarea_to_column_on(card, done2, "2026-12-27")
+                .unwrap(),
+            None
+        );
+        assert_eq!(ws.tareas().len(), 2);
+
+        // Toggling completion via toggle_tarea_completion_on (Agenda/Calendar) also spawns.
+        let spawned2 = ws
+            .toggle_tarea_completion_on(spawned, "2027-01-03")
+            .unwrap()
+            .expect("toggling recurring Kanban card to done should spawn next occurrence");
+        assert_eq!(ws.tarea(spawned2).unwrap().due_date(), Some("2027-01-10"));
+        assert_eq!(ws.tarea(spawned2).unwrap().column_id(), Some(todo));
     }
 }

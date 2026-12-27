@@ -117,6 +117,7 @@ impl TaskflowApp {
                 due_date: Some(today),
                 notes: tarea.notes().to_owned(),
                 tags: tarea.tags().to_vec(),
+                recurrence: tarea.recurrence(),
             };
             let _ = self.workspace.update_tarea(id, details);
         }
@@ -124,7 +125,7 @@ impl TaskflowApp {
     }
 
     fn toggle_agenda_task(&mut self, id: TareaId) {
-        let _ = self.workspace.toggle_tarea_completion(id);
+        let _ = self.workspace.toggle_tarea_completion_on(id, &self.today);
     }
 
     fn reschedule_agenda_task(&mut self, id: TareaId, target: RescheduleTarget) {
@@ -142,6 +143,7 @@ impl TaskflowApp {
             due_date: Some(due),
             notes: tarea.notes().to_owned(),
             tags: tarea.tags().to_vec(),
+            recurrence: tarea.recurrence(),
         };
         let _ = self.workspace.update_tarea(id, details);
     }

@@ -4,7 +4,7 @@ use taskflow_core::{
     TareaId, TaskBoard, TaskFilter, collect_tags,
 };
 
-use crate::app::TaskEditor;
+use crate::app::{CitaEditor, TaskEditor};
 
 #[derive(Clone, Copy)]
 pub struct EntornoPanel<'a> {
@@ -92,6 +92,12 @@ pub struct TaskPanel<'a> {
     pub task_editor: Option<&'a TaskEditor>,
     pub editor_title_input_id: &'static str,
     pub editor_tag_input_id: &'static str,
+    pub cita_editor: Option<&'a CitaEditor>,
+    pub cita_title_input_id: &'static str,
+    pub cita_date_input_id: &'static str,
+    pub cita_start_input_id: &'static str,
+    pub cita_end_input_id: &'static str,
+    pub cita_location_input_id: &'static str,
     pub agenda: super::agenda::AgendaPanel<'a>,
     pub calendar: super::calendar::CalendarPanel<'a>,
     pub settings_open: bool,

@@ -1,7 +1,7 @@
 use taskflow_core::{
-    AgendaBucket, AgendaScope, CreateEntornoError, CreateProyectoError, CreateTareaError,
-    KanbanColumnError, SubtareaError,
-    DueFilter, DueStatus, KanbanColumn, Priority, UpdateTareaError,
+    AgendaBucket, AgendaScope, CitaError, CreateEntornoError, CreateProyectoError,
+    CreateTareaError, DueFilter, DueStatus, KanbanColumn, KanbanColumnError, Priority, Recurrence,
+    SubtareaError, UpdateTareaError,
 };
 use taskflow_ui::sidebar::SidebarPosition;
 
@@ -1095,6 +1095,171 @@ impl Strings {
             (Language::Es, _) => error.message(),
         }
     }
+
+    pub fn recurrence_label(self) -> &'static str {
+        self.pick("Recurrence", "Recurrencia")
+    }
+
+    pub fn recurrence(self, recurrence: Recurrence) -> &'static str {
+        match recurrence {
+            Recurrence::None => self.pick("None", "Ninguna"),
+            Recurrence::Daily => self.pick("Daily", "Diaria"),
+            Recurrence::Weekdays => self.pick("Weekdays", "Días laborables"),
+            Recurrence::Weekly => self.pick("Weekly", "Semanal"),
+            Recurrence::Monthly => self.pick("Monthly", "Mensual"),
+        }
+    }
+
+    pub fn citas_section(self) -> &'static str {
+        match self.language {
+            Language::Es => "Citas",
+            Language::En => "Appointments",
+        }
+    }
+
+    pub fn calendar_tasks_section(self) -> &'static str {
+        match self.language {
+            Language::Es => "Tareas",
+            Language::En => "Tasks",
+        }
+    }
+
+    pub fn new_appointment(self) -> &'static str {
+        match self.language {
+            Language::Es => "+ Nueva cita",
+            Language::En => "+ New appointment",
+        }
+    }
+
+    pub fn new_appointment_title(self) -> &'static str {
+        match self.language {
+            Language::Es => "Nueva cita",
+            Language::En => "New appointment",
+        }
+    }
+
+    pub fn edit_appointment_title(self) -> &'static str {
+        match self.language {
+            Language::Es => "Editar cita",
+            Language::En => "Edit appointment",
+        }
+    }
+
+    pub fn appointment_title_placeholder(self) -> &'static str {
+        match self.language {
+            Language::Es => "Título de la cita",
+            Language::En => "Appointment title",
+        }
+    }
+
+    pub fn appointment_date_label(self) -> &'static str {
+        match self.language {
+            Language::Es => "Fecha",
+            Language::En => "Date",
+        }
+    }
+
+    pub fn appointment_start_label(self) -> &'static str {
+        match self.language {
+            Language::Es => "Inicio",
+            Language::En => "Start",
+        }
+    }
+
+    pub fn appointment_end_label(self) -> &'static str {
+        match self.language {
+            Language::Es => "Fin",
+            Language::En => "End",
+        }
+    }
+
+    pub fn appointment_location_label(self) -> &'static str {
+        match self.language {
+            Language::Es => "Ubicación (opcional)",
+            Language::En => "Location (optional)",
+        }
+    }
+
+    pub fn appointment_location_placeholder(self) -> &'static str {
+        match self.language {
+            Language::Es => "Sala, enlace o dirección",
+            Language::En => "Room, link or address",
+        }
+    }
+
+    pub fn appointment_space_label(self) -> &'static str {
+        match self.language {
+            Language::Es => "Entorno",
+            Language::En => "Space",
+        }
+    }
+
+    pub fn appointment_project_label(self) -> &'static str {
+        match self.language {
+            Language::Es => "Proyecto (opcional)",
+            Language::En => "Project (optional)",
+        }
+    }
+
+    pub fn appointment_no_project(self) -> &'static str {
+        match self.language {
+            Language::Es => "Sin proyecto",
+            Language::En => "No project",
+        }
+    }
+
+    pub fn appointment_color_label(self) -> &'static str {
+        match self.language {
+            Language::Es => "Color",
+            Language::En => "Color",
+        }
+    }
+
+    pub fn appointment_overlap_badge(self) -> &'static str {
+        match self.language {
+            Language::Es => "Solapada",
+            Language::En => "Overlaps",
+        }
+    }
+
+    pub fn appointment_count(self, count: usize) -> String {
+        match (self.language, count) {
+            (Language::Es, 1) => "1 cita".to_owned(),
+            (Language::Es, n) => format!("{n} citas"),
+            (Language::En, 1) => "1 appointment".to_owned(),
+            (Language::En, n) => format!("{n} appointments"),
+        }
+    }
+
+    pub fn agenda_citas_today(self) -> &'static str {
+        match self.language {
+            Language::Es => "Citas hoy",
+            Language::En => "Appointments today",
+        }
+    }
+
+    pub fn cita_error(self, error: CitaError) -> &'static str {
+        match (self.language, error) {
+            (Language::En, CitaError::EmptyTitle) => "The appointment title cannot be empty.",
+            (Language::En, CitaError::InvalidDate) => "Date must be a valid YYYY-MM-DD value.",
+            (Language::En, CitaError::InvalidStartTime) => {
+                "Start time must be in HH:MM format (00:00–23:59)."
+            }
+            (Language::En, CitaError::InvalidEndTime) => {
+                "End time must be in HH:MM format (00:00–23:59)."
+            }
+            (Language::En, CitaError::EndBeforeOrEqualStart) => {
+                "End time must be after start time."
+            }
+            (Language::En, CitaError::EntornoNotFound) => "That space no longer exists.",
+            (Language::En, CitaError::ProyectoNotFound) => "That project no longer exists.",
+            (Language::En, CitaError::ProyectoEntornoMismatch) => {
+                "The selected project does not belong to this space."
+            }
+            (Language::En, CitaError::NotFound) => "That appointment no longer exists.",
+            (Language::Es, _) => error.message(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1155,5 +1320,39 @@ mod tests {
         assert_eq!(es.add_column(), "+ Nueva columna");
         assert_eq!(en.subtasks_label(), "Subtasks");
         assert_eq!(es.subtasks_label(), "Subtareas");
+    }
+
+    #[test]
+    fn recurrence_strings_are_localized_in_spanish_and_english() {
+        let es = Strings::new(Language::Es);
+        let en = Strings::new(Language::En);
+        assert_eq!(es.recurrence_label(), "Recurrencia");
+        assert_eq!(en.recurrence_label(), "Recurrence");
+        assert_eq!(es.recurrence(Recurrence::None), "Ninguna");
+        assert_eq!(en.recurrence(Recurrence::None), "None");
+        assert_eq!(es.recurrence(Recurrence::Daily), "Diaria");
+        assert_eq!(en.recurrence(Recurrence::Daily), "Daily");
+        assert_eq!(es.recurrence(Recurrence::Weekdays), "Días laborables");
+        assert_eq!(en.recurrence(Recurrence::Weekdays), "Weekdays");
+        assert_eq!(es.recurrence(Recurrence::Weekly), "Semanal");
+        assert_eq!(en.recurrence(Recurrence::Weekly), "Weekly");
+        assert_eq!(es.recurrence(Recurrence::Monthly), "Mensual");
+        assert_eq!(en.recurrence(Recurrence::Monthly), "Monthly");
+    }
+
+    #[test]
+    fn cita_strings_are_localized_in_spanish_and_english() {
+        let es = Strings::new(Language::Es);
+        let en = Strings::new(Language::En);
+        assert_eq!(es.citas_section(), "Citas");
+        assert_eq!(en.citas_section(), "Appointments");
+        assert_eq!(es.appointment_count(1), "1 cita");
+        assert_eq!(es.appointment_count(3), "3 citas");
+        assert_eq!(en.appointment_count(1), "1 appointment");
+        assert_eq!(en.appointment_count(2), "2 appointments");
+        assert_ne!(
+            es.cita_error(CitaError::EndBeforeOrEqualStart),
+            en.cita_error(CitaError::EndBeforeOrEqualStart)
+        );
     }
 }

@@ -24,6 +24,7 @@ impl TaskflowApp {
             due_date: tarea.due_date().map(str::to_owned),
             notes: tarea.notes().to_owned(),
             tags: tarea.tags().to_vec(),
+            recurrence: tarea.recurrence(),
         };
         let _ = self.workspace.update_tarea(id, details);
     }
@@ -42,6 +43,7 @@ impl TaskflowApp {
             title: tarea.title().to_owned(),
             priority: tarea.priority(),
             due_date: tarea.due_date().unwrap_or("").to_owned(),
+            recurrence: tarea.recurrence(),
             notes: text_editor::Content::with_text(tarea.notes()),
             tags: tarea.tags().to_vec(),
             tag_input: String::new(),
@@ -134,7 +136,7 @@ impl TaskflowApp {
             }
             Message::ToggleTarea(id) => {
                 if self.tarea_belongs_to_selected_proyecto(id) {
-                    let _ = self.workspace.toggle_tarea(id);
+                    let _ = self.workspace.toggle_tarea_on(id, &self.today);
                     self.tarea_item_menu = None;
                 }
             }
@@ -180,6 +182,11 @@ impl TaskflowApp {
                 if let Some(editor) = self.task_editor.as_mut() {
                     editor.due_date = due_date;
                     editor.error = None;
+                }
+            }
+            Message::TaskEditorRecurrenceChanged(recurrence) => {
+                if let Some(editor) = self.task_editor.as_mut() {
+                    editor.recurrence = recurrence;
                 }
             }
             Message::TaskEditorSetDueToday => {
@@ -299,6 +306,7 @@ impl TaskflowApp {
                         },
                         notes: editor.notes.text(),
                         tags,
+                        recurrence: editor.recurrence,
                     };
 
                     match self.workspace.update_tarea(editor.id, details) {
@@ -327,15 +335,19 @@ impl TaskflowApp {
             }
             Message::MoveKanbanTarea(column_id) => {
                 if let Some(menu) = self.tarea_item_menu {
-                    let _ = self
-                        .workspace
-                        .move_kanban_tarea_to_column(menu.id, column_id);
+                    let _ = self.workspace.move_kanban_tarea_to_column_on(
+                        menu.id,
+                        column_id,
+                        &self.today,
+                    );
                     self.tarea_item_menu = None;
                 }
             }
             Message::MoveKanbanTareaDirect(id, column_id) => {
                 if self.tarea_belongs_to_selected_proyecto(id) {
-                    let _ = self.workspace.move_kanban_tarea_to_column(id, column_id);
+                    let _ = self
+                        .workspace
+                        .move_kanban_tarea_to_column_on(id, column_id, &self.today);
                 }
             }
             Message::MoveTareaOrder(id, delta) => {

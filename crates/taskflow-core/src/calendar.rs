@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use crate::cita::Cita;
 use crate::date::{date_from_epoch, days_since_epoch, format_iso_date, month_length, parse_iso_date};
 use crate::proyecto::ProyectoId;
 use crate::style::AccentColor;
@@ -124,6 +125,35 @@ impl CalendarMonth {
     }
 }
 
+/// A timed appointment shown on the calendar together with its context.
+#[derive(Debug, Clone, Copy)]
+pub struct CalendarCita<'a> {
+    pub cita: &'a Cita,
+    pub entorno_name: &'a str,
+    pub project_name: Option<&'a str>,
+    pub project_color: Option<AccentColor>,
+    pub overlaps: bool,
+}
+
+fn compare_citas(a: &CalendarCita<'_>, b: &CalendarCita<'_>) -> std::cmp::Ordering {
+    a.cita
+        .start_time()
+        .cmp(&b.cita.start_time())
+        .then_with(|| a.cita.end_time().cmp(&b.cita.end_time()))
+        .then_with(|| a.cita.id().get().cmp(&b.cita.id().get()))
+}
+
+fn mark_overlaps(citas: &mut [CalendarCita<'_>]) {
+    for i in 0..citas.len() {
+        for j in (i + 1)..citas.len() {
+            if citas[i].cita.overlaps(citas[j].cita) {
+                citas[i].overlaps = true;
+                citas[j].overlaps = true;
+            }
+        }
+    }
+}
+
 /// A task shown on the calendar together with the project it belongs to.
 #[derive(Debug, Clone, Copy)]
 pub struct CalendarTask<'a> {
@@ -216,12 +246,73 @@ impl Workspace {
         }
         grouped
     }
+
+    fn build_calendar_cita<'a>(&'a self, cita: &'a Cita) -> CalendarCita<'a> {
+        let entorno_name = self
+            .entorno(cita.entorno_id())
+            .map(|e| e.name())
+            .unwrap_or("");
+        let proyecto = cita.proyecto_id().and_then(|id| self.proyecto(id));
+        CalendarCita {
+            cita,
+            entorno_name,
+            project_name: proyecto.map(|p| p.name()),
+            project_color: proyecto.map(|p| p.color()),
+            overlaps: false,
+        }
+    }
+
+    /// Timed appointments on `iso_date` across the workspace, sorted
+    /// chronologically by `(start_time, end_time, id)` with overlap flags set.
+    pub fn calendar_citas_for_date<'a>(
+        &'a self,
+        iso_date: &str,
+        keep: impl Fn(&Cita) -> bool,
+    ) -> Vec<CalendarCita<'a>> {
+        let mut citas: Vec<CalendarCita<'a>> = self
+            .citas()
+            .iter()
+            .filter(|cita| cita.date() == iso_date && keep(cita))
+            .map(|cita| self.build_calendar_cita(cita))
+            .collect();
+        citas.sort_by(compare_citas);
+        mark_overlaps(&mut citas);
+        citas
+    }
+
+    /// Timed appointments grouped by date for every day shown in the month grid,
+    /// sorted chronologically within each day with overlap flags set.
+    pub fn calendar_citas_for_month<'a>(
+        &'a self,
+        month: CalendarMonth,
+        keep: impl Fn(&Cita) -> bool,
+    ) -> BTreeMap<String, Vec<CalendarCita<'a>>> {
+        let cells = month.grid_cells();
+        let first = cells.first().map(|cell| cell.date.clone()).unwrap_or_default();
+        let last = cells.last().map(|cell| cell.date.clone()).unwrap_or_default();
+        let mut grouped: BTreeMap<String, Vec<CalendarCita<'a>>> = BTreeMap::new();
+        for cita in self.citas() {
+            let date = cita.date();
+            if date < first.as_str() || date > last.as_str() || !keep(cita) {
+                continue;
+            }
+            grouped
+                .entry(date.to_owned())
+                .or_default()
+                .push(self.build_calendar_cita(cita));
+        }
+        for citas in grouped.values_mut() {
+            citas.sort_by(compare_citas);
+            mark_overlaps(citas);
+        }
+        grouped
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tarea::{Priority, TareaDetails, TareaId};
+    use crate::tarea::{Priority, Recurrence, TareaDetails, TareaId};
 
     #[test]
     fn leap_years_change_february_length() {
@@ -362,6 +453,7 @@ mod tests {
                 due_date: due.map(str::to_owned),
                 notes: String::new(),
                 tags: Vec::new(),
+                recurrence: Recurrence::None,
             },
         )
         .unwrap();
@@ -428,5 +520,61 @@ mod tests {
             t.title().contains("mom")
         });
         assert_eq!(titles(&month["2026-12-10"]), vec!["call mom"]);
+    }
+
+    #[test]
+    fn calendar_citas_group_sort_chronologically_and_mark_overlaps() {
+        let Fixture { mut ws, a, .. } = fixture();
+        let e = ws.entornos()[0].id();
+        ws.add_cita(crate::CitaDetails {
+            entorno_id: e,
+            proyecto_id: Some(a),
+            title: "Afternoon review".to_owned(),
+            date: "2026-12-10".to_owned(),
+            start_time: "14:00".to_owned(),
+            end_time: "15:00".to_owned(),
+            location: "Room B".to_owned(),
+            notes: String::new(),
+            color: AccentColor::Blue,
+        })
+        .unwrap();
+        ws.add_cita(crate::CitaDetails {
+            entorno_id: e,
+            proyecto_id: None,
+            title: "Morning standup".to_owned(),
+            date: "2026-12-10".to_owned(),
+            start_time: "09:00".to_owned(),
+            end_time: "10:00".to_owned(),
+            location: String::new(),
+            notes: String::new(),
+            color: AccentColor::Green,
+        })
+        .unwrap();
+        ws.add_cita(crate::CitaDetails {
+            entorno_id: e,
+            proyecto_id: None,
+            title: "Client call".to_owned(),
+            date: "2026-12-10".to_owned(),
+            start_time: "09:30".to_owned(),
+            end_time: "10:30".to_owned(),
+            location: "Zoom".to_owned(),
+            notes: String::new(),
+            color: AccentColor::Red,
+        })
+        .unwrap();
+
+        let day = ws.calendar_citas_for_date("2026-12-10", |_| true);
+        let day_titles: Vec<&str> = day.iter().map(|c| c.cita.title()).collect();
+        assert_eq!(
+            day_titles,
+            vec!["Morning standup", "Client call", "Afternoon review"]
+        );
+        assert!(day[0].overlaps);
+        assert!(day[1].overlaps);
+        assert!(!day[2].overlaps);
+        assert_eq!(day[2].project_name, Some("Alpha"));
+
+        let month = ws.calendar_citas_for_month(CalendarMonth::new(2026, 12).unwrap(), |_| true);
+        assert_eq!(month["2026-12-10"].len(), 3);
     }
 }

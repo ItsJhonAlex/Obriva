@@ -1,5 +1,6 @@
 mod agenda;
 mod calendar;
+mod cita;
 mod date;
 mod entorno;
 mod filter;
@@ -10,13 +11,14 @@ mod tarea;
 mod workspace;
 
 pub use agenda::{
-    AgendaBucket, AgendaCounts, AgendaGroup, AgendaItem, AgendaScope, agenda_bucket,
+    AgendaBucket, AgendaCita, AgendaCounts, AgendaGroup, AgendaItem, AgendaScope, agenda_bucket,
     tarea_is_completed,
 };
-pub use calendar::{CalendarCell, CalendarMonth, CalendarTask};
+pub use calendar::{CalendarCell, CalendarCita, CalendarMonth, CalendarTask};
+pub use cita::{Cita, CitaDetails, CitaError, CitaId, TimeOfDay};
 pub use date::{
-    DueStatus, add_days, classify_due_date, format_iso_date, is_valid_iso_date, parse_iso_date,
-    today_iso,
+    DueStatus, add_days, add_months_clamped, classify_due_date, format_iso_date, is_valid_iso_date,
+    parse_iso_date, today_iso, weekday_from_ymd,
 };
 pub use entorno::{CreateEntornoError, DeleteEntornoError, Entorno, EntornoId};
 pub use filter::{DueFilter, TaskFilter, collect_tags};
@@ -26,9 +28,9 @@ pub use kanban::{
 pub use proyecto::{CreateProyectoError, DeleteProyectoError, Proyecto, ProyectoId};
 pub use style::{AccentColor, PRESET_ICONS, normalize_icon};
 pub use tarea::{
-    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Priority, Subtarea,
-    SubtareaError, SubtareaId, Tarea, TareaDetails, TareaId, TaskBoard, ToggleTareaError,
-    UpdateTareaError, normalize_tags,
+    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Priority, Recurrence,
+    Subtarea, SubtareaError, SubtareaId, Tarea, TareaDetails, TareaId, TaskBoard,
+    ToggleTareaError, UpdateTareaError, normalize_tags,
 };
 pub use workspace::Workspace;
 
@@ -775,6 +777,7 @@ mod rich_task_tests {
                 priority: Priority::High,
                 due_date: Some(" 2026-12-31 ".into()),
                 notes: "  Verify clippy and SQLite migration  ".into(),
+                recurrence: Recurrence::None,
                 tags: vec![
                     " #Rust ".into(),
                     "rust".into(),
@@ -810,6 +813,7 @@ mod rich_task_tests {
                     due_date: Some("2026-02-30".into()),
                     notes: String::new(),
                     tags: vec![],
+                    recurrence: Recurrence::None,
                 },
             )
             .expect_err("invalid ISO date must fail");
@@ -824,6 +828,7 @@ mod rich_task_tests {
                     due_date: None,
                     notes: String::new(),
                     tags: vec![],
+                    recurrence: Recurrence::None,
                 },
             )
             .expect_err("blank title must fail");
@@ -845,6 +850,7 @@ mod rich_task_tests {
                 due_date: Some("   ".into()),
                 notes: String::new(),
                 tags: vec![],
+                recurrence: Recurrence::None,
             },
         )
         .unwrap();
@@ -968,6 +974,7 @@ mod rich_task_tests {
                     due_date: Some("2026-12-27".into()),
                     notes: String::new(),
                     tags: Vec::new(),
+                    recurrence: Recurrence::None,
                 },
             )
             .unwrap();
@@ -1065,5 +1072,121 @@ mod rich_task_tests {
         let s3 = restored.create_subtarea(t, "Kitchen").unwrap();
         assert!(s3.get() > s2.get());
         assert!(s2.get() > s1.get());
+    }
+
+    #[test]
+    fn cita_crud_validation_cascade_and_project_detach() {
+        let mut ws = Workspace::new();
+        let e1 = ws.create_entorno("Trabajo").unwrap();
+        let e2 = ws.create_entorno("Personal").unwrap();
+        let p1 = ws.create_proyecto(e1, "Cliente A").unwrap();
+        let p2 = ws.create_proyecto(e2, "Casa").unwrap();
+
+        // Validation errors
+        assert_eq!(
+            ws.add_cita(CitaDetails {
+                entorno_id: e1,
+                proyecto_id: None,
+                title: "   ".to_owned(),
+                date: "2026-12-27".to_owned(),
+                start_time: "09:00".to_owned(),
+                end_time: "10:00".to_owned(),
+                location: String::new(),
+                notes: String::new(),
+                color: AccentColor::Default,
+            }),
+            Err(CitaError::EmptyTitle)
+        );
+        assert_eq!(
+            ws.add_cita(CitaDetails {
+                entorno_id: e1,
+                proyecto_id: None,
+                title: "Bad date".to_owned(),
+                date: "2026-02-30".to_owned(),
+                start_time: "09:00".to_owned(),
+                end_time: "10:00".to_owned(),
+                location: String::new(),
+                notes: String::new(),
+                color: AccentColor::Default,
+            }),
+            Err(CitaError::InvalidDate)
+        );
+        assert_eq!(
+            ws.add_cita(CitaDetails {
+                entorno_id: e1,
+                proyecto_id: None,
+                title: "Equal times".to_owned(),
+                date: "2026-12-27".to_owned(),
+                start_time: "10:00".to_owned(),
+                end_time: "10:00".to_owned(),
+                location: String::new(),
+                notes: String::new(),
+                color: AccentColor::Default,
+            }),
+            Err(CitaError::EndBeforeOrEqualStart)
+        );
+        assert_eq!(
+            ws.add_cita(CitaDetails {
+                entorno_id: e1,
+                proyecto_id: Some(p2),
+                title: "Wrong space project".to_owned(),
+                date: "2026-12-27".to_owned(),
+                start_time: "09:00".to_owned(),
+                end_time: "10:00".to_owned(),
+                location: String::new(),
+                notes: String::new(),
+                color: AccentColor::Default,
+            }),
+            Err(CitaError::ProyectoEntornoMismatch)
+        );
+
+        // Create & read
+        let c1 = ws
+            .add_cita(CitaDetails {
+                entorno_id: e1,
+                proyecto_id: Some(p1),
+                title: "  Demo  ".to_owned(),
+                date: "2026-12-27".to_owned(),
+                start_time: "10:00".to_owned(),
+                end_time: "11:00".to_owned(),
+                location: "  Zoom  ".to_owned(),
+                notes: "  Traer slides  ".to_owned(),
+                color: AccentColor::Blue,
+            })
+            .unwrap();
+        let cita = ws.cita(c1).unwrap();
+        assert_eq!(cita.title(), "Demo");
+        assert_eq!(cita.location(), "Zoom");
+        assert_eq!(cita.notes(), "Traer slides");
+        assert_eq!(cita.time_range(), "10:00–11:00");
+        assert_eq!(ws.citas_on_date(e1, "2026-12-27").len(), 1);
+
+        // Update
+        ws.update_cita(
+            c1,
+            CitaDetails {
+                entorno_id: e1,
+                proyecto_id: Some(p1),
+                title: "Demo final".to_owned(),
+                date: "2026-12-28".to_owned(),
+                start_time: "11:00".to_owned(),
+                end_time: "12:30".to_owned(),
+                location: "Sala 2".to_owned(),
+                notes: String::new(),
+                color: AccentColor::Green,
+            },
+        )
+        .unwrap();
+        assert_eq!(ws.cita(c1).unwrap().title(), "Demo final");
+        assert_eq!(ws.cita(c1).unwrap().date(), "2026-12-28");
+
+        // Deleting linked project detaches proyecto_id without deleting the cita
+        ws.delete_proyecto(p1).unwrap();
+        assert_eq!(ws.cita(c1).unwrap().proyecto_id(), None);
+
+        // Deleting entorno cascades to its citas
+        ws.delete_entorno(e1).unwrap();
+        assert!(ws.cita(c1).is_none());
+        assert!(ws.citas_of_entorno(e1).is_empty());
     }
 }

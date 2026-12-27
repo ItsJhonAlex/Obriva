@@ -27,7 +27,9 @@ impl TaskflowApp {
             Message::PointerReleased => {
                 self.sidebar.stop_drag();
                 if let Some((id, column)) = self.kanban_drag.finish() {
-                    let _ = self.workspace.move_kanban_tarea_to_column(id, column);
+                    let _ = self
+                        .workspace
+                        .move_kanban_tarea_to_column_on(id, column, &self.today);
                 }
             }
             Message::WindowResized { width, height } => {

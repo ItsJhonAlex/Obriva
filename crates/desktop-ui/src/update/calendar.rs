@@ -63,7 +63,7 @@ impl TaskflowApp {
                 return iced::widget::operation::focus(CALENDAR_QUICK_ADD_ID);
             }
             Message::ToggleCalendarTask(id) => {
-                let _ = self.workspace.toggle_tarea_completion(id);
+                let _ = self.workspace.toggle_tarea_completion_on(id, &self.today);
             }
             Message::OpenCalendarProject(project) => {
                 return self.open_calendar_project(project);
@@ -133,6 +133,7 @@ impl TaskflowApp {
                 due_date: Some(due),
                 notes: tarea.notes().to_owned(),
                 tags: tarea.tags().to_vec(),
+                recurrence: tarea.recurrence(),
             };
             let _ = self.workspace.update_tarea(id, details);
         }

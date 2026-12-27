@@ -2,11 +2,10 @@ use iced::widget::{
     button, checkbox, column, container, mouse_area, rich_text, row, scrollable, space, span, text,
     text_input,
 };
-use iced::{Border, Color, Element, Fill};
+use iced::{Border, Color, Element, Fill, Length};
 use taskflow_core::{
-    AccentColor,
-    AgendaBucket, AgendaCounts, AgendaGroup, AgendaScope, DueStatus, Priority, Proyecto, Tarea,
-    Workspace, collect_tags,
+    AccentColor, AgendaBucket, AgendaCita, AgendaCounts, AgendaGroup, AgendaScope, DueStatus,
+    Priority, Proyecto, Tarea, Workspace, collect_tags,
 };
 use taskflow_ui::agenda::{AgendaState, RescheduleTarget, quick_reschedule_for};
 
@@ -27,15 +26,16 @@ pub struct AgendaPanel<'a> {
 
 pub(super) fn agenda_view<'a>(panel: AgendaPanel<'a>) -> Element<'a, Message> {
     let counts = panel.workspace.agenda_counts(panel.today);
-    let groups = panel.workspace.agenda_groups(
+    let groups = panel.workspace.agenda_groups_with_citas(
         panel.today,
         panel.state.scope(),
         panel.state.show_completed(),
         |tarea| panel.filter.matches(tarea, panel.today),
+        |cita| cita.matches_query(&panel.filter.query),
     );
 
     let mut body = column![
-        agenda_header(panel.today, counts),
+        agenda_header(panel.today, counts, !panel.workspace.entornos().is_empty()),
         quick_add(panel),
         scope_bar(panel.state),
         search_filter_bar_for_agenda(panel),
@@ -75,20 +75,44 @@ fn agenda_tags(workspace: &Workspace, today: &str) -> Vec<String> {
     collect_tags(&tareas)
 }
 
-fn agenda_header<'a>(today: &'a str, counts: AgendaCounts) -> Element<'a, Message> {
+fn agenda_header<'a>(
+    today: &'a str,
+    counts: AgendaCounts,
+    has_spaces: bool,
+) -> Element<'a, Message> {
+    let mut top = row![
+        text(strings().agenda_title())
+            .size(scaled(22.0))
+            .color(text_color()),
+        space().width(Fill),
+        text(today).size(scaled(13.0)).color(muted()),
+    ]
+    .spacing(8)
+    .align_y(iced::Center)
+    .width(Fill);
+    if has_spaces {
+        top = top.push(
+            button(
+                text(strings().new_appointment())
+                    .size(scaled(12.0))
+                    .color(accent_text()),
+            )
+            .padding([5, 10])
+            .on_press(Message::OpenNewCita(today.to_owned()))
+            .style(|_, status| primary_button_style(status)),
+        );
+    }
+
     column![
-        row![
-            text(strings().agenda_title())
-                .size(scaled(22.0))
-                .color(text_color()),
-            space().width(Fill),
-            text(today).size(scaled(13.0)).color(muted()),
-        ]
-        .align_y(iced::Center)
-        .width(Fill),
+        top,
         row![
             summary_chip(strings().agenda_overdue(), counts.overdue, danger()),
             summary_chip(strings().today(), counts.today, accent_color()),
+            summary_chip(
+                strings().agenda_citas_today(),
+                counts.citas_today,
+                accent_swatch(AccentColor::Teal),
+            ),
             summary_chip(strings().agenda_upcoming(), counts.upcoming, muted()),
             summary_chip(strings().agenda_unscheduled(), counts.unscheduled, muted()),
         ]
@@ -251,7 +275,7 @@ fn agenda_group<'a>(group: AgendaGroup<'a>, panel: AgendaPanel<'a>) -> Element<'
             text(strings().agenda_bucket(bucket))
                 .size(scaled(13.0))
                 .color(accent),
-            text(group.items.len().to_string())
+            text((group.citas.len() + group.items.len()).to_string())
                 .size(scaled(11.5))
                 .color(muted()),
         ]
@@ -264,6 +288,9 @@ fn agenda_group<'a>(group: AgendaGroup<'a>, panel: AgendaPanel<'a>) -> Element<'
 
     let mut section = column![header].spacing(4).width(Fill);
     if !collapsed {
+        for cita in group.citas {
+            section = section.push(agenda_cita_row(cita));
+        }
         for item in group.items {
             section = section.push(agenda_row(item, panel.today));
         }
@@ -349,6 +376,14 @@ fn agenda_row<'a>(item: taskflow_core::AgendaItem<'a>, today: &'a str) -> Elemen
             _ => None,
         };
         badges.push(chip(due.to_owned(), color, bg));
+    }
+    if tarea.recurrence().is_recurring() {
+        let color = accent_color();
+        badges.push(chip(
+            format!("↻ {}", strings().recurrence(tarea.recurrence())),
+            color,
+            Some(tinted_bg(color)),
+        ));
     }
     for tag in tarea.tags() {
         badges.push(chip(format!("#{tag}"), muted(), None));
@@ -439,4 +474,102 @@ fn chip<'a>(label: String, fg: Color, bg: Option<Color>) -> Element<'a, Message>
             ..container::Style::default()
         })
         .into()
+}
+
+fn agenda_cita_row<'a>(item: AgendaCita<'a>) -> Element<'a, Message> {
+    let cita = item.cita;
+    let id = cita.id();
+    let tint = if cita.color().is_default() {
+        item.project_color
+            .filter(|c| !c.is_default())
+            .map(accent_swatch)
+            .unwrap_or_else(accent_color)
+    } else {
+        accent_swatch(cita.color())
+    };
+
+    let title = mouse_area(
+        text(cita.title()).size(scaled(14.0)).color(text_color()),
+    )
+    .on_press(Message::OpenEditCita(id))
+    .interaction(iced::mouse::Interaction::Pointer);
+
+    let mut badges: Vec<Element<'a, Message>> = vec![
+        container(text(cita.time_range()).size(scaled(11.0)).color(tint))
+            .padding([2, 6])
+            .style(move |_| container::Style {
+                background: Some(tinted_bg(tint).into()),
+                border: Border {
+                    color: tint,
+                    width: 1.0,
+                    radius: 5.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into(),
+    ];
+
+    if matches!(item.bucket, AgendaBucket::ThisWeek | AgendaBucket::Later) {
+        badges.push(chip(cita.date().to_owned(), muted(), None));
+    }
+
+    if !cita.location().is_empty() {
+        badges.push(chip(cita.location().to_owned(), muted(), None));
+    }
+
+    if let Some(project_name) = item.project_name {
+        let proj_tint = item
+            .project_color
+            .map(accent_swatch)
+            .unwrap_or_else(muted);
+        badges.push(chip(
+            project_name.to_owned(),
+            proj_tint,
+            Some(tinted_bg(proj_tint)),
+        ));
+    }
+
+    let bar = container(space())
+        .width(Length::Fixed(4.0))
+        .height(Length::Fixed(scaled(30.0)))
+        .style(move |_| container::Style {
+            background: Some(tint.into()),
+            border: Border {
+                radius: 2.0.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        });
+
+    container(
+        row![
+            bar,
+            column![title, row(badges).spacing(5).align_y(iced::Center).wrap()]
+                .spacing(4)
+                .width(Fill),
+            button(text("✎").size(scaled(12.5)).color(muted()))
+                .padding([3, 7])
+                .on_press(Message::OpenEditCita(id))
+                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+            button(text("×").size(scaled(14.0)).color(danger()))
+                .padding([2, 7])
+                .on_press(Message::DeleteCitaDirect(id))
+                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center)
+        .width(Fill),
+    )
+    .width(Fill)
+    .padding([6, 8])
+    .style(|_| container::Style {
+        background: Some(menu_bg().into()),
+        border: Border {
+            color: menu_border(),
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..container::Style::default()
+    })
+    .into()
 }

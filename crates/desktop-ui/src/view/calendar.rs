@@ -4,7 +4,8 @@ use iced::widget::{
 };
 use iced::{Border, Color, Element, Fill, Length};
 use taskflow_core::{
-    AccentColor, CalendarTask, DueStatus, Priority, Proyecto, Workspace, collect_tags,
+    AccentColor, CalendarCita, CalendarTask, DueStatus, Priority, Proyecto, Workspace,
+    collect_tags,
 };
 use taskflow_ui::calendar::CalendarState;
 
@@ -32,6 +33,9 @@ pub(super) fn calendar_view<'a>(panel: CalendarPanel<'a>) -> Element<'a, Message
         panel.state.show_completed(),
         |tarea| panel.filter.matches(tarea, panel.today),
     );
+    let citas_by_day = panel
+        .workspace
+        .calendar_citas_for_month(month, |cita| cita.matches_query(&panel.filter.query));
 
     let mut grid = column![weekday_header()].spacing(4).width(Fill);
     let cells = month.grid_cells();
@@ -39,7 +43,8 @@ pub(super) fn calendar_view<'a>(panel: CalendarPanel<'a>) -> Element<'a, Message
         let mut week_row = row([]).spacing(4).width(Fill);
         for cell in week {
             let tasks = by_day.get(&cell.date).map(Vec::as_slice).unwrap_or(&[]);
-            week_row = week_row.push(day_cell(cell, tasks, panel));
+            let citas = citas_by_day.get(&cell.date).map(Vec::as_slice).unwrap_or(&[]);
+            week_row = week_row.push(day_cell(cell, citas, tasks, panel));
         }
         grid = grid.push(week_row);
     }
@@ -120,6 +125,7 @@ fn weekday_header<'a>() -> Element<'a, Message> {
 
 fn day_cell<'a>(
     cell: &taskflow_core::CalendarCell,
+    citas: &[CalendarCita<'a>],
     tasks: &[CalendarTask<'a>],
     panel: CalendarPanel<'a>,
 ) -> Element<'a, Message> {
@@ -157,12 +163,18 @@ fn day_cell<'a>(
         });
 
     let mut content = column![row![day_label].width(Fill)].spacing(2).width(Fill);
-    for task in tasks.iter().take(PREVIEW_CHIPS) {
+    let mut shown = 0usize;
+    for cita in citas.iter().take(PREVIEW_CHIPS) {
+        content = content.push(cita_preview_chip(cita));
+        shown += 1;
+    }
+    for task in tasks.iter().take(PREVIEW_CHIPS.saturating_sub(shown)) {
         content = content.push(preview_chip(task));
     }
-    if tasks.len() > PREVIEW_CHIPS {
+    let total = citas.len() + tasks.len();
+    if total > PREVIEW_CHIPS {
         content = content.push(
-            text(format!("+{}", tasks.len() - PREVIEW_CHIPS))
+            text(format!("+{}", total - PREVIEW_CHIPS))
                 .size(scaled(10.5))
                 .color(muted()),
         );
@@ -249,39 +261,288 @@ fn preview_chip<'a>(task: &CalendarTask<'a>) -> Element<'a, Message> {
     .into()
 }
 
+fn cita_preview_chip<'a>(item: &CalendarCita<'a>) -> Element<'a, Message> {
+    let tint = if item.cita.color().is_default() {
+        item.project_color
+            .filter(|c| !c.is_default())
+            .map(accent_swatch)
+            .unwrap_or_else(accent_color)
+    } else {
+        accent_swatch(item.cita.color())
+    };
+    let title = item.cita.title();
+    let short: String = if title.chars().count() > 11 {
+        let mut s: String = title.chars().take(10).collect();
+        s.push('…');
+        s
+    } else {
+        title.to_owned()
+    };
+    let label = format!("{} {short}", item.cita.start_time());
+    container(
+        row![
+            container(space())
+                .width(Length::Fixed(3.0))
+                .height(Length::Fixed(scaled(10.0)))
+                .style(move |_| container::Style {
+                    background: Some(tint.into()),
+                    border: Border {
+                        radius: 2.0.into(),
+                        ..Border::default()
+                    },
+                    ..container::Style::default()
+                }),
+            text(label).size(scaled(10.5)).color(text_color()),
+        ]
+        .spacing(4)
+        .align_y(iced::Center),
+    )
+    .width(Fill)
+    .padding([1, 3])
+    .style(move |_| container::Style {
+        background: Some(tinted_bg(tint).into()),
+        border: Border {
+            color: tint,
+            width: 0.5,
+            radius: 4.0.into(),
+        },
+        ..container::Style::default()
+    })
+    .into()
+}
+
+fn calendar_cita_row<'a>(item: CalendarCita<'a>) -> Element<'a, Message> {
+    let cita = item.cita;
+    let id = cita.id();
+    let tint = if cita.color().is_default() {
+        item.project_color
+            .filter(|c| !c.is_default())
+            .map(accent_swatch)
+            .unwrap_or_else(accent_color)
+    } else {
+        accent_swatch(cita.color())
+    };
+
+    let mut badges: Vec<Element<'a, Message>> = vec![
+        container(
+            text(cita.time_range())
+                .size(scaled(11.0))
+                .color(tint),
+        )
+        .padding([2, 6])
+        .style(move |_| container::Style {
+            background: Some(tinted_bg(tint).into()),
+            border: Border {
+                color: tint,
+                width: 1.0,
+                radius: 5.0.into(),
+            },
+            ..container::Style::default()
+        })
+        .into(),
+    ];
+
+    if !cita.location().is_empty() {
+        badges.push(
+            container(
+                text(cita.location())
+                    .size(scaled(11.0))
+                    .color(muted()),
+            )
+            .padding([2, 6])
+            .style(|_| container::Style {
+                background: Some(content_bg().into()),
+                border: Border {
+                    color: menu_border(),
+                    width: 1.0,
+                    radius: 5.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into(),
+        );
+    }
+
+    if let Some(project_name) = item.project_name {
+        let proj_tint = item
+            .project_color
+            .map(accent_swatch)
+            .unwrap_or_else(muted);
+        badges.push(
+            container(text(project_name).size(scaled(11.0)).color(proj_tint))
+                .padding([2, 6])
+                .style(move |_| container::Style {
+                    background: Some(tinted_bg(proj_tint).into()),
+                    border: Border {
+                        color: menu_border(),
+                        width: 1.0,
+                        radius: 5.0.into(),
+                    },
+                    ..container::Style::default()
+                })
+                .into(),
+        );
+    }
+
+    if item.overlaps {
+        badges.push(
+            container(
+                text(strings().appointment_overlap_badge())
+                    .size(scaled(10.5))
+                    .color(danger()),
+            )
+            .padding([2, 6])
+            .style(|_| container::Style {
+                background: Some(tinted_bg(danger()).into()),
+                border: Border {
+                    color: danger(),
+                    width: 1.0,
+                    radius: 5.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into(),
+        );
+    }
+
+    let title = mouse_area(
+        text(cita.title()).size(scaled(13.5)).color(text_color()),
+    )
+    .on_press(Message::OpenEditCita(id))
+    .interaction(iced::mouse::Interaction::Pointer);
+
+    let bar = container(space())
+        .width(Length::Fixed(4.0))
+        .height(Length::Fixed(scaled(30.0)))
+        .style(move |_| container::Style {
+            background: Some(tint.into()),
+            border: Border {
+                radius: 2.0.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        });
+
+    container(
+        row![
+            bar,
+            column![title, row(badges).spacing(5).align_y(iced::Center).wrap()]
+                .spacing(4)
+                .width(Fill),
+            button(text("✎").size(scaled(12.5)).color(muted()))
+                .padding([3, 7])
+                .on_press(Message::OpenEditCita(id))
+                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+            button(text("×").size(scaled(14.0)).color(danger()))
+                .padding([2, 7])
+                .on_press(Message::DeleteCitaDirect(id))
+                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center)
+        .width(Fill),
+    )
+    .width(Fill)
+    .padding([6, 8])
+    .style(|_| container::Style {
+        background: Some(content_bg().into()),
+        border: Border {
+            color: menu_border(),
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..container::Style::default()
+    })
+    .into()
+}
+
 fn day_panel<'a>(panel: CalendarPanel<'a>) -> Element<'a, Message> {
     let selected = panel.state.selected_date();
+    let citas = panel
+        .workspace
+        .calendar_citas_for_date(selected, |cita| cita.matches_query(&panel.filter.query));
     let tasks = panel.workspace.calendar_tasks_for_date(
         selected,
         panel.state.show_completed(),
         |tarea| panel.filter.matches(tarea, panel.today),
     );
 
-    let mut section = column![
-        row![
-            text(strings().calendar_day_heading(selected))
-                .size(scaled(16.0))
-                .color(text_color()),
-            space().width(Fill),
-            text(strings().calendar_task_count(tasks.len()))
-                .size(scaled(12.0))
-                .color(muted()),
-        ]
-        .align_y(iced::Center)
-        .width(Fill),
-        quick_add(panel),
+    let count_summary = if citas.is_empty() {
+        strings().calendar_task_count(tasks.len())
+    } else {
+        format!(
+            "{} · {}",
+            strings().appointment_count(citas.len()),
+            strings().calendar_task_count(tasks.len())
+        )
+    };
+
+    let mut header = row![
+        text(strings().calendar_day_heading(selected))
+            .size(scaled(16.0))
+            .color(text_color()),
+        space().width(Fill),
+        text(count_summary).size(scaled(12.0)).color(muted()),
     ]
     .spacing(8)
+    .align_y(iced::Center)
     .width(Fill);
 
-    if tasks.is_empty() {
+    if !panel.workspace.entornos().is_empty() {
+        header = header.push(
+            button(
+                text(strings().new_appointment())
+                    .size(scaled(12.0))
+                    .color(accent_text()),
+            )
+            .padding([5, 10])
+            .on_press(Message::OpenNewCita(selected.to_owned()))
+            .style(|_, status| primary_button_style(status)),
+        );
+    }
+
+    let mut section = column![header].spacing(8).width(Fill);
+
+    if !citas.is_empty() {
+        section = section.push(
+            row![
+                text(strings().citas_section())
+                    .size(scaled(13.0))
+                    .color(accent_color()),
+                text(citas.len().to_string())
+                    .size(scaled(11.5))
+                    .color(muted()),
+            ]
+            .spacing(6)
+            .align_y(iced::Center),
+        );
+        for cita in &citas {
+            section = section.push(calendar_cita_row(*cita));
+        }
+        section = section.push(
+            row![
+                text(strings().calendar_tasks_section())
+                    .size(scaled(13.0))
+                    .color(text_color()),
+                text(tasks.len().to_string())
+                    .size(scaled(11.5))
+                    .color(muted()),
+            ]
+            .spacing(6)
+            .align_y(iced::Center),
+        );
+    }
+
+    section = section.push(quick_add(panel));
+
+    if tasks.is_empty() && citas.is_empty() {
         let message = if panel.filter.is_active() {
             strings().no_matching_tasks()
         } else {
             strings().calendar_empty_day()
         };
         section = section.push(text(message).size(scaled(13.0)).color(muted()));
-    } else {
+    } else if !tasks.is_empty() {
         for task in tasks {
             section = section.push(task_row(task, panel.today));
         }
@@ -437,6 +698,14 @@ fn task_row<'a>(item: CalendarTask<'a>, today: &'a str) -> Element<'a, Message> 
             _ => None,
         };
         badges.push(chip(due.to_owned(), color, bg));
+    }
+    if tarea.recurrence().is_recurring() {
+        let color = accent_color();
+        badges.push(chip(
+            format!("↻ {}", strings().recurrence(tarea.recurrence())),
+            color,
+            Some(tinted_bg(color)),
+        ));
     }
     for tag in tarea.tags() {
         badges.push(chip(format!("#{tag}"), muted(), None));

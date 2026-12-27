@@ -122,7 +122,7 @@ pub fn collect_tags(tareas: &[&Tarea]) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::Workspace;
-    use crate::tarea::TareaDetails;
+    use crate::tarea::{Recurrence, TareaDetails};
 
     #[test]
     fn filters_by_query_priority_due_and_tag() {
@@ -139,6 +139,7 @@ mod tests {
                 due_date: Some("2026-12-26".into()),
                 notes: "Check user_version pragma".into(),
                 tags: vec!["Backend".into(), "db".into()],
+                recurrence: Recurrence::None,
             },
         )
         .unwrap();
@@ -152,6 +153,7 @@ mod tests {
                 due_date: Some("2026-12-27".into()),
                 notes: "Compact chips in iced".into(),
                 tags: vec!["UI".into()],
+                recurrence: Recurrence::None,
             },
         )
         .unwrap();
@@ -165,6 +167,7 @@ mod tests {
                 due_date: Some("2026-12-30".into()),
                 notes: String::new(),
                 tags: vec!["docs".into()],
+                recurrence: Recurrence::None,
             },
         )
         .unwrap();

@@ -106,6 +106,7 @@ impl TaskflowApp {
     pub(crate) fn close_tarea_overlays(&mut self) {
         self.tarea_item_menu = None;
         self.task_editor = None;
+        self.cita_editor = None;
         self.kanban_column_menu = None;
         self.cancel_kanban_column_add();
         self.cancel_kanban_column_rename();

@@ -1,5 +1,6 @@
 mod agenda;
 mod calendar;
+mod cita;
 mod entorno;
 mod history;
 mod overlays;
@@ -106,6 +107,7 @@ impl TaskflowApp {
             | Message::TaskEditorTitleChanged(_)
             | Message::TaskEditorPriorityChanged(_)
             | Message::TaskEditorDueDateChanged(_)
+            | Message::TaskEditorRecurrenceChanged(_)
             | Message::TaskEditorSetDueToday
             | Message::TaskEditorSetDueTomorrow
             | Message::TaskEditorClearDue
@@ -141,6 +143,23 @@ impl TaskflowApp {
             | Message::CalendarQuickAdd
             | Message::ToggleCalendarTask(_)
             | Message::OpenCalendarProject(_) => self.handle_calendar_message(message),
+            Message::OpenNewCita(_)
+            | Message::OpenEditCita(_)
+            | Message::CloseCitaEditor
+            | Message::CitaEditorTitleChanged(_)
+            | Message::CitaEditorDateChanged(_)
+            | Message::CitaEditorSetDateToday
+            | Message::CitaEditorSetDateTomorrow
+            | Message::CitaEditorStartTimeChanged(_)
+            | Message::CitaEditorEndTimeChanged(_)
+            | Message::CitaEditorLocationChanged(_)
+            | Message::CitaEditorEntornoChanged(_)
+            | Message::CitaEditorProyectoChanged(_)
+            | Message::CitaEditorColorChanged(_)
+            | Message::CitaEditorNotesAction(_)
+            | Message::SaveCitaEditor
+            | Message::DeleteCitaEditor
+            | Message::DeleteCitaDirect(_) => self.handle_cita_message(message),
             Message::OpenSettings
             | Message::SetLanguageSetting(_)
             | Message::SetThemeSetting(_)

@@ -2,17 +2,18 @@ use iced::Task;
 use iced::widget::operation;
 
 use crate::app::{
-    AGENDA_QUICK_ADD_ID, CALENDAR_QUICK_ADD_ID, ENTORNO_NAME_ID, ENTORNO_RENAME_ID,
-    IMPORT_PATH_ID, KANBAN_COLUMN_RENAME_ID, NEW_KANBAN_COLUMN_ID, PROYECTO_NAME_ID,
-    PROYECTO_RENAME_ID, SEARCH_INPUT_ID, TAREA_RENAME_ID, TAREA_TITLE_ID, TASK_EDITOR_SUBTASK_ID,
-    TASK_EDITOR_TAG_ID, TASK_EDITOR_TITLE_ID, TaskflowApp,
+    AGENDA_QUICK_ADD_ID, CALENDAR_QUICK_ADD_ID, CITA_EDITOR_DATE_ID, CITA_EDITOR_END_ID,
+    CITA_EDITOR_LOCATION_ID, CITA_EDITOR_START_ID, CITA_EDITOR_TITLE_ID, ENTORNO_NAME_ID,
+    ENTORNO_RENAME_ID, IMPORT_PATH_ID, KANBAN_COLUMN_RENAME_ID, NEW_KANBAN_COLUMN_ID,
+    PROYECTO_NAME_ID, PROYECTO_RENAME_ID, SEARCH_INPUT_ID, TAREA_RENAME_ID, TAREA_TITLE_ID,
+    TASK_EDITOR_SUBTASK_ID, TASK_EDITOR_TAG_ID, TASK_EDITOR_TITLE_ID, TaskflowApp,
 };
 use crate::message::Message;
 
 /// Text inputs that can hold keyboard focus. If any of them is focused,
 /// Ctrl+Z / Ctrl+Y are left alone so typing is never replaced by a workspace
 /// undo or redo.
-const TEXT_INPUT_IDS: [&str; 15] = [
+const TEXT_INPUT_IDS: [&str; 20] = [
     ENTORNO_NAME_ID,
     ENTORNO_RENAME_ID,
     PROYECTO_NAME_ID,
@@ -28,6 +29,11 @@ const TEXT_INPUT_IDS: [&str; 15] = [
     NEW_KANBAN_COLUMN_ID,
     KANBAN_COLUMN_RENAME_ID,
     IMPORT_PATH_ID,
+    CITA_EDITOR_TITLE_ID,
+    CITA_EDITOR_DATE_ID,
+    CITA_EDITOR_START_ID,
+    CITA_EDITOR_END_ID,
+    CITA_EDITOR_LOCATION_ID,
 ];
 
 impl TaskflowApp {
@@ -86,6 +92,7 @@ impl TaskflowApp {
             || self.adding_kanban_column
             || self.editing_kanban_column.is_some()
             || self.task_editor.is_some()
+            || self.cita_editor.is_some()
     }
 
     pub(crate) fn undo_workspace(&mut self) {
@@ -190,6 +197,20 @@ impl TaskflowApp {
             .is_some_and(|editor| self.workspace.tarea(editor.id).is_none())
         {
             self.task_editor = None;
+        }
+        if let Some(editor) = self.cita_editor.as_mut() {
+            let missing_cita = editor
+                .editing_id
+                .is_some_and(|id| self.workspace.cita(id).is_none());
+            let missing_entorno = self.workspace.entorno(editor.entorno_id).is_none();
+            if missing_cita || missing_entorno {
+                self.cita_editor = None;
+            } else if editor
+                .proyecto_id
+                .is_some_and(|pid| self.workspace.proyecto(pid).is_none())
+            {
+                editor.proyecto_id = None;
+            }
         }
         if self
             .kanban_drag

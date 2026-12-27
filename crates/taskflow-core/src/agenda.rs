@@ -1,3 +1,4 @@
+use crate::cita::Cita;
 use crate::date::{add_days, is_valid_iso_date};
 use crate::proyecto::ProyectoId;
 use crate::style::AccentColor;
@@ -119,13 +120,24 @@ pub struct AgendaItem<'a> {
     pub completed: bool,
 }
 
+/// A timed appointment shown in the agenda together with its context.
+#[derive(Debug, Clone, Copy)]
+pub struct AgendaCita<'a> {
+    pub cita: &'a Cita,
+    pub entorno_name: &'a str,
+    pub project_name: Option<&'a str>,
+    pub project_color: Option<AccentColor>,
+    pub bucket: AgendaBucket,
+}
+
 #[derive(Debug, Clone)]
 pub struct AgendaGroup<'a> {
     pub bucket: AgendaBucket,
+    pub citas: Vec<AgendaCita<'a>>,
     pub items: Vec<AgendaItem<'a>>,
 }
 
-/// Open-task counts across all projects.
+/// Open-task and today's appointment counts across the workspace.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AgendaCounts {
     pub overdue: usize,
@@ -133,13 +145,25 @@ pub struct AgendaCounts {
     /// Open tasks due tomorrow or later.
     pub upcoming: usize,
     pub unscheduled: usize,
+    /// Timed appointments scheduled for today.
+    pub citas_today: usize,
 }
 
 impl AgendaCounts {
-    /// Open tasks that need attention today (overdue + due today).
+    /// Open tasks and appointments that need attention today
+    /// (overdue tasks + tasks due today + appointments today).
     pub fn attention(self) -> usize {
-        self.overdue + self.today
+        self.overdue + self.today + self.citas_today
     }
+}
+
+fn compare_citas(a: &AgendaCita<'_>, b: &AgendaCita<'_>) -> std::cmp::Ordering {
+    a.cita
+        .date()
+        .cmp(b.cita.date())
+        .then_with(|| a.cita.start_time().cmp(&b.cita.start_time()))
+        .then_with(|| a.cita.end_time().cmp(&b.cita.end_time()))
+        .then_with(|| a.cita.id().get().cmp(&b.cita.id().get()))
 }
 
 fn compare_items(a: &AgendaItem<'_>, b: &AgendaItem<'_>) -> std::cmp::Ordering {
@@ -187,8 +211,36 @@ impl Workspace {
         items
     }
 
-    /// Groups agenda items into non-empty buckets, honoring the scope, the
-    /// completed toggle and an optional extra predicate (e.g. search filters).
+    /// Upcoming and today's timed appointments classified into agenda buckets.
+    /// Past appointments (`date < today`) are excluded because appointments are
+    /// not overdue tasks.
+    pub fn agenda_citas(&self, today: &str) -> Vec<AgendaCita<'_>> {
+        if !is_valid_iso_date(today) {
+            return Vec::new();
+        }
+        let mut items = Vec::new();
+        for cita in self.citas() {
+            let bucket = agenda_bucket(Some(cita.date()), today);
+            if matches!(bucket, AgendaBucket::Overdue | AgendaBucket::Unscheduled) {
+                continue;
+            }
+            let entorno_name = self
+                .entorno(cita.entorno_id())
+                .map(|e| e.name())
+                .unwrap_or("");
+            let proyecto = cita.proyecto_id().and_then(|id| self.proyecto(id));
+            items.push(AgendaCita {
+                cita,
+                entorno_name,
+                project_name: proyecto.map(|p| p.name()),
+                project_color: proyecto.map(|p| p.color()),
+                bucket,
+            });
+        }
+        items
+    }
+
+    /// Groups agenda tasks and appointments into non-empty buckets.
     pub fn agenda_groups<'a>(
         &'a self,
         today: &str,
@@ -196,20 +248,43 @@ impl Workspace {
         show_completed: bool,
         keep: impl Fn(&Tarea) -> bool,
     ) -> Vec<AgendaGroup<'a>> {
+        self.agenda_groups_with_citas(today, scope, show_completed, keep, |_| true)
+    }
+
+    /// Groups agenda tasks and appointments into non-empty buckets, honoring
+    /// separate predicates for tasks and appointments (e.g. search filters).
+    pub fn agenda_groups_with_citas<'a>(
+        &'a self,
+        today: &str,
+        scope: AgendaScope,
+        show_completed: bool,
+        keep_tarea: impl Fn(&Tarea) -> bool,
+        keep_cita: impl Fn(&Cita) -> bool,
+    ) -> Vec<AgendaGroup<'a>> {
         let mut groups: Vec<AgendaGroup<'a>> = AgendaBucket::ALL
             .into_iter()
             .filter(|bucket| scope.includes(*bucket))
             .map(|bucket| AgendaGroup {
                 bucket,
+                citas: Vec::new(),
                 items: Vec::new(),
             })
             .collect();
+
+        for cita in self.agenda_citas(today) {
+            if !scope.includes(cita.bucket) || !keep_cita(cita.cita) {
+                continue;
+            }
+            if let Some(group) = groups.iter_mut().find(|group| group.bucket == cita.bucket) {
+                group.citas.push(cita);
+            }
+        }
 
         for item in self.agenda_items(today) {
             if !scope.includes(item.bucket) || (item.completed && !show_completed) {
                 continue;
             }
-            if !keep(item.tarea) {
+            if !keep_tarea(item.tarea) {
                 continue;
             }
             if let Some(group) = groups.iter_mut().find(|group| group.bucket == item.bucket) {
@@ -218,13 +293,14 @@ impl Workspace {
         }
 
         for group in &mut groups {
+            group.citas.sort_by(compare_citas);
             group.items.sort_by(compare_items);
         }
-        groups.retain(|group| !group.items.is_empty());
+        groups.retain(|group| !group.items.is_empty() || !group.citas.is_empty());
         groups
     }
 
-    /// Counts open agenda tasks across all projects.
+    /// Counts open agenda tasks and today's appointments across the workspace.
     pub fn agenda_counts(&self, today: &str) -> AgendaCounts {
         let mut counts = AgendaCounts::default();
         for item in self.agenda_items(today) {
@@ -240,6 +316,11 @@ impl Workspace {
                 AgendaBucket::Unscheduled => counts.unscheduled += 1,
             }
         }
+        for cita in self.agenda_citas(today) {
+            if cita.bucket == AgendaBucket::Today {
+                counts.citas_today += 1;
+            }
+        }
         counts
     }
 }
@@ -247,7 +328,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tarea::{Priority, TareaDetails};
+    use crate::tarea::{Priority, Recurrence, TareaDetails};
 
     struct Fixture {
         ws: Workspace,
@@ -279,6 +360,7 @@ mod tests {
                 due_date: due.map(str::to_owned),
                 notes: String::new(),
                 tags: Vec::new(),
+                recurrence: Recurrence::None,
             },
         )
         .unwrap();
@@ -614,6 +696,7 @@ mod tests {
                 today: 1,
                 upcoming: 2,
                 unscheduled: 1,
+                citas_today: 0,
             }
         );
         assert_eq!(counts.attention(), 2);
@@ -621,5 +704,69 @@ mod tests {
             Workspace::new().agenda_counts(today),
             AgendaCounts::default()
         );
+    }
+
+    #[test]
+    fn agenda_buckets_citas_chronologically_and_excludes_past_dates() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let today = "2026-12-27";
+
+        let add_c = |ws: &mut Workspace, title: &str, date: &str, start: &str, end: &str| {
+            ws.add_cita(crate::CitaDetails {
+                entorno_id: e,
+                proyecto_id: None,
+                title: title.to_owned(),
+                date: date.to_owned(),
+                start_time: start.to_owned(),
+                end_time: end.to_owned(),
+                location: String::new(),
+                notes: String::new(),
+                color: AccentColor::Default,
+            })
+            .unwrap()
+        };
+
+        add_c(&mut ws, "Past meeting", "2026-12-26", "10:00", "11:00");
+        add_c(&mut ws, "Late today", "2026-12-27", "15:00", "16:00");
+        add_c(&mut ws, "Early today", "2026-12-27", "08:30", "09:00");
+        add_c(&mut ws, "Tomorrow call", "2026-12-28", "11:00", "12:00");
+        add_c(&mut ws, "Next week", "2027-01-02", "09:00", "10:00");
+        add_c(&mut ws, "Later month", "2027-01-20", "14:00", "15:00");
+
+        let groups = ws.agenda_groups_with_citas(
+            today,
+            AgendaScope::AllUpcoming,
+            false,
+            |_| true,
+            |_| true,
+        );
+        let summary: Vec<(AgendaBucket, Vec<&str>)> = groups
+            .iter()
+            .map(|g| (g.bucket, g.citas.iter().map(|c| c.cita.title()).collect()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (AgendaBucket::Today, vec!["Early today", "Late today"]),
+                (AgendaBucket::Tomorrow, vec!["Tomorrow call"]),
+                (AgendaBucket::ThisWeek, vec!["Next week"]),
+                (AgendaBucket::Later, vec!["Later month"]),
+            ]
+        );
+
+        let counts = ws.agenda_counts(today);
+        assert_eq!(counts.citas_today, 2);
+        assert_eq!(counts.attention(), 2);
+
+        let filtered = ws.agenda_groups_with_citas(
+            today,
+            AgendaScope::AllUpcoming,
+            false,
+            |_| true,
+            |c| c.matches_query("tomorrow"),
+        );
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].bucket, AgendaBucket::Tomorrow);
     }
 }

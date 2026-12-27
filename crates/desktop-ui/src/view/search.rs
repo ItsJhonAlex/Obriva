@@ -155,6 +155,15 @@ pub(super) fn task_badges<'a>(tarea: &'a Tarea, today: &'a str) -> Option<Elemen
         badges.push(badge_chip(label, color, bg));
     }
 
+    if tarea.recurrence().is_recurring() {
+        let color = accent_color();
+        badges.push(badge_chip(
+            format!("↻ {}", strings().recurrence(tarea.recurrence())),
+            color,
+            Some(tinted_bg(color)),
+        ));
+    }
+
     for tag in tarea.tags() {
         badges.push(badge_chip(format!("#{tag}"), muted(), None));
     }

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use taskflow_core::{Priority, TaskBoard, Workspace};
+use taskflow_core::{Priority, Recurrence, TaskBoard, Workspace};
 
 use crate::i18n::Language;
 
@@ -249,13 +249,15 @@ pub struct WorkspaceStats {
     pub proyectos: usize,
     pub open_tasks: usize,
     pub completed_tasks: usize,
+    pub citas: usize,
 }
 
-/// Counts spaces, projects and tasks on each project's current board.
+/// Counts spaces, projects, appointments and tasks on each project's current board.
 pub fn workspace_stats(workspace: &Workspace) -> WorkspaceStats {
     let mut stats = WorkspaceStats {
         espacios: workspace.entornos().len(),
         proyectos: workspace.proyectos().len(),
+        citas: workspace.citas().len(),
         ..WorkspaceStats::default()
     };
     for proyecto in workspace.proyectos() {
@@ -357,6 +359,7 @@ fn backup_json(workspace: &Workspace, exported_at: &str) -> String {
                 "column_id": tarea.column_id().map(|id| id.get()),
                 "priority": tarea.priority().as_key(),
                 "due_date": tarea.due_date(),
+                "recurrence": tarea.recurrence().as_str(),
                 "notes": tarea.notes(),
                 "tags": tarea.tags(),
                 "subtareas": tarea
@@ -372,6 +375,25 @@ fn backup_json(workspace: &Workspace, exported_at: &str) -> String {
         })
         .collect();
 
+    let citas: Vec<serde_json::Value> = workspace
+        .citas()
+        .iter()
+        .map(|cita| {
+            serde_json::json!({
+                "id": cita.id().get(),
+                "entorno_id": cita.entorno_id().get(),
+                "proyecto_id": cita.proyecto_id().map(|id| id.get()),
+                "title": cita.title(),
+                "date": cita.date(),
+                "start_time": cita.start_time().format(),
+                "end_time": cita.end_time().format(),
+                "location": cita.location(),
+                "notes": cita.notes(),
+                "color": cita.color().as_key(),
+            })
+        })
+        .collect();
+
     let document = serde_json::json!({
         "app": "Obriva",
         "version": env!("CARGO_PKG_VERSION"),
@@ -380,6 +402,7 @@ fn backup_json(workspace: &Workspace, exported_at: &str) -> String {
         "proyectos": proyectos,
         "kanban_columns": kanban_columns,
         "tareas": tareas,
+        "citas": citas,
     });
     let mut json = serde_json::to_string_pretty(&document).unwrap_or_else(|_| "{}".to_owned());
     json.push('\n');
@@ -562,8 +585,9 @@ fn check_unique(
 pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
     use std::collections::HashSet;
     use taskflow_core::{
-        AccentColor, Entorno, EntornoId, KanbanColumn, KanbanColumnDef, KanbanColumnId, Priority,
-        Proyecto, ProyectoId, Subtarea, SubtareaId, Tarea, TareaId, TaskBoard, is_valid_iso_date,
+        AccentColor, Cita, CitaId, Entorno, EntornoId, KanbanColumn, KanbanColumnDef,
+        KanbanColumnId, Priority, Proyecto, ProyectoId, Subtarea, SubtareaId, Tarea, TareaId,
+        TaskBoard, TimeOfDay, is_valid_iso_date,
     };
 
     let raw = json.trim_start_matches('\u{feff}');
@@ -713,6 +737,9 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
             }
             _ => None,
         };
+        let recurrence = optional_str(entry, "recurrence", &context)?
+            .map(Recurrence::parse)
+            .unwrap_or(Recurrence::None);
         let notes = optional_str(entry, "notes", &context)?
             .unwrap_or_default()
             .to_owned();
@@ -762,7 +789,7 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
         };
         tarea_positions.push((position, index));
 
-        tareas.push(Tarea::restore_with_subtareas(
+        tareas.push(Tarea::restore_with_recurrence(
             TareaId::new(id),
             ProyectoId::new(proyecto_id),
             title,
@@ -775,6 +802,7 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
             notes,
             tags,
             subtareas,
+            recurrence,
         ));
     }
 
@@ -787,11 +815,93 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
         .map(|i| slots[i].take().expect("each task is placed once"))
         .collect();
 
-    Ok(Workspace::restore_with_columns(
+    // Optional appointments (older backups omit "citas").
+    let mut cita_ids = HashSet::new();
+    let mut citas = Vec::new();
+    if let Some(raw_citas) = document.get("citas")
+        && !raw_citas.is_null()
+    {
+        let entries = raw_citas
+            .as_array()
+            .ok_or_else(|| field_error("\"citas\" must be an array"))?;
+        for (index, entry) in entries.iter().enumerate() {
+            let context = format!("citas[{index}]");
+            let entry = object_entry(entry, &context)?;
+            let id = required_u64(entry, "id", &context)?;
+            check_unique(&mut cita_ids, "appointment", id)?;
+            let entorno_id = required_u64(entry, "entorno_id", &context)?;
+            if !entorno_ids.contains(&entorno_id) {
+                return Err(BackupImportError::DanglingReference {
+                    kind: "appointment",
+                    id,
+                    parent: entorno_id,
+                });
+            }
+            let proyecto_id = match entry.get("proyecto_id") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(v) => {
+                    let pid = v.as_u64().ok_or_else(|| {
+                        field_error(format!("{context}: \"proyecto_id\" must be a number"))
+                    })?;
+                    if !proyecto_ids.contains(&pid) {
+                        return Err(BackupImportError::DanglingReference {
+                            kind: "appointment",
+                            id,
+                            parent: pid,
+                        });
+                    }
+                    Some(ProyectoId::new(pid))
+                }
+            };
+            let title = required_str(entry, "title", &context)?.trim().to_owned();
+            if title.is_empty() {
+                return Err(field_error(format!("{context}: \"title\" cannot be empty")));
+            }
+            let date = required_str(entry, "date", &context)?.trim().to_owned();
+            if !is_valid_iso_date(&date) {
+                return Err(field_error(format!("{context}: invalid \"date\"")));
+            }
+            let start_raw = required_str(entry, "start_time", &context)?;
+            let end_raw = required_str(entry, "end_time", &context)?;
+            let start_time = TimeOfDay::parse(start_raw)
+                .ok_or_else(|| field_error(format!("{context}: invalid \"start_time\"")))?;
+            let end_time = TimeOfDay::parse(end_raw)
+                .ok_or_else(|| field_error(format!("{context}: invalid \"end_time\"")))?;
+            if end_time <= start_time {
+                return Err(field_error(format!(
+                    "{context}: \"end_time\" must be after \"start_time\""
+                )));
+            }
+            let location = optional_str(entry, "location", &context)?
+                .unwrap_or("")
+                .to_owned();
+            let notes = optional_str(entry, "notes", &context)?
+                .unwrap_or("")
+                .to_owned();
+            let color = optional_str(entry, "color", &context)?
+                .map(AccentColor::from_key)
+                .unwrap_or_default();
+            citas.push(Cita::restore(
+                CitaId::new(id),
+                EntornoId::new(entorno_id),
+                proyecto_id,
+                title,
+                date,
+                start_time,
+                end_time,
+                location,
+                notes,
+                color,
+            ));
+        }
+    }
+
+    Ok(Workspace::restore_with_citas(
         entornos,
         proyectos,
         kanban_columns,
         tareas,
+        citas,
     ))
 }
 
@@ -1063,6 +1173,7 @@ mod tests {
                 proyectos: 1,
                 open_tasks: 1,
                 completed_tasks: 1,
+                citas: 0,
             }
         );
     }
@@ -1182,6 +1293,7 @@ mod tests {
                 due_date: Some("2026-12-31".into()),
                 notes: "Check the release".into(),
                 tags: vec!["release".into(), "qa".into()],
+                recurrence: Recurrence::Weekly,
             },
         )
         .unwrap();
@@ -1207,6 +1319,7 @@ mod tests {
             .unwrap();
         assert_eq!(card.subtareas().len(), 2);
         assert_eq!(card.tags(), ["release".to_owned(), "qa".to_owned()]);
+        assert_eq!(card.recurrence(), Recurrence::Weekly);
     }
 
     #[test]
@@ -1246,6 +1359,7 @@ mod tests {
         let old_task = ws.tareas().iter().find(|t| t.title() == "Old task").unwrap();
         assert!(old_task.done());
         assert_eq!(old_task.board(), TaskBoard::Checklist);
+        assert_eq!(old_task.recurrence(), Recurrence::None);
     }
 
     #[test]
@@ -1330,5 +1444,38 @@ mod tests {
         let dir = temp_dir("list-empty");
         assert!(list_json_backups(&dir).is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_round_trips_citas_and_keeps_legacy_compatibility() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Trabajo").unwrap();
+        let p = ws.create_proyecto(e, "Web").unwrap();
+        ws.add_cita(taskflow_core::CitaDetails {
+            entorno_id: e,
+            proyecto_id: Some(p),
+            title: "Kickoff".to_owned(),
+            date: "2026-12-27".to_owned(),
+            start_time: "09:00".to_owned(),
+            end_time: "10:00".to_owned(),
+            location: "Meet".to_owned(),
+            notes: "Agenda".to_owned(),
+            color: taskflow_core::AccentColor::Teal,
+        })
+        .unwrap();
+
+        let json = backup_json(&ws, "2026-12-27T10:00:00");
+        let restored = parse_json_backup(&json).unwrap();
+        assert_eq!(restored.citas().len(), 1);
+        assert_eq!(restored.citas()[0].title(), "Kickoff");
+        assert_eq!(restored.citas()[0].start_time().format(), "09:00");
+        assert_eq!(restored.citas()[0].end_time().format(), "10:00");
+        assert_eq!(restored.citas()[0].location(), "Meet");
+        assert_eq!(restored.citas()[0].color(), taskflow_core::AccentColor::Teal);
+
+        let mut doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+        doc.as_object_mut().unwrap().remove("citas");
+        let legacy = parse_json_backup(&doc.to_string()).unwrap();
+        assert!(legacy.citas().is_empty());
     }
 }

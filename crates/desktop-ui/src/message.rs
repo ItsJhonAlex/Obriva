@@ -1,7 +1,7 @@
 use iced::widget::text_editor;
 use taskflow_core::{
-    AccentColor, AgendaBucket, AgendaScope, DueFilter, EntornoId, KanbanColumnId, Priority,
-    ProyectoId, SubtareaId, TareaId, TaskBoard,
+    AccentColor, AgendaBucket, AgendaScope, CitaId, DueFilter, EntornoId, KanbanColumnId, Priority,
+    ProyectoId, Recurrence, SubtareaId, TareaId, TaskBoard,
 };
 use taskflow_ui::agenda::RescheduleTarget;
 use taskflow_ui::sidebar::SidebarPosition;
@@ -99,6 +99,7 @@ pub enum Message {
     TaskEditorTitleChanged(String),
     TaskEditorPriorityChanged(Priority),
     TaskEditorDueDateChanged(String),
+    TaskEditorRecurrenceChanged(Recurrence),
     TaskEditorSetDueToday,
     TaskEditorSetDueTomorrow,
     TaskEditorClearDue,
@@ -140,6 +141,23 @@ pub enum Message {
     CalendarQuickAdd,
     ToggleCalendarTask(TareaId),
     OpenCalendarProject(ProyectoId),
+    OpenNewCita(String),
+    OpenEditCita(CitaId),
+    CloseCitaEditor,
+    CitaEditorTitleChanged(String),
+    CitaEditorDateChanged(String),
+    CitaEditorSetDateToday,
+    CitaEditorSetDateTomorrow,
+    CitaEditorStartTimeChanged(String),
+    CitaEditorEndTimeChanged(String),
+    CitaEditorLocationChanged(String),
+    CitaEditorEntornoChanged(EntornoId),
+    CitaEditorProyectoChanged(Option<ProyectoId>),
+    CitaEditorColorChanged(AccentColor),
+    CitaEditorNotesAction(text_editor::Action),
+    SaveCitaEditor,
+    DeleteCitaEditor,
+    DeleteCitaDirect(CitaId),
     OpenDataFolder,
     CreateJsonBackup,
     DismissSettingsNotice,

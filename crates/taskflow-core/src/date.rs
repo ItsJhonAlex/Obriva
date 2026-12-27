@@ -58,6 +58,30 @@ pub fn add_days(iso_date: &str, delta_days: i64) -> Option<String> {
     Some(format_iso_date(new_year, new_month, new_day))
 }
 
+/// Returns the ISO weekday for a civil date: 0 = Monday .. 6 = Sunday.
+pub fn weekday_from_ymd(year: i32, month: u32, day: u32) -> u32 {
+    // 1970-01-01 (days_from_civil == 0) was a Thursday (index 3 when Monday == 0).
+    (days_from_civil(year, month, day) + 3).rem_euclid(7) as u32
+}
+
+/// Shifts an ISO date by `delta_months`, clamping the day to the target month's length
+/// (e.g. 2026-01-31 + 1 month -> 2026-02-28, 2028-01-31 + 1 month -> 2028-02-29).
+pub fn add_months_clamped(iso_date: &str, delta_months: i32) -> Option<String> {
+    let (year, month, day) = parse_iso_date(iso_date)?;
+    let total_months = (year - 1) * 12 + (month as i32 - 1) + delta_months;
+    if total_months < 0 {
+        return None;
+    }
+    let new_year = total_months / 12 + 1;
+    let new_month = (total_months % 12 + 1) as u32;
+    if !(1..=9999).contains(&new_year) {
+        return None;
+    }
+    let max_day = days_in_month(new_year, new_month);
+    let new_day = day.min(max_day);
+    Some(format_iso_date(new_year, new_month, new_day))
+}
+
 pub fn classify_due_date(due_date: Option<&str>, today: &str) -> DueStatus {
     let Some(due) = due_date else {
         return DueStatus::None;

@@ -1,4 +1,7 @@
-use crate::date::{DueStatus, classify_due_date};
+use crate::date::{
+    DueStatus, add_days, add_months_clamped, classify_due_date, is_valid_iso_date, parse_iso_date,
+    weekday_from_ymd,
+};
 use crate::kanban::KanbanColumnId;
 use crate::proyecto::ProyectoId;
 
@@ -78,6 +81,81 @@ where
     normalized
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Recurrence {
+    #[default]
+    None,
+    Daily,
+    Weekdays,
+    Weekly,
+    Monthly,
+}
+
+impl Recurrence {
+    pub const ALL: [Self; 5] = [
+        Self::None,
+        Self::Daily,
+        Self::Weekdays,
+        Self::Weekly,
+        Self::Monthly,
+    ];
+
+    pub fn is_recurring(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Daily => "daily",
+            Self::Weekdays => "weekdays",
+            Self::Weekly => "weekly",
+            Self::Monthly => "monthly",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "daily" => Self::Daily,
+            "weekdays" => Self::Weekdays,
+            "weekly" => Self::Weekly,
+            "monthly" => Self::Monthly,
+            _ => Self::None,
+        }
+    }
+
+    pub fn next_due_date(self, current_due: Option<&str>, today: &str) -> Option<String> {
+        if !self.is_recurring() {
+            return None;
+        }
+        let base = current_due
+            .map(str::trim)
+            .filter(|d| is_valid_iso_date(d))
+            .or_else(|| {
+                let t = today.trim();
+                is_valid_iso_date(t).then_some(t)
+            })?;
+
+        match self {
+            Self::None => None,
+            Self::Daily => add_days(base, 1),
+            Self::Weekdays => {
+                let mut next = add_days(base, 1)?;
+                loop {
+                    let (y, m, d) = parse_iso_date(&next)?;
+                    // 0 = Mon .. 4 = Fri, 5 = Sat, 6 = Sun
+                    if weekday_from_ymd(y, m, d) < 5 {
+                        return Some(next);
+                    }
+                    next = add_days(&next, 1)?;
+                }
+            }
+            Self::Weekly => add_days(base, 7),
+            Self::Monthly => add_months_clamped(base, 1),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TareaDetails {
     pub title: String,
@@ -85,6 +163,7 @@ pub struct TareaDetails {
     pub due_date: Option<String>,
     pub notes: String,
     pub tags: Vec<String>,
+    pub recurrence: Recurrence,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -234,6 +313,7 @@ pub struct Tarea {
     notes: String,
     tags: Vec<String>,
     subtareas: Vec<Subtarea>,
+    recurrence: Recurrence,
 }
 
 impl Tarea {
@@ -365,6 +445,39 @@ impl Tarea {
         tags: Vec<String>,
         subtareas: Vec<Subtarea>,
     ) -> Self {
+        Self::restore_with_recurrence(
+            id,
+            proyecto_id,
+            title,
+            board,
+            done,
+            column,
+            column_id,
+            priority,
+            due_date,
+            notes,
+            tags,
+            subtareas,
+            Recurrence::None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_with_recurrence(
+        id: TareaId,
+        proyecto_id: ProyectoId,
+        title: String,
+        board: TaskBoard,
+        done: bool,
+        column: KanbanColumn,
+        column_id: Option<KanbanColumnId>,
+        priority: Priority,
+        due_date: Option<String>,
+        notes: String,
+        tags: Vec<String>,
+        subtareas: Vec<Subtarea>,
+        recurrence: Recurrence,
+    ) -> Self {
         Self {
             id,
             proyecto_id,
@@ -381,6 +494,7 @@ impl Tarea {
             notes,
             tags: normalize_tags(tags),
             subtareas,
+            recurrence,
         }
     }
 
@@ -438,6 +552,14 @@ impl Tarea {
         &self.subtareas
     }
 
+    pub fn recurrence(&self) -> Recurrence {
+        self.recurrence
+    }
+
+    pub(crate) fn clear_recurrence(&mut self) {
+        self.recurrence = Recurrence::None;
+    }
+
     pub fn subtask_progress(&self) -> Option<(usize, usize)> {
         if self.subtareas.is_empty() {
             return None;
@@ -465,12 +587,14 @@ impl Tarea {
         due_date: Option<String>,
         notes: String,
         tags: Vec<String>,
+        recurrence: Recurrence,
     ) {
         self.title = title;
         self.priority = priority;
         self.due_date = due_date;
         self.notes = notes;
         self.tags = tags;
+        self.recurrence = recurrence;
     }
 
     pub(crate) fn toggle(&mut self) {

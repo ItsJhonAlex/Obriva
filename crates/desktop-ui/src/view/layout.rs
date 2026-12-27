@@ -5,8 +5,8 @@ use taskflow_ui::sidebar::{DIVIDER_THICKNESS, Sidebar, SidebarPosition};
 
 use super::checklist;
 use super::dialogs::{
-    appearance_editor_backdrop, appearance_editor_dialog, confirm_delete_backdrop,
-    confirm_delete_dialog, task_editor_backdrop, task_editor_dialog,
+    appearance_editor_backdrop, appearance_editor_dialog, cita_editor_backdrop, cita_editor_dialog,
+    confirm_delete_backdrop, confirm_delete_dialog, task_editor_backdrop, task_editor_dialog,
 };
 use super::kanban::kanban_drag_ghost;
 use super::menus::{
@@ -136,6 +136,24 @@ pub fn main_layout<'a>(
                 subtareas,
                 tareas.editor_title_input_id,
                 tareas.editor_tag_input_id,
+            )
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into()
+    } else if let Some(editor) = tareas.cita_editor {
+        stack![
+            shell,
+            cita_editor_backdrop(),
+            cita_editor_dialog(
+                editor,
+                entornos.entornos,
+                proyectos.proyectos,
+                tareas.cita_title_input_id,
+                tareas.cita_date_input_id,
+                tareas.cita_start_input_id,
+                tareas.cita_end_input_id,
+                tareas.cita_location_input_id,
             )
         ]
         .width(Fill)

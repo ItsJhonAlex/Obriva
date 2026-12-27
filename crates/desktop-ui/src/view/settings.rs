@@ -163,6 +163,7 @@ pub(super) fn settings_view<'a>(panel: SettingsPanel<'a>) -> Element<'a, Message
                 stat(s.proyectos(), stats.proyectos),
                 stat(s.settings_open_tasks(), stats.open_tasks),
                 stat(s.settings_completed_tasks(), stats.completed_tasks),
+                stat(s.citas_section(), stats.citas),
             ]
             .spacing(8)
             .wrap(),

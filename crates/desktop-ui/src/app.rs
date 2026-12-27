@@ -5,8 +5,9 @@ use iced::widget::text_editor;
 use iced::window;
 use iced::{Element, Point, Subscription, Task};
 use taskflow_core::{
-    AccentColor, EntornoId, KanbanColumnId, Priority, ProyectoId, TareaId, TaskFilter, Workspace,
-    today_iso,
+    AccentColor, CitaId, EntornoId, KanbanColumnId, Priority, ProyectoId, Recurrence, TareaId,
+    TaskFilter,
+    Workspace, today_iso,
 };
 use taskflow_store::{UiPrefs, default_db_path, load, save};
 use taskflow_ui::agenda::AgendaState;
@@ -41,16 +42,36 @@ pub const CALENDAR_QUICK_ADD_ID: &str = "calendar-quick-add";
 pub const NEW_KANBAN_COLUMN_ID: &str = "new-kanban-column";
 pub const KANBAN_COLUMN_RENAME_ID: &str = "kanban-column-rename";
 pub const IMPORT_PATH_ID: &str = "settings-import-path";
+pub const CITA_EDITOR_TITLE_ID: &str = "cita-editor-title";
+pub const CITA_EDITOR_DATE_ID: &str = "cita-editor-date";
+pub const CITA_EDITOR_START_ID: &str = "cita-editor-start";
+pub const CITA_EDITOR_END_ID: &str = "cita-editor-end";
+pub const CITA_EDITOR_LOCATION_ID: &str = "cita-editor-location";
 
 pub struct TaskEditor {
     pub id: TareaId,
     pub title: String,
     pub priority: Priority,
     pub due_date: String,
+    pub recurrence: Recurrence,
     pub notes: text_editor::Content,
     pub tags: Vec<String>,
     pub tag_input: String,
     pub subtask_input: String,
+    pub error: Option<String>,
+}
+
+pub struct CitaEditor {
+    pub editing_id: Option<CitaId>,
+    pub entorno_id: EntornoId,
+    pub proyecto_id: Option<ProyectoId>,
+    pub title: String,
+    pub date: String,
+    pub start_time: String,
+    pub end_time: String,
+    pub location: String,
+    pub notes: text_editor::Content,
+    pub color: AccentColor,
     pub error: Option<String>,
 }
 
@@ -131,6 +152,7 @@ pub struct TaskflowApp {
     pub(crate) tarea_rename_error: Option<String>,
     pub(crate) task_filter: TaskFilter,
     pub(crate) task_editor: Option<TaskEditor>,
+    pub(crate) cita_editor: Option<CitaEditor>,
     pub(crate) today: String,
     pub(crate) agenda: AgendaState,
     pub(crate) calendar: CalendarState,
@@ -268,6 +290,7 @@ impl TaskflowApp {
             tarea_rename_error: None,
             task_filter: TaskFilter::default(),
             task_editor: None,
+            cita_editor: None,
             today: today_iso(),
             agenda: AgendaState::default(),
             calendar: CalendarState::default(),
@@ -456,6 +479,12 @@ impl TaskflowApp {
                 task_editor: self.task_editor.as_ref(),
                 editor_title_input_id: TASK_EDITOR_TITLE_ID,
                 editor_tag_input_id: TASK_EDITOR_TAG_ID,
+                cita_editor: self.cita_editor.as_ref(),
+                cita_title_input_id: CITA_EDITOR_TITLE_ID,
+                cita_date_input_id: CITA_EDITOR_DATE_ID,
+                cita_start_input_id: CITA_EDITOR_START_ID,
+                cita_end_input_id: CITA_EDITOR_END_ID,
+                cita_location_input_id: CITA_EDITOR_LOCATION_ID,
                 settings_open: self.settings_open,
                 settings: view::settings::SettingsPanel {
                     settings: &self.settings,

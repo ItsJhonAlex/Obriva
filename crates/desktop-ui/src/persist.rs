@@ -98,6 +98,7 @@ mod tests {
                     due_date: Some("2026-12-31".into()),
                     notes: "Important".into(),
                     tags: vec!["work".into()],
+                    recurrence: taskflow_core::Recurrence::None,
                 },
             )
             .unwrap();
