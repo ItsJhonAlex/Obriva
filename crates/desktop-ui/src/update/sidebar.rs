@@ -68,9 +68,9 @@ impl TaskflowApp {
     }
 
     pub(crate) fn tarea_belongs_to_selected_proyecto(&self, id: taskflow_core::TareaId) -> bool {
-        self.workspace.tarea(id).is_some_and(|tarea| {
-            self.selected_proyecto == Some(tarea.proyecto_id())
-        })
+        self.workspace
+            .tarea(id)
+            .is_some_and(|tarea| self.selected_proyecto == Some(tarea.proyecto_id()))
     }
 
     pub(crate) fn selected_board(&self) -> TaskBoard {

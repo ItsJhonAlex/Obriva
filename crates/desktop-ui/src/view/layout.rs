@@ -1,15 +1,15 @@
 use iced::widget::{column, container, mouse_area, row, space, stack, text};
-use iced::{mouse, Border, Element, Fill, Length};
+use iced::{Border, Element, Fill, Length, mouse};
 use taskflow_ui::menu::ContextMenu;
-use taskflow_ui::sidebar::{Sidebar, SidebarPosition, DIVIDER_THICKNESS};
+use taskflow_ui::sidebar::{DIVIDER_THICKNESS, Sidebar, SidebarPosition};
 
 use super::checklist;
 use super::dialogs::{confirm_delete_backdrop, confirm_delete_dialog};
 use super::kanban::kanban_drag_ghost;
 use super::menus::{
-    entorno_item_menu, entorno_menu, entorno_menu_backdrop, menu_backdrop, menu_panel,
-    proyecto_context_menu, proyecto_item_menu_backdrop, tarea_context_menu, tarea_item_menu_backdrop,
-    lado_submenu,
+    entorno_item_menu, entorno_menu, entorno_menu_backdrop, lado_submenu, menu_backdrop,
+    menu_panel, proyecto_context_menu, proyecto_item_menu_backdrop, tarea_context_menu,
+    tarea_item_menu_backdrop,
 };
 pub use super::panels::{EntornoPanel, OverlayMenus, ProjectPanel, TaskPanel};
 use super::sidebar::sidebar_panel;
@@ -60,8 +60,8 @@ pub fn main_layout<'a>(
         .width(Fill)
         .height(Fill)
         .style(|_| container::Style {
-            background: Some(CONTENT_BG.into()),
-            text_color: Some(TEXT),
+            background: Some(content_bg().into()),
+            text_color: Some(text_color()),
             ..container::Style::default()
         });
 
@@ -130,23 +130,15 @@ pub(super) fn horizontal_divider(sidebar: &Sidebar) -> Element<'_, Message> {
 pub(super) fn divider(sidebar: &Sidebar, vertical: bool) -> Element<'_, Message> {
     if !sidebar.expanded {
         return space()
-            .width(if vertical {
-                Length::Fixed(1.0)
-            } else {
-                Fill
-            })
-            .height(if vertical {
-                Fill
-            } else {
-                Length::Fixed(1.0)
-            })
+            .width(if vertical { Length::Fixed(1.0) } else { Fill })
+            .height(if vertical { Fill } else { Length::Fixed(1.0) })
             .into();
     }
 
     let color = if sidebar.dragging {
-        DIVIDER_ACTIVE
+        divider_active()
     } else {
-        DIVIDER_BG
+        divider_bg()
     };
 
     let handle = container(space())
@@ -196,33 +188,35 @@ pub(super) fn content_panel<'a>(
     let body: Element<'_, Message> = match (entorno, proyecto) {
         (_, Some(proyecto)) => checklist::task_board(proyecto.name(), tareas),
         (Some(entorno), None) if proyectos.of_selected_entorno().is_empty() => column![
-            text(entorno.name()).size(22).color(TEXT),
-            text("Este entorno todavía no tiene proyectos.")
-                .size(14)
-                .color(MUTED),
+            text(entorno.name()).size(scaled(22.0)).color(text_color()),
+            text(strings().empty_entorno_proyectos())
+                .size(scaled(14.0))
+                .color(muted()),
         ]
         .spacing(8)
         .into(),
         (Some(entorno), None) => column![
-            text(entorno.name()).size(22).color(TEXT),
-            text("Selecciona un proyecto de este entorno.")
-                .size(14)
-                .color(MUTED),
+            text(entorno.name()).size(scaled(22.0)).color(text_color()),
+            text(strings().select_proyecto())
+                .size(scaled(14.0))
+                .color(muted()),
         ]
         .spacing(8)
         .into(),
         (None, None) => column![
-            text("Entornos").size(22).color(TEXT),
-            text("Crea un entorno como Personal, Trabajo o Pareja para empezar.")
-                .size(14)
-                .color(MUTED),
+            text(strings().entornos())
+                .size(scaled(22.0))
+                .color(text_color()),
+            text(strings().start_hint())
+                .size(scaled(14.0))
+                .color(muted()),
         ]
         .spacing(8)
         .into(),
     };
 
     let content: Element<'_, Message> = if let Some(error) = persist_error {
-        column![text(error).size(13).color(DANGER), body]
+        column![text(error).size(scaled(13.0)).color(danger()), body]
             .spacing(12)
             .into()
     } else {
@@ -234,8 +228,8 @@ pub(super) fn content_panel<'a>(
         .height(Fill)
         .padding(20)
         .style(|_| container::Style {
-            background: Some(CONTENT_BG.into()),
-            text_color: Some(TEXT),
+            background: Some(content_bg().into()),
+            text_color: Some(text_color()),
             ..container::Style::default()
         })
         .into()

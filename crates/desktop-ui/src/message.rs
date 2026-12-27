@@ -52,4 +52,6 @@ pub enum Message {
     SaveTareaRename,
     MoveKanbanTarea(KanbanColumn),
     DeleteTarea,
+    LookTick,
+    WindowReady,
 }

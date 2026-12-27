@@ -6,7 +6,7 @@ mod workspace;
 pub use entorno::{CreateEntornoError, DeleteEntornoError, Entorno, EntornoId};
 pub use proyecto::{CreateProyectoError, DeleteProyectoError, Proyecto, ProyectoId};
 pub use tarea::{
-    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, TaskBoard, Tarea, TareaId,
+    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Tarea, TareaId, TaskBoard,
     ToggleTareaError,
 };
 pub use workspace::Workspace;

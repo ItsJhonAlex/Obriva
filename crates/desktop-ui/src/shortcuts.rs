@@ -1,7 +1,7 @@
 use iced::keyboard::key::{Code, Named, Physical};
 use iced::keyboard::{self, Key};
 use taskflow_ui::shortcuts::{
-    from_key_press as map_shortcut, Shortcut, ShortcutKey, ShortcutModifiers,
+    Shortcut, ShortcutKey, ShortcutModifiers, from_key_press as map_shortcut,
 };
 
 pub fn from_key_press(

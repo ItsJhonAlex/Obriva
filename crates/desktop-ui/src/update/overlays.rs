@@ -50,9 +50,9 @@ impl TaskflowApp {
 
     pub(crate) fn sync_selected_proyecto(&mut self) {
         let belongs = self.selected_proyecto.is_some_and(|id| {
-            self.workspace.proyecto(id).is_some_and(|proyecto| {
-                self.selected_entorno == Some(proyecto.entorno_id())
-            })
+            self.workspace
+                .proyecto(id)
+                .is_some_and(|proyecto| self.selected_entorno == Some(proyecto.entorno_id()))
         });
         if !belongs {
             self.selected_proyecto = None;

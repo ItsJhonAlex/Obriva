@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Obriva">
+  <defs>
+    <linearGradient id="bg" x1="32" y1="16" x2="224" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#12343A"/>
+      <stop offset="1" stop-color="#0B1C22"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="64" y1="48" x2="196" y2="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7CFFF6"/>
+      <stop offset="1" stop-color="#29F7FF"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#bg)"/>
+  <circle cx="128" cy="128" r="70" fill="none" stroke="url(#ring)" stroke-width="18"/>
+  <path d="M128 58c38.66 0 70 31.34 70 70" fill="none" stroke="#F4FFFE" stroke-width="10" stroke-linecap="round" opacity="0.9"/>
+  <rect x="86" y="108" width="84" height="12" rx="6" fill="#E8FFFD"/>
+  <rect x="86" y="132" width="62" height="12" rx="6" fill="#9BEDEA"/>
+  <rect x="86" y="156" width="44" height="12" rx="6" fill="#29F7FF"/>
+  <circle cx="176" cy="162" r="8" fill="#7CFFF6"/>
+</svg>

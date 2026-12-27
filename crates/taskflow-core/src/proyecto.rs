@@ -27,12 +27,7 @@ impl Proyecto {
         Self::restore(id, entorno_id, name, TaskBoard::Checklist)
     }
 
-    pub fn restore(
-        id: ProyectoId,
-        entorno_id: EntornoId,
-        name: String,
-        board: TaskBoard,
-    ) -> Self {
+    pub fn restore(id: ProyectoId, entorno_id: EntornoId, name: String, board: TaskBoard) -> Self {
         Self {
             id,
             entorno_id,

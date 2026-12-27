@@ -1,10 +1,12 @@
-use iced::widget::{button, column, container, mouse_area, pin, row, scrollable, space, text, text_input};
+use iced::widget::{
+    button, column, container, mouse_area, pin, row, scrollable, space, text, text_input,
+};
 use iced::{Border, Color, Element, Fill, Length};
 use taskflow_core::{Entorno, KanbanColumn};
 use taskflow_ui::menu::{
-    capped_entorno_menu_height, entorno_menu_list_height, entorno_menu_origin, ContextMenu,
-    ENTORNO_ITEM_HEIGHT, ENTORNO_ITEM_MENU_WIDTH, ENTORNO_MENU_WIDTH, KANBAN_ITEM_MENU_WIDTH,
-    MENU_WIDTH, SUBMENU_WIDTH,
+    ContextMenu, ENTORNO_ITEM_HEIGHT, ENTORNO_ITEM_MENU_WIDTH, ENTORNO_MENU_WIDTH,
+    KANBAN_ITEM_MENU_WIDTH, MENU_WIDTH, SUBMENU_WIDTH, capped_entorno_menu_height,
+    entorno_menu_list_height, entorno_menu_origin,
 };
 use taskflow_ui::sidebar::{Sidebar, SidebarPosition};
 
@@ -21,7 +23,10 @@ pub(super) fn entorno_menu_backdrop<'a>() -> Element<'a, Message> {
         .into()
 }
 
-pub(super) fn entorno_menu<'a>(sidebar: &'a Sidebar, entornos: EntornoPanel<'a>) -> Element<'a, Message> {
+pub(super) fn entorno_menu<'a>(
+    sidebar: &'a Sidebar,
+    entornos: EntornoPanel<'a>,
+) -> Element<'a, Message> {
     let height = capped_entorno_menu_height(
         entornos.entornos.len(),
         entornos.creating,
@@ -41,9 +46,9 @@ pub(super) fn entorno_menu<'a>(sidebar: &'a Sidebar, entornos: EntornoPanel<'a>)
     let (x, y) = entorno_menu_origin(sidebar, height);
 
     let list: Element<'_, Message> = if entornos.entornos.is_empty() {
-        text("Aún no hay entornos.")
-            .size(12)
-            .color(MUTED)
+        text(strings().empty_entornos())
+            .size(scaled(12.0))
+            .color(muted())
             .into()
     } else {
         let mut items = column([]).spacing(2).width(Fill);
@@ -52,7 +57,7 @@ pub(super) fn entorno_menu<'a>(sidebar: &'a Sidebar, entornos: EntornoPanel<'a>)
             if entornos.editing == Some(entorno.id())
                 && let Some(error) = entornos.edit_error
             {
-                items = items.push(text(error).size(12).color(DANGER));
+                items = items.push(text(error).size(scaled(12.0)).color(danger()));
             }
         }
         let natural = entornos.entornos.len() as f32 * ENTORNO_ITEM_HEIGHT;
@@ -67,12 +72,14 @@ pub(super) fn entorno_menu<'a>(sidebar: &'a Sidebar, entornos: EntornoPanel<'a>)
     };
 
     let mut content = column![
-        text("Entornos").size(12).color(MUTED),
+        text(strings().entornos()).size(scaled(12.0)).color(muted()),
         list,
         button(
             row![
-                text("+").size(14).color(TEXT),
-                text("Nuevo entorno").size(13).color(TEXT),
+                text("+").size(scaled(14.0)).color(text_color()),
+                text(strings().new_entorno())
+                    .size(scaled(13.0))
+                    .color(text_color()),
             ]
             .spacing(8)
             .align_y(iced::Center),
@@ -89,10 +96,16 @@ pub(super) fn entorno_menu<'a>(sidebar: &'a Sidebar, entornos: EntornoPanel<'a>)
         content = content.push(create_entorno_form(entornos));
     }
 
-    pin(menu_surface(content, ENTORNO_MENU_WIDTH)).x(x).y(y).into()
+    pin(menu_surface(content, ENTORNO_MENU_WIDTH))
+        .x(x)
+        .y(y)
+        .into()
 }
 
-pub(super) fn entorno_menu_item<'a>(entorno: &'a Entorno, panel: EntornoPanel<'a>) -> Element<'a, Message> {
+pub(super) fn entorno_menu_item<'a>(
+    entorno: &'a Entorno,
+    panel: EntornoPanel<'a>,
+) -> Element<'a, Message> {
     let selected = panel.selected == Some(entorno.id());
     let initial = entorno
         .name()
@@ -107,7 +120,7 @@ pub(super) fn entorno_menu_item<'a>(entorno: &'a Entorno, panel: EntornoPanel<'a
             container(
                 row![
                     entorno_avatar(initial),
-                    text_input("Nombre del entorno", panel.edit_draft)
+                    text_input(strings().entorno_name(), panel.edit_draft)
                         .id(panel.rename_input_id)
                         .on_input(Message::EntornoRenameChanged)
                         .on_submit(Message::SaveEntornoRename)
@@ -120,7 +133,14 @@ pub(super) fn entorno_menu_item<'a>(entorno: &'a Entorno, panel: EntornoPanel<'a
             .width(Fill)
             .padding([4, 6])
             .style(move |_| container::Style {
-                background: Some(if selected { SELECTED_BG } else { MENU_HOVER }.into()),
+                background: Some(
+                    if selected {
+                        selected_bg()
+                    } else {
+                        menu_hover()
+                    }
+                    .into(),
+                ),
                 border: Border {
                     color: Color::TRANSPARENT,
                     width: 0.0,
@@ -137,9 +157,11 @@ pub(super) fn entorno_menu_item<'a>(entorno: &'a Entorno, panel: EntornoPanel<'a
         button(
             row![
                 entorno_avatar(initial),
-                text(entorno.name()).size(13).color(TEXT),
+                text(entorno.name()).size(scaled(13.0)).color(text_color()),
                 space().width(Fill),
-                text(if selected { "✓" } else { "" }).size(13).color(TEXT),
+                text(if selected { "✓" } else { "" })
+                    .size(scaled(13.0))
+                    .color(text_color()),
             ]
             .spacing(8)
             .align_y(iced::Center),
@@ -148,7 +170,14 @@ pub(super) fn entorno_menu_item<'a>(entorno: &'a Entorno, panel: EntornoPanel<'a
         .padding([6, 8])
         .on_press(Message::SelectEntorno(entorno.id()))
         .style(move |_, status| {
-            menu_button_style(if selected { SELECTED_BG } else { Color::TRANSPARENT }, status)
+            menu_button_style(
+                if selected {
+                    selected_bg()
+                } else {
+                    Color::TRANSPARENT
+                },
+                status,
+            )
         }),
     )
     .on_right_press(Message::OpenEntornoItemMenu(entorno.id()))
@@ -172,26 +201,25 @@ pub(super) fn tarea_context_menu(
         return item_context_menu(x, y, Message::StartEditTarea, Message::DeleteTarea);
     };
 
-    let mut actions = column![menu_action("Editar", "", Message::StartEditTarea)].spacing(2);
+    let mut actions =
+        column![menu_action(strings().edit(), "", Message::StartEditTarea)].spacing(2);
     for column in KanbanColumn::ALL {
         if column != current {
             actions = actions.push(menu_action(
-                match column {
-                    KanbanColumn::Todo => "Mover a Pendiente",
-                    KanbanColumn::Doing => "Mover a En curso",
-                    KanbanColumn::Done => "Mover a Hecho",
-                },
+                strings().move_to_column(column),
                 "",
                 Message::MoveKanbanTarea(column),
             ));
         }
     }
     actions = actions.push(
-        button(row![text("Eliminar").size(13).color(DANGER)].align_y(iced::Center))
-            .width(Fill)
-            .padding([7, 10])
-            .on_press(Message::DeleteTarea)
-            .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+        button(
+            row![text(strings().delete()).size(scaled(13.0)).color(danger())].align_y(iced::Center),
+        )
+        .width(Fill)
+        .padding([7, 10])
+        .on_press(Message::DeleteTarea)
+        .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
     );
 
     pin(menu_surface(actions, KANBAN_ITEM_MENU_WIDTH))
@@ -215,9 +243,9 @@ pub(super) fn item_context_menu(
 ) -> Element<'static, Message> {
     let panel = menu_surface(
         column![
-            menu_action("Editar", "", edit),
+            menu_action(strings().edit(), "", edit),
             button(
-                row![text("Eliminar").size(13).color(DANGER)]
+                row![text(strings().delete()).size(scaled(13.0)).color(danger())]
                     .align_y(iced::Center),
             )
             .width(Fill)
@@ -248,9 +276,9 @@ pub(super) fn menu_backdrop<'a>() -> Element<'a, Message> {
 
 pub(super) fn menu_panel<'a>(sidebar: &'a Sidebar, menu: &'a ContextMenu) -> Element<'a, Message> {
     let toggle_label = if sidebar.expanded {
-        "Contraer"
+        strings().collapse()
     } else {
-        "Extender"
+        strings().expand()
     };
 
     let panel = menu_surface(
@@ -265,17 +293,25 @@ pub(super) fn menu_panel<'a>(sidebar: &'a Sidebar, menu: &'a ContextMenu) -> Ele
     pin(panel).x(menu.x).y(menu.y).into()
 }
 
-pub(super) fn lado_submenu<'a>(sidebar: &'a Sidebar, menu: &'a ContextMenu) -> Element<'a, Message> {
+pub(super) fn lado_submenu<'a>(
+    sidebar: &'a Sidebar,
+    menu: &'a ContextMenu,
+) -> Element<'a, Message> {
     let (x, y) = menu.submenu_origin(sidebar.window_width, sidebar.window_height);
     let items = SidebarPosition::ALL.map(|position| {
         let selected = position == sidebar.position;
+        let name = strings().sidebar_position(position);
         let label = if selected {
-            format!("✓  {position}")
+            format!("✓  {name}")
         } else {
-            format!("    {position}")
+            format!("    {name}")
         };
 
-        menu_action_owned(label, position.shortcut_label(), Message::SetSidebarPosition(position))
+        menu_action_owned(
+            label,
+            position.shortcut_label(),
+            Message::SetSidebarPosition(position),
+        )
     });
 
     let panel = menu_surface(column(items).spacing(2), SUBMENU_WIDTH);
@@ -283,14 +319,20 @@ pub(super) fn lado_submenu<'a>(sidebar: &'a Sidebar, menu: &'a ContextMenu) -> E
 }
 
 pub(super) fn lado_entry(open: bool) -> Element<'static, Message> {
-    let background = if open { MENU_HOVER } else { Color::TRANSPARENT };
+    let background = if open {
+        menu_hover()
+    } else {
+        Color::TRANSPARENT
+    };
 
     mouse_area(
         button(
             row![
-                text("Lado").size(13).color(TEXT),
+                text(strings().side())
+                    .size(scaled(13.0))
+                    .color(text_color()),
                 space().width(Fill),
-                text("▸").size(13).color(MUTED),
+                text("▸").size(scaled(13.0)).color(muted()),
             ]
             .align_y(iced::Center),
         )
@@ -303,12 +345,16 @@ pub(super) fn lado_entry(open: bool) -> Element<'static, Message> {
     .into()
 }
 
-pub(super) fn menu_action<'a>(label: &'a str, shortcut: &'a str, message: Message) -> Element<'a, Message> {
+pub(super) fn menu_action<'a>(
+    label: &'a str,
+    shortcut: &'a str,
+    message: Message,
+) -> Element<'a, Message> {
     button(
         row![
-            text(label).size(13).color(TEXT),
+            text(label).size(scaled(13.0)).color(text_color()),
             space().width(Fill),
-            text(shortcut).size(12).color(MUTED),
+            text(shortcut).size(scaled(12.0)).color(muted()),
         ]
         .align_y(iced::Center),
     )
@@ -319,12 +365,16 @@ pub(super) fn menu_action<'a>(label: &'a str, shortcut: &'a str, message: Messag
     .into()
 }
 
-pub(super) fn menu_action_owned(label: String, shortcut: &'static str, message: Message) -> Element<'static, Message> {
+pub(super) fn menu_action_owned(
+    label: String,
+    shortcut: &'static str,
+    message: Message,
+) -> Element<'static, Message> {
     button(
         row![
-            text(label).size(13).color(TEXT),
+            text(label).size(scaled(13.0)).color(text_color()),
             space().width(Fill),
-            text(shortcut).size(12).color(MUTED),
+            text(shortcut).size(scaled(12.0)).color(muted()),
         ]
         .align_y(iced::Center),
     )
@@ -334,4 +384,3 @@ pub(super) fn menu_action_owned(label: String, shortcut: &'static str, message: 
     .style(|_, status| menu_button_style(Color::TRANSPARENT, status))
     .into()
 }
-

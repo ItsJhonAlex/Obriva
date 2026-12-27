@@ -1,0 +1,327 @@
+use taskflow_core::{CreateEntornoError, CreateProyectoError, CreateTareaError, KanbanColumn};
+use taskflow_ui::sidebar::SidebarPosition;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Language {
+    En,
+    Es,
+}
+
+impl Language {
+    pub fn resolve(code: &str) -> Self {
+        let normalized = code.trim().to_ascii_lowercase().replace('_', "-");
+        if normalized == "system" {
+            return Self::from_system();
+        }
+        if normalized == "es" || normalized.starts_with("es-") {
+            Self::Es
+        } else {
+            Self::En
+        }
+    }
+
+    pub fn from_system() -> Self {
+        sys_locale::get_locale()
+            .as_deref()
+            .map(Self::resolve)
+            .unwrap_or(Self::En)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Strings {
+    language: Language,
+}
+
+impl Strings {
+    pub fn new(language: Language) -> Self {
+        Self { language }
+    }
+
+    fn pick(self, en: &'static str, es: &'static str) -> &'static str {
+        match self.language {
+            Language::En => en,
+            Language::Es => es,
+        }
+    }
+
+    pub fn app_name(self) -> &'static str {
+        "Obriva"
+    }
+
+    pub fn no_entorno(self) -> &'static str {
+        self.pick("No space", "Sin entorno")
+    }
+
+    pub fn entornos(self) -> &'static str {
+        self.pick("Spaces", "Entornos")
+    }
+
+    pub fn proyectos(self) -> &'static str {
+        self.pick("Projects", "Proyectos")
+    }
+
+    pub fn tareas(self) -> &'static str {
+        self.pick("Tasks", "Tareas")
+    }
+
+    pub fn checklist(self) -> &'static str {
+        "Checklist"
+    }
+
+    pub fn kanban(self) -> &'static str {
+        "Kanban"
+    }
+
+    pub fn empty_entornos(self) -> &'static str {
+        self.pick("There are no spaces yet.", "Aún no hay entornos.")
+    }
+
+    pub fn new_entorno(self) -> &'static str {
+        self.pick("New space", "Nuevo entorno")
+    }
+
+    pub fn entorno_name(self) -> &'static str {
+        self.pick("Space name", "Nombre del entorno")
+    }
+
+    pub fn create_entorno(self) -> &'static str {
+        self.pick("Create space", "Crear entorno")
+    }
+
+    pub fn proyecto_name(self) -> &'static str {
+        self.pick("Project name", "Nombre del proyecto")
+    }
+
+    pub fn create_proyecto(self) -> &'static str {
+        self.pick("Create project", "Crear proyecto")
+    }
+
+    pub fn tarea_title(self) -> &'static str {
+        self.pick("Task title", "Título de la tarea")
+    }
+
+    pub fn create_tarea(self) -> &'static str {
+        self.pick("Create task", "Crear tarea")
+    }
+
+    pub fn edit(self) -> &'static str {
+        self.pick("Edit", "Editar")
+    }
+
+    pub fn delete(self) -> &'static str {
+        self.pick("Delete", "Eliminar")
+    }
+
+    pub fn cancel(self) -> &'static str {
+        self.pick("Cancel", "Cancelar")
+    }
+
+    pub fn collapse(self) -> &'static str {
+        self.pick("Collapse", "Contraer")
+    }
+
+    pub fn expand(self) -> &'static str {
+        self.pick("Expand", "Extender")
+    }
+
+    pub fn side(self) -> &'static str {
+        self.pick("Side", "Lado")
+    }
+
+    pub fn delete_entorno(self) -> &'static str {
+        self.pick("Delete space", "Eliminar entorno")
+    }
+
+    pub fn empty_proyecto_tareas(self) -> &'static str {
+        self.pick(
+            "This project has no tasks yet.",
+            "Este proyecto todavía no tiene tareas.",
+        )
+    }
+
+    pub fn empty_kanban_column(self) -> &'static str {
+        self.pick("No tasks", "Sin tareas")
+    }
+
+    pub fn empty_entorno_proyectos(self) -> &'static str {
+        self.pick(
+            "This space has no projects yet.",
+            "Este entorno todavía no tiene proyectos.",
+        )
+    }
+
+    pub fn select_proyecto(self) -> &'static str {
+        self.pick(
+            "Select a project in this space.",
+            "Selecciona un proyecto de este entorno.",
+        )
+    }
+
+    pub fn start_hint(self) -> &'static str {
+        self.pick(
+            "Create a space such as Personal, Work, or Couple to get started.",
+            "Crea un entorno como Personal, Trabajo o Pareja para empezar.",
+        )
+    }
+
+    pub fn select_or_create_entorno(self) -> &'static str {
+        self.pick(
+            "Select or create a space to see its projects.",
+            "Selecciona o crea un entorno para ver sus proyectos.",
+        )
+    }
+
+    pub fn proyectos_will_appear(self) -> &'static str {
+        self.pick(
+            "Projects in this space will appear here.",
+            "Los proyectos de este entorno aparecerán aquí.",
+        )
+    }
+
+    pub fn select_entorno_for_proyecto(self) -> &'static str {
+        self.pick(
+            "Select a space to create a project.",
+            "Selecciona un entorno para crear un proyecto.",
+        )
+    }
+
+    pub fn select_proyecto_for_tarea(self) -> &'static str {
+        self.pick(
+            "Select a project to create a task.",
+            "Selecciona un proyecto para crear una tarea.",
+        )
+    }
+
+    pub fn persist_load_failed(self) -> &'static str {
+        self.pick(
+            "Saved data could not be loaded. Started empty.",
+            "No se pudieron cargar los datos guardados. Se inició vacío.",
+        )
+    }
+
+    pub fn persist_save_failed(self) -> &'static str {
+        self.pick(
+            "Changes could not be saved.",
+            "No se pudieron guardar los cambios.",
+        )
+    }
+
+    pub fn delete_entorno_detail(self, name: &str, proyecto_count: usize) -> String {
+        match (self.language, proyecto_count) {
+            (Language::En, 0) => format!("The space {name} will be deleted."),
+            (Language::En, 1) => format!("The space {name} and its project will be deleted."),
+            (Language::En, count) => {
+                format!("The space {name} and its {count} projects will be deleted.")
+            }
+            (Language::Es, 0) => format!("Se eliminará el entorno {name}."),
+            (Language::Es, 1) => format!("Se eliminará el entorno {name} y su proyecto."),
+            (Language::Es, count) => {
+                format!("Se eliminará el entorno {name} y sus {count} proyectos.")
+            }
+        }
+    }
+
+    pub fn move_to_column(self, column: KanbanColumn) -> &'static str {
+        match (self.language, column) {
+            (Language::En, KanbanColumn::Todo) => "Move to To do",
+            (Language::En, KanbanColumn::Doing) => "Move to Doing",
+            (Language::En, KanbanColumn::Done) => "Move to Done",
+            (Language::Es, KanbanColumn::Todo) => "Mover a Pendiente",
+            (Language::Es, KanbanColumn::Doing) => "Mover a En curso",
+            (Language::Es, KanbanColumn::Done) => "Mover a Hecho",
+        }
+    }
+
+    pub fn kanban_column(self, column: KanbanColumn) -> &'static str {
+        match (self.language, column) {
+            (Language::En, KanbanColumn::Todo) => "To do",
+            (Language::En, KanbanColumn::Doing) => "Doing",
+            (Language::En, KanbanColumn::Done) => "Done",
+            (Language::Es, KanbanColumn::Todo) => "Pendiente",
+            (Language::Es, KanbanColumn::Doing) => "En curso",
+            (Language::Es, KanbanColumn::Done) => "Hecho",
+        }
+    }
+
+    pub fn sidebar_position(self, position: SidebarPosition) -> &'static str {
+        match (self.language, position) {
+            (Language::En, SidebarPosition::Left) => "Left",
+            (Language::En, SidebarPosition::Right) => "Right",
+            (Language::En, SidebarPosition::Top) => "Top",
+            (Language::En, SidebarPosition::Bottom) => "Bottom",
+            (Language::Es, SidebarPosition::Left) => "Izquierda",
+            (Language::Es, SidebarPosition::Right) => "Derecha",
+            (Language::Es, SidebarPosition::Top) => "Arriba",
+            (Language::Es, SidebarPosition::Bottom) => "Abajo",
+        }
+    }
+
+    pub fn create_entorno_error(self, error: CreateEntornoError) -> &'static str {
+        match (self.language, error) {
+            (Language::En, CreateEntornoError::EmptyName) => "The space name cannot be empty.",
+            (Language::En, CreateEntornoError::DuplicateName) => {
+                "A space with that name already exists."
+            }
+            (Language::En, CreateEntornoError::NotFound) => "That space no longer exists.",
+            (Language::Es, _) => error.message(),
+        }
+    }
+
+    pub fn create_proyecto_error(self, error: CreateProyectoError) -> &'static str {
+        match (self.language, error) {
+            (Language::En, CreateProyectoError::EmptyName) => "The project name cannot be empty.",
+            (Language::En, CreateProyectoError::DuplicateName) => {
+                "A project with that name already exists in this space."
+            }
+            (Language::En, CreateProyectoError::EntornoNotFound) => "That space no longer exists.",
+            (Language::En, CreateProyectoError::NotFound) => "That project no longer exists.",
+            (Language::Es, _) => error.message(),
+        }
+    }
+
+    pub fn create_tarea_error(self, error: CreateTareaError) -> &'static str {
+        match (self.language, error) {
+            (Language::En, CreateTareaError::EmptyTitle) => "The task title cannot be empty.",
+            (Language::En, CreateTareaError::ProyectoNotFound) => "That project no longer exists.",
+            (Language::En, CreateTareaError::NotFound) => "That task no longer exists.",
+            (Language::Es, _) => error.message(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_language_codes_fall_back_to_english() {
+        assert_eq!(Language::resolve("en"), Language::En);
+        assert_eq!(Language::resolve("EN-us"), Language::En);
+        assert_eq!(Language::resolve("tr"), Language::En);
+        assert_eq!(Language::resolve("de"), Language::En);
+        assert_eq!(Language::resolve(""), Language::En);
+    }
+
+    #[test]
+    fn spanish_codes_resolve_to_spanish() {
+        assert_eq!(Language::resolve("es"), Language::Es);
+        assert_eq!(Language::resolve("es-MX"), Language::Es);
+        assert_eq!(Language::resolve("es_ES"), Language::Es);
+    }
+
+    #[test]
+    fn translates_desktop_strings() {
+        let en = Strings::new(Language::En);
+        let es = Strings::new(Language::Es);
+
+        assert_eq!(en.app_name(), "Obriva");
+        assert_eq!(es.app_name(), "Obriva");
+        assert_eq!(en.entornos(), "Spaces");
+        assert_eq!(es.entornos(), "Entornos");
+        assert_eq!(en.create_tarea(), "Create task");
+        assert_eq!(es.create_tarea(), "Crear tarea");
+        assert_eq!(en.kanban_column(KanbanColumn::Todo), "To do");
+        assert_eq!(es.kanban_column(KanbanColumn::Todo), "Pendiente");
+    }
+}

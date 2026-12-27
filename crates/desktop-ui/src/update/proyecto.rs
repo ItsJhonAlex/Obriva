@@ -1,6 +1,6 @@
 use iced::Task;
 
-use crate::app::{ProyectoItemMenu, TaskflowApp, PROYECTO_NAME_ID, PROYECTO_RENAME_ID};
+use crate::app::{PROYECTO_NAME_ID, PROYECTO_RENAME_ID, ProyectoItemMenu, TaskflowApp};
 use crate::message::Message;
 
 impl TaskflowApp {
@@ -22,8 +22,11 @@ impl TaskflowApp {
             }
             Message::CreateProyecto => {
                 let Some(entorno_id) = self.selected_entorno else {
-                    self.proyecto_error =
-                        Some("Selecciona un entorno para crear un proyecto.".to_owned());
+                    self.proyecto_error = Some(
+                        crate::theme::strings()
+                            .select_entorno_for_proyecto()
+                            .to_owned(),
+                    );
                     return Task::none();
                 };
 
@@ -37,7 +40,11 @@ impl TaskflowApp {
                         self.close_tarea_overlays();
                     }
                     Err(error) => {
-                        self.proyecto_error = Some(error.message().to_owned());
+                        self.proyecto_error = Some(
+                            crate::theme::strings()
+                                .create_proyecto_error(error)
+                                .to_owned(),
+                        );
                         self.creating_proyecto = true;
                     }
                 }
@@ -89,10 +96,17 @@ impl TaskflowApp {
             }
             Message::SaveProyectoRename => {
                 if let Some(id) = self.editing_proyecto {
-                    match self.workspace.rename_proyecto(id, &self.proyecto_rename_draft) {
+                    match self
+                        .workspace
+                        .rename_proyecto(id, &self.proyecto_rename_draft)
+                    {
                         Ok(()) => self.cancel_proyecto_edit(),
                         Err(error) => {
-                            self.proyecto_rename_error = Some(error.message().to_owned());
+                            self.proyecto_rename_error = Some(
+                                crate::theme::strings()
+                                    .create_proyecto_error(error)
+                                    .to_owned(),
+                            );
                         }
                     }
                 }

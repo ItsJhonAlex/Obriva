@@ -1,4 +1,6 @@
-use iced::widget::{button, column, container, mouse_area, row, scrollable, space, text, text_input};
+use iced::widget::{
+    button, column, container, mouse_area, row, scrollable, space, text, text_input,
+};
 use iced::{Border, Color, Element, Fill, Length};
 use taskflow_core::Proyecto;
 use taskflow_ui::sidebar::Sidebar;
@@ -31,8 +33,8 @@ pub(super) fn sidebar_panel<'a>(
         .height(height)
         .padding(if sidebar.expanded { 12 } else { 0 })
         .style(|_| container::Style {
-            background: Some(SIDEBAR_BG.into()),
-            text_color: Some(TEXT),
+            background: Some(sidebar_bg().into()),
+            text_color: Some(text_color()),
             ..container::Style::default()
         });
 
@@ -48,7 +50,9 @@ pub(super) fn expanded_sidebar<'a>(
 ) -> Element<'a, Message> {
     let switcher = entorno_switcher(entornos, true);
     let body = column![
-        text("TaskFlow").size(18).color(TEXT),
+        text(strings().app_name())
+            .size(scaled(18.0))
+            .color(text_color()),
         project_section(proyectos),
     ]
     .spacing(10)
@@ -71,9 +75,17 @@ pub(super) fn expanded_sidebar<'a>(
     }
 }
 
-pub(super) fn collapsed_sidebar<'a>(sidebar: &Sidebar, entornos: EntornoPanel<'a>) -> Element<'a, Message> {
+pub(super) fn collapsed_sidebar<'a>(
+    sidebar: &Sidebar,
+    entornos: EntornoPanel<'a>,
+) -> Element<'a, Message> {
     let name = entornos.current_name();
-    let initial = name.chars().next().unwrap_or('?').to_uppercase().to_string();
+    let initial = name
+        .chars()
+        .next()
+        .unwrap_or('?')
+        .to_uppercase()
+        .to_string();
     let avatar = entorno_avatar(initial);
 
     if sidebar.position.is_vertical_bar() {
@@ -98,24 +110,32 @@ pub(super) fn footer_divider(vertical: bool) -> Element<'static, Message> {
         .width(if vertical { Fill } else { Length::Fixed(1.0) })
         .height(if vertical { Length::Fixed(1.0) } else { Fill })
         .style(|_| container::Style {
-            background: Some(DIVIDER_BG.into()),
+            background: Some(divider_bg().into()),
             ..container::Style::default()
         })
         .into()
 }
 
-pub(super) fn entorno_switcher<'a>(entornos: EntornoPanel<'a>, expanded: bool) -> Element<'a, Message> {
+pub(super) fn entorno_switcher<'a>(
+    entornos: EntornoPanel<'a>,
+    expanded: bool,
+) -> Element<'a, Message> {
     let name = entornos.current_name();
-    let initial = name.chars().next().unwrap_or('?').to_uppercase().to_string();
+    let initial = name
+        .chars()
+        .next()
+        .unwrap_or('?')
+        .to_uppercase()
+        .to_string();
 
     let content: Element<'_, Message> = if expanded {
         row![
             entorno_avatar(initial),
-            text(name).size(13).color(TEXT),
+            text(name).size(scaled(13.0)).color(text_color()),
             space().width(Fill),
             text(if entornos.menu_open { "▾" } else { "▴" })
-                .size(12)
-                .color(MUTED),
+                .size(scaled(12.0))
+                .color(muted()),
         ]
         .spacing(8)
         .align_y(iced::Center)
@@ -133,14 +153,14 @@ pub(super) fn entorno_switcher<'a>(entornos: EntornoPanel<'a>, expanded: bool) -
 }
 
 pub(super) fn entorno_avatar(initial: String) -> Element<'static, Message> {
-    container(text(initial).size(12).color(TEXT))
+    container(text(initial).size(scaled(12.0)).color(text_color()))
         .width(Length::Fixed(22.0))
         .height(Length::Fixed(22.0))
         .center_x(Length::Fixed(22.0))
         .center_y(Length::Fixed(22.0))
         .style(|_| container::Style {
-            background: Some(SELECTED_BG.into()),
-            text_color: Some(TEXT),
+            background: Some(selected_bg().into()),
+            text_color: Some(text_color()),
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
@@ -154,14 +174,14 @@ pub(super) fn entorno_avatar(initial: String) -> Element<'static, Message> {
 pub(super) fn project_section<'a>(proyectos: ProjectPanel<'a>) -> Element<'a, Message> {
     let items = proyectos.of_selected_entorno();
     let list: Element<'_, Message> = if proyectos.selected_entorno.is_none() {
-        text("Selecciona o crea un entorno para ver sus proyectos.")
-            .size(13)
-            .color(MUTED)
+        text(strings().select_or_create_entorno())
+            .size(scaled(13.0))
+            .color(muted())
             .into()
     } else if items.is_empty() {
-        text("Los proyectos de este entorno aparecerán aquí.")
-            .size(13)
-            .color(MUTED)
+        text(strings().proyectos_will_appear())
+            .size(scaled(13.0))
+            .color(muted())
             .into()
     } else {
         let mut column = column([]).spacing(2).width(Fill);
@@ -170,7 +190,7 @@ pub(super) fn project_section<'a>(proyectos: ProjectPanel<'a>) -> Element<'a, Me
             if proyectos.editing == Some(proyecto.id())
                 && let Some(error) = proyectos.edit_error
             {
-                column = column.push(text(error).size(12).color(DANGER));
+                column = column.push(text(error).size(scaled(12.0)).color(danger()));
             }
         }
         column.into()
@@ -189,7 +209,9 @@ pub(super) fn project_section<'a>(proyectos: ProjectPanel<'a>) -> Element<'a, Me
 
 pub(super) fn project_header<'a>(proyectos: ProjectPanel<'a>) -> Element<'a, Message> {
     let mut header = row![
-        text("Proyectos").size(12).color(MUTED),
+        text(strings().proyectos())
+            .size(scaled(12.0))
+            .color(muted()),
         space().width(Fill),
     ]
     .spacing(8)
@@ -198,7 +220,7 @@ pub(super) fn project_header<'a>(proyectos: ProjectPanel<'a>) -> Element<'a, Mes
 
     if proyectos.selected_entorno.is_some() {
         header = header.push(
-            button(text("+").size(16).color(TEXT))
+            button(text("+").size(scaled(16.0)).color(text_color()))
                 .padding([1, 7])
                 .on_press(Message::StartCreateProyecto)
                 .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
@@ -208,13 +230,16 @@ pub(super) fn project_header<'a>(proyectos: ProjectPanel<'a>) -> Element<'a, Mes
     header.into()
 }
 
-pub(super) fn project_item<'a>(proyecto: &'a Proyecto, proyectos: ProjectPanel<'a>) -> Element<'a, Message> {
+pub(super) fn project_item<'a>(
+    proyecto: &'a Proyecto,
+    proyectos: ProjectPanel<'a>,
+) -> Element<'a, Message> {
     let is_selected = proyectos.selected == Some(proyecto.id());
 
     if proyectos.editing == Some(proyecto.id()) {
         return mouse_area(
             container(
-                text_input("Nombre del proyecto", proyectos.edit_draft)
+                text_input(strings().proyecto_name(), proyectos.edit_draft)
                     .id(proyectos.rename_input_id)
                     .on_input(Message::ProyectoRenameChanged)
                     .on_submit(Message::SaveProyectoRename)
@@ -224,7 +249,14 @@ pub(super) fn project_item<'a>(proyecto: &'a Proyecto, proyectos: ProjectPanel<'
             .width(Fill)
             .padding([4, 6])
             .style(move |_| container::Style {
-                background: Some(if is_selected { SELECTED_BG } else { MENU_HOVER }.into()),
+                background: Some(
+                    if is_selected {
+                        selected_bg()
+                    } else {
+                        menu_hover()
+                    }
+                    .into(),
+                ),
                 border: Border {
                     color: Color::TRANSPARENT,
                     width: 0.0,
@@ -238,14 +270,14 @@ pub(super) fn project_item<'a>(proyecto: &'a Proyecto, proyectos: ProjectPanel<'
     }
 
     mouse_area(
-        button(text(proyecto.name()).size(13).color(TEXT))
+        button(text(proyecto.name()).size(scaled(13.0)).color(text_color()))
             .width(Fill)
             .padding([6, 8])
             .on_press(Message::SelectProyecto(proyecto.id()))
             .style(move |_, status| {
                 menu_button_style(
                     if is_selected {
-                        SELECTED_BG
+                        selected_bg()
                     } else {
                         Color::TRANSPARENT
                     },

@@ -33,8 +33,8 @@ impl ContextMenu {
     }
 
     pub fn submenu_origin(&self, window_width: f32, window_height: f32) -> (f32, f32) {
-        let open_right = self.x + MENU_WIDTH + SUBMENU_GAP + SUBMENU_WIDTH + MENU_MARGIN
-            <= window_width;
+        let open_right =
+            self.x + MENU_WIDTH + SUBMENU_GAP + SUBMENU_WIDTH + MENU_MARGIN <= window_width;
         let x = if open_right {
             self.x + MENU_WIDTH + SUBMENU_GAP
         } else {
@@ -138,7 +138,8 @@ pub fn entorno_menu_list_height(
     sidebar: &Sidebar,
 ) -> f32 {
     let natural = entorno_count.max(1) as f32 * ENTORNO_ITEM_HEIGHT;
-    let chrome = entorno_menu_height(entorno_count, creating, has_error, editing, edit_error) - natural;
+    let chrome =
+        entorno_menu_height(entorno_count, creating, has_error, editing, edit_error) - natural;
     let available = capped_entorno_menu_height(
         entorno_count,
         creating,
