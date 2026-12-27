@@ -25,7 +25,11 @@ pub struct ShortcutModifiers {
     pub shift: bool,
 }
 
-pub fn from_key_press(key: ShortcutKey, modifiers: ShortcutModifiers, repeat: bool) -> Option<Shortcut> {
+pub fn from_key_press(
+    key: ShortcutKey,
+    modifiers: ShortcutModifiers,
+    repeat: bool,
+) -> Option<Shortcut> {
     if repeat {
         return None;
     }

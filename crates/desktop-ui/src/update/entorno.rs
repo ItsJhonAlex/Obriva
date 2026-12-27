@@ -1,6 +1,6 @@
 use iced::Task;
 
-use crate::app::{EntornoItemMenu, TaskflowApp, ENTORNO_NAME_ID, ENTORNO_RENAME_ID};
+use crate::app::{ENTORNO_NAME_ID, ENTORNO_RENAME_ID, EntornoItemMenu, TaskflowApp};
 use crate::message::Message;
 
 impl TaskflowApp {
@@ -10,7 +10,8 @@ impl TaskflowApp {
                 self.entorno_name_draft = name;
                 self.entorno_error = None;
             }
-            Message::CreateEntorno => match self.workspace.create_entorno(&self.entorno_name_draft) {
+            Message::CreateEntorno => match self.workspace.create_entorno(&self.entorno_name_draft)
+            {
                 Ok(id) => {
                     self.selected_entorno = Some(id);
                     self.selected_proyecto = None;
@@ -25,7 +26,11 @@ impl TaskflowApp {
                     self.cancel_entorno_edit();
                 }
                 Err(error) => {
-                    self.entorno_error = Some(error.message().to_owned());
+                    self.entorno_error = Some(
+                        crate::theme::strings()
+                            .create_entorno_error(error)
+                            .to_owned(),
+                    );
                     self.creating_entorno = true;
                     self.entorno_menu_open = true;
                 }
@@ -105,10 +110,17 @@ impl TaskflowApp {
             }
             Message::SaveEntornoRename => {
                 if let Some(id) = self.editing_entorno {
-                    match self.workspace.rename_entorno(id, &self.entorno_rename_draft) {
+                    match self
+                        .workspace
+                        .rename_entorno(id, &self.entorno_rename_draft)
+                    {
                         Ok(()) => self.cancel_entorno_edit(),
                         Err(error) => {
-                            self.entorno_rename_error = Some(error.message().to_owned());
+                            self.entorno_rename_error = Some(
+                                crate::theme::strings()
+                                    .create_entorno_error(error)
+                                    .to_owned(),
+                            );
                         }
                     }
                 }
@@ -126,8 +138,11 @@ impl TaskflowApp {
                     if self.workspace.delete_entorno(id).is_ok()
                         && self.selected_entorno == Some(id)
                     {
-                        self.selected_entorno =
-                            self.workspace.entornos().first().map(|entorno| entorno.id());
+                        self.selected_entorno = self
+                            .workspace
+                            .entornos()
+                            .first()
+                            .map(|entorno| entorno.id());
                         self.cancel_proyecto_create();
                         self.cancel_proyecto_edit();
                         self.proyecto_item_menu = None;

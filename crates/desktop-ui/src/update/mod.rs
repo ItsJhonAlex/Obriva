@@ -61,6 +61,11 @@ impl TaskflowApp {
             | Message::HoverKanbanColumn(_)
             | Message::LeaveKanbanColumn(_) => self.handle_tarea_message(message),
             Message::CloseOverlays => self.handle_overlay_message(message),
+            Message::LookTick => self.reload_look_if_changed(),
+            Message::WindowReady => {
+                crate::material::apply_to_window(&self.look);
+                Task::none()
+            }
         }
     }
 }

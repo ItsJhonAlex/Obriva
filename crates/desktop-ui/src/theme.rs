@@ -1,19 +1,92 @@
+use std::cell::RefCell;
+
 use iced::widget::{button, container};
 use iced::{Background, Border, Color, Element};
 
+use crate::look::{Look, Palette};
 use crate::message::Message;
 
-pub const SELECTED_BG: Color = Color::from_rgb(0.22, 0.32, 0.48);
-pub const DANGER: Color = Color::from_rgb(0.93, 0.45, 0.45);
-pub const SIDEBAR_BG: Color = Color::from_rgb(0.12, 0.13, 0.16);
-pub const CONTENT_BG: Color = Color::from_rgb(0.16, 0.17, 0.20);
-pub const DIVIDER_BG: Color = Color::from_rgb(0.28, 0.30, 0.36);
-pub const DIVIDER_ACTIVE: Color = Color::from_rgb(0.45, 0.62, 0.95);
-pub const MENU_BG: Color = Color::from_rgb(0.14, 0.15, 0.18);
-pub const MENU_HOVER: Color = Color::from_rgb(0.22, 0.24, 0.30);
-pub const MENU_BORDER: Color = Color::from_rgb(0.32, 0.34, 0.40);
-pub const TEXT: Color = Color::from_rgb(0.92, 0.93, 0.95);
-pub const MUTED: Color = Color::from_rgb(0.68, 0.70, 0.76);
+thread_local! {
+    static LOOK: RefCell<Look> = RefCell::new(Look::defaults());
+}
+
+pub fn install(look: Look) {
+    LOOK.with(|current| *current.borrow_mut() = look);
+}
+
+pub fn current() -> Look {
+    LOOK.with(|current| current.borrow().clone())
+}
+
+pub fn palette() -> Palette {
+    current().colors
+}
+
+pub fn scaled(size: f32) -> f32 {
+    current().scaled(size)
+}
+
+pub fn text_color() -> Color {
+    palette().text
+}
+
+pub fn muted() -> Color {
+    palette().text_secondary
+}
+
+pub fn danger() -> Color {
+    palette().danger
+}
+
+pub fn sidebar_bg() -> Color {
+    opaque_enough(palette().sidebar, palette().window)
+}
+
+pub fn content_bg() -> Color {
+    opaque_enough(palette().content, palette().window)
+}
+
+pub fn divider_bg() -> Color {
+    palette().divider
+}
+
+pub fn divider_active() -> Color {
+    palette().accent
+}
+
+pub fn menu_bg() -> Color {
+    palette().card
+}
+
+pub fn menu_hover() -> Color {
+    blend_over(palette().card, palette().hover)
+}
+
+pub fn menu_border() -> Color {
+    palette().border
+}
+
+pub fn selected_bg() -> Color {
+    blend_over(palette().card, palette().selection)
+}
+
+fn opaque_enough(color: Color, fallback: Color) -> Color {
+    if color.a < 0.08 {
+        Color { a: 1.0, ..fallback }
+    } else {
+        color
+    }
+}
+
+fn blend_over(base: Color, overlay: Color) -> Color {
+    let alpha = overlay.a;
+    Color {
+        r: overlay.r * alpha + base.r * (1.0 - alpha),
+        g: overlay.g * alpha + base.g * (1.0 - alpha),
+        b: overlay.b * alpha + base.b * (1.0 - alpha),
+        a: 1.0,
+    }
+}
 
 pub fn menu_surface<'a>(
     content: impl Into<Element<'a, Message>>,
@@ -24,10 +97,10 @@ pub fn menu_surface<'a>(
             .width(iced::Length::Fixed(width))
             .padding(6)
             .style(|_| container::Style {
-                background: Some(MENU_BG.into()),
-                text_color: Some(TEXT),
+                background: Some(menu_bg().into()),
+                text_color: Some(text_color()),
                 border: Border {
-                    color: MENU_BORDER,
+                    color: menu_border(),
                     width: 1.0,
                     radius: 8.0.into(),
                 },
@@ -38,13 +111,13 @@ pub fn menu_surface<'a>(
 
 pub fn menu_button_style(background: Color, status: button::Status) -> button::Style {
     let background = match status {
-        button::Status::Hovered | button::Status::Pressed => MENU_HOVER,
+        button::Status::Hovered | button::Status::Pressed => menu_hover(),
         _ => background,
     };
 
     button::Style {
         background: Some(Background::Color(background)),
-        text_color: TEXT,
+        text_color: text_color(),
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,
@@ -53,4 +126,8 @@ pub fn menu_button_style(background: Color, status: button::Status) -> button::S
         shadow: iced::Shadow::default(),
         snap: true,
     }
+}
+
+pub fn strings() -> crate::i18n::Strings {
+    crate::i18n::Strings::new(current().language)
 }

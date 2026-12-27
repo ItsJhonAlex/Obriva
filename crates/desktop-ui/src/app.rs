@@ -4,16 +4,18 @@ use iced::mouse;
 use iced::window;
 use iced::{Element, Point, Subscription, Task};
 use taskflow_core::{EntornoId, KanbanColumn, ProyectoId, TareaId, Workspace};
-use taskflow_store::{default_db_path, load, save, UiPrefs};
+use taskflow_store::{UiPrefs, default_db_path, load, save};
 use taskflow_ui::kanban_drag::KanbanDrag;
-use taskflow_ui::menu::{entorno_item_menu_origin, kanban_item_menu_origin, ContextMenu};
+use taskflow_ui::menu::{ContextMenu, entorno_item_menu_origin, kanban_item_menu_origin};
 use taskflow_ui::shortcuts::Shortcut;
 use taskflow_ui::sidebar::Sidebar;
 
+use crate::cli::CliArgs;
+use crate::look::{Look, load_look, look_json_path, look_stamp};
+use crate::material::system_prefers_dark;
 use crate::message::Message;
-use crate::persist::{
-    should_write, sidebar_position_from_key, snapshot, PersistSnapshot,
-};
+use crate::persist::{PersistSnapshot, should_write, sidebar_position_from_key, snapshot};
+use crate::theme;
 use crate::view;
 
 pub const ENTORNO_NAME_ID: &str = "entorno-name";
@@ -78,51 +80,63 @@ pub struct TaskflowApp {
     pub(crate) confirming_delete_entorno: Option<EntornoId>,
     pub(crate) kanban_drag: KanbanDrag,
     last_persisted: PersistSnapshot,
+    pub(crate) look: Look,
+    look_path: Option<std::path::PathBuf>,
+    look_stamp: Option<(std::time::SystemTime, u64)>,
+    cli: CliArgs,
 }
 
 impl Default for TaskflowApp {
     fn default() -> Self {
-        Self::from_storage()
+        Self::boot(CliArgs::default())
     }
 }
 
 impl TaskflowApp {
+    pub fn boot(cli: CliArgs) -> Self {
+        let look_path = look_json_path();
+        let look = load_look(look_path.as_deref(), &cli, system_prefers_dark());
+        theme::install(look.clone());
+        let stamp = look_path.as_deref().and_then(look_stamp);
+        let mut app = Self::from_storage();
+        app.look = look;
+        app.look_path = look_path;
+        app.look_stamp = stamp;
+        app.cli = cli;
+        app
+    }
+
     fn from_storage() -> Self {
         let path = default_db_path();
         match load(&path) {
             Ok(loaded) => Self::from_loaded(loaded.workspace, loaded.prefs, None),
-            Err(error) => {
+            Err(_) => {
                 let backup = path.with_extension("db.corrupt");
                 let _ = std::fs::rename(&path, backup);
-                Self::from_loaded(Workspace::new(), UiPrefs::default(), Some(error.message()))
+                Self::from_loaded(
+                    Workspace::new(),
+                    UiPrefs::default(),
+                    Some(theme::strings().persist_load_failed()),
+                )
             }
         }
     }
 
-    fn from_loaded(
-        workspace: Workspace,
-        prefs: UiPrefs,
-        persist_error: Option<&str>,
-    ) -> Self {
+    fn from_loaded(workspace: Workspace, prefs: UiPrefs, persist_error: Option<&str>) -> Self {
         let selected_entorno = prefs
             .selected_entorno
             .filter(|id| workspace.entorno(*id).is_some());
         let selected_proyecto = prefs.selected_proyecto.filter(|id| {
-            workspace.proyecto(*id).is_some_and(|proyecto| {
-                selected_entorno == Some(proyecto.entorno_id())
-            })
+            workspace
+                .proyecto(*id)
+                .is_some_and(|proyecto| selected_entorno == Some(proyecto.entorno_id()))
         });
         let sidebar = Sidebar::restore(
             sidebar_position_from_key(&prefs.sidebar_position),
             prefs.sidebar_expanded,
             prefs.sidebar_size,
         );
-        let last_persisted = snapshot(
-            &workspace,
-            selected_entorno,
-            selected_proyecto,
-            &sidebar,
-        );
+        let last_persisted = snapshot(&workspace, selected_entorno, selected_proyecto, &sidebar);
 
         Self {
             sidebar,
@@ -158,6 +172,10 @@ impl TaskflowApp {
             confirming_delete_entorno: None,
             kanban_drag: KanbanDrag::default(),
             last_persisted,
+            look: theme::current(),
+            look_path: None,
+            look_stamp: None,
+            cli: CliArgs::default(),
         }
     }
 
@@ -172,15 +190,39 @@ impl TaskflowApp {
 
     fn persist(&mut self) {
         let current = self.persist_snapshot();
-        if let Err(error) = save(&default_db_path(), &current.workspace, &current.prefs) {
-            self.persist_error = Some(error.message().to_owned());
+        if save(&default_db_path(), &current.workspace, &current.prefs).is_err() {
+            self.persist_error = Some(theme::strings().persist_save_failed().to_owned());
             return;
         }
         self.last_persisted = current;
     }
 
     pub fn title(&self) -> String {
-        String::from("TaskFlow")
+        String::from("Obriva")
+    }
+
+    pub fn iced_theme(&self) -> iced::Theme {
+        crate::look::map_theme(self.look.theme)
+    }
+
+    fn apply_look(&mut self, look: Look) {
+        theme::install(look.clone());
+        self.look = look;
+        crate::material::apply_to_window(&self.look);
+    }
+
+    pub(crate) fn reload_look_if_changed(&mut self) -> Task<Message> {
+        let Some(path) = self.look_path.clone() else {
+            return Task::none();
+        };
+        let stamp = look_stamp(&path);
+        if stamp == self.look_stamp {
+            return Task::none();
+        }
+        self.look_stamp = stamp;
+        let look = load_look(Some(&path), &self.cli, system_prefers_dark());
+        self.apply_look(look);
+        Task::none()
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -210,9 +252,9 @@ impl TaskflowApp {
                 rename_input_id: ENTORNO_RENAME_ID,
                 name_input_id: ENTORNO_NAME_ID,
                 confirm_delete: self.confirming_delete_entorno.and_then(|id| {
-                    self.workspace.entorno(id).map(|entorno| {
-                        (entorno.name(), self.workspace.proyectos_of(id).len())
-                    })
+                    self.workspace
+                        .entorno(id)
+                        .map(|entorno| (entorno.name(), self.workspace.proyectos_of(id).len()))
                 }),
             },
             view::layout::ProjectPanel {
@@ -284,7 +326,9 @@ impl TaskflowApp {
                     }
                 }),
                 tarea_kanban_column: self.tarea_item_menu.and_then(|menu| {
-                    self.workspace.tarea(menu.id).and_then(|tarea| tarea.column())
+                    self.workspace
+                        .tarea(menu.id)
+                        .and_then(|tarea| tarea.column())
                 }),
             },
             self.persist_error.as_deref(),
@@ -297,15 +341,15 @@ impl TaskflowApp {
             height: size.height,
         });
 
-        Subscription::batch([resize, event::listen_with(on_runtime_event)])
+        let look =
+            iced::time::every(std::time::Duration::from_millis(400)).map(|_| Message::LookTick);
+        let opened = window::open_events().map(|_| Message::WindowReady);
+
+        Subscription::batch([resize, event::listen_with(on_runtime_event), look, opened])
     }
 }
 
-fn on_runtime_event(
-    event: Event,
-    _status: event::Status,
-    _window: window::Id,
-) -> Option<Message> {
+fn on_runtime_event(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     match event {
         Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::CursorMoved {
             x: position.x,

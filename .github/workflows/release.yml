@@ -1,0 +1,52 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust MSVC toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build obriva.exe
+        run: cargo build --release --locked -p desktop-ui --target x86_64-pc-windows-msvc
+
+      - name: Package obriva-windows-x64.zip
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "obriva-pkg"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/x86_64-pc-windows-msvc/release/obriva.exe" (Join-Path $stage "obriva.exe")
+          $zip = "obriva-windows-x64.zip"
+          if (Test-Path $zip) { Remove-Item $zip }
+          Compress-Archive -Path (Join-Path $stage "obriva.exe") -DestinationPath $zip
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          $size = (Get-Item $zip).Length
+          Write-Host "SHA-256: $hash"
+          Write-Host "Size (bytes): $size"
+          "sha256=$hash" | Out-File -FilePath sha256.txt -Encoding ascii
+          "size=$size" | Out-File -FilePath size.txt -Encoding ascii
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "SHA-256: ``$hash``"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Size (bytes): $size"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release create $env:GITHUB_REF_NAME `
+            --title "Obriva $($env:GITHUB_REF_NAME.TrimStart('v'))" `
+            --notes "Built by this repository's workflow from $($env:GITHUB_REF_NAME) ($($env:GITHUB_SHA))." `
+            obriva-windows-x64.zip `
+            assets/obriva.png

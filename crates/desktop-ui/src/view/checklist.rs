@@ -1,4 +1,7 @@
-use iced::widget::{button, checkbox, column, container, mouse_area, rich_text, row, scrollable, space, span, text, text_input};
+use iced::widget::{
+    button, checkbox, column, container, mouse_area, rich_text, row, scrollable, space, span, text,
+    text_input,
+};
 use iced::{Border, Color, Element, Fill};
 use taskflow_core::{Tarea, TaskBoard};
 
@@ -8,7 +11,10 @@ use super::panels::TaskPanel;
 use crate::message::Message;
 use crate::theme::*;
 
-pub(super) fn task_board<'a>(proyecto_name: &'a str, tareas: TaskPanel<'a>) -> Element<'a, Message> {
+pub(super) fn task_board<'a>(
+    proyecto_name: &'a str,
+    tareas: TaskPanel<'a>,
+) -> Element<'a, Message> {
     match tareas.board {
         TaskBoard::Checklist => checklist_board(proyecto_name, tareas),
         TaskBoard::Kanban => kanban_board(proyecto_name, tareas),
@@ -17,30 +23,44 @@ pub(super) fn task_board<'a>(proyecto_name: &'a str, tareas: TaskPanel<'a>) -> E
 
 pub(super) fn board_tabs(current: TaskBoard) -> Element<'static, Message> {
     row![
-        board_tab("Checklist", TaskBoard::Checklist, current),
-        board_tab("Kanban", TaskBoard::Kanban, current),
+        board_tab(strings().checklist(), TaskBoard::Checklist, current),
+        board_tab(strings().kanban(), TaskBoard::Kanban, current),
     ]
     .spacing(6)
     .into()
 }
 
-pub(super) fn board_tab(label: &'static str, board: TaskBoard, current: TaskBoard) -> Element<'static, Message> {
+pub(super) fn board_tab(
+    label: &'static str,
+    board: TaskBoard,
+    current: TaskBoard,
+) -> Element<'static, Message> {
     let selected = board == current;
-    button(text(label).size(13).color(TEXT))
+    button(text(label).size(scaled(13.0)).color(text_color()))
         .padding([6, 10])
         .on_press(Message::SelectTaskBoard(board))
         .style(move |_, status| {
-            menu_button_style(if selected { SELECTED_BG } else { Color::TRANSPARENT }, status)
+            menu_button_style(
+                if selected {
+                    selected_bg()
+                } else {
+                    Color::TRANSPARENT
+                },
+                status,
+            )
         })
         .into()
 }
 
-pub(super) fn checklist_board<'a>(proyecto_name: &'a str, tareas: TaskPanel<'a>) -> Element<'a, Message> {
+pub(super) fn checklist_board<'a>(
+    proyecto_name: &'a str,
+    tareas: TaskPanel<'a>,
+) -> Element<'a, Message> {
     let items = tareas.of_selected_proyecto();
     let list: Element<'_, Message> = if items.is_empty() {
-        text("Este proyecto todavía no tiene tareas.")
-            .size(14)
-            .color(MUTED)
+        text(strings().empty_proyecto_tareas())
+            .size(scaled(14.0))
+            .color(muted())
             .into()
     } else {
         let mut column = column([]).spacing(4).width(Fill);
@@ -49,14 +69,14 @@ pub(super) fn checklist_board<'a>(proyecto_name: &'a str, tareas: TaskPanel<'a>)
             if tareas.editing == Some(tarea.id())
                 && let Some(error) = tareas.edit_error
             {
-                column = column.push(text(error).size(12).color(DANGER));
+                column = column.push(text(error).size(scaled(12.0)).color(danger()));
             }
         }
         column.into()
     };
 
     let mut board = column![
-        text(proyecto_name).size(22).color(TEXT),
+        text(proyecto_name).size(scaled(22.0)).color(text_color()),
         board_tabs(tareas.board),
         task_header(),
         scrollable(list).height(Fill).width(Fill),
@@ -74,9 +94,9 @@ pub(super) fn checklist_board<'a>(proyecto_name: &'a str, tareas: TaskPanel<'a>)
 
 pub(super) fn task_header<'a>() -> Element<'a, Message> {
     row![
-        text("Tareas").size(12).color(MUTED),
+        text(strings().tareas()).size(scaled(12.0)).color(muted()),
         space().width(Fill),
-        button(text("+").size(16).color(TEXT))
+        button(text("+").size(scaled(16.0)).color(text_color()))
             .padding([1, 7])
             .on_press(Message::StartCreateTarea)
             .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
@@ -91,7 +111,7 @@ pub(super) fn task_item<'a>(tarea: &'a Tarea, tareas: TaskPanel<'a>) -> Element<
     if tareas.editing == Some(tarea.id()) {
         return mouse_area(
             container(
-                text_input("Título de la tarea", tareas.edit_draft)
+                text_input(strings().tarea_title(), tareas.edit_draft)
                     .id(tareas.rename_input_id)
                     .on_input(Message::TareaRenameChanged)
                     .on_submit(Message::SaveTareaRename)
@@ -101,7 +121,7 @@ pub(super) fn task_item<'a>(tarea: &'a Tarea, tareas: TaskPanel<'a>) -> Element<
             .width(Fill)
             .padding([4, 6])
             .style(|_| container::Style {
-                background: Some(MENU_HOVER.into()),
+                background: Some(menu_hover().into()),
                 border: Border {
                     color: Color::TRANSPARENT,
                     width: 0.0,
@@ -114,7 +134,7 @@ pub(super) fn task_item<'a>(tarea: &'a Tarea, tareas: TaskPanel<'a>) -> Element<
         .into();
     }
 
-    let title_color = if tarea.done() { MUTED } else { TEXT };
+    let title_color = if tarea.done() { muted() } else { text_color() };
     mouse_area(
         container(
             row![
@@ -122,10 +142,12 @@ pub(super) fn task_item<'a>(tarea: &'a Tarea, tareas: TaskPanel<'a>) -> Element<
                     let id = tarea.id();
                     move |_| Message::ToggleTarea(id)
                 }),
-                rich_text![span::<(), iced::Font>(tarea.title())
-                    .strikethrough(tarea.done())
-                    .color(title_color)]
-                .size(14),
+                rich_text![
+                    span::<(), iced::Font>(tarea.title())
+                        .strikethrough(tarea.done())
+                        .color(title_color)
+                ]
+                .size(scaled(14.0)),
             ]
             .spacing(10)
             .align_y(iced::Center),

@@ -1,7 +1,7 @@
 use crate::entorno::{CreateEntornoError, DeleteEntornoError, Entorno, EntornoId};
 use crate::proyecto::{CreateProyectoError, DeleteProyectoError, Proyecto, ProyectoId};
 use crate::tarea::{
-    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, TaskBoard, Tarea, TareaId,
+    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Tarea, TareaId, TaskBoard,
     ToggleTareaError,
 };
 
@@ -213,7 +213,11 @@ impl Workspace {
         id: ProyectoId,
         board: TaskBoard,
     ) -> Result<(), CreateProyectoError> {
-        let Some(proyecto) = self.proyectos.iter_mut().find(|proyecto| proyecto.id() == id) else {
+        let Some(proyecto) = self
+            .proyectos
+            .iter_mut()
+            .find(|proyecto| proyecto.id() == id)
+        else {
             return Err(CreateProyectoError::NotFound);
         };
 
@@ -322,11 +326,7 @@ impl Workspace {
         Ok(())
     }
 
-    pub fn restore(
-        entornos: Vec<Entorno>,
-        proyectos: Vec<Proyecto>,
-        tareas: Vec<Tarea>,
-    ) -> Self {
+    pub fn restore(entornos: Vec<Entorno>, proyectos: Vec<Proyecto>, tareas: Vec<Tarea>) -> Self {
         let next_entorno_id = entornos
             .iter()
             .map(|entorno| entorno.id().get())

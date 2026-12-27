@@ -1,7 +1,7 @@
 use iced::Task;
 use taskflow_core::TaskBoard;
 
-use crate::app::{TareaItemMenu, TaskflowApp, TAREA_RENAME_ID, TAREA_TITLE_ID};
+use crate::app::{TAREA_RENAME_ID, TAREA_TITLE_ID, TareaItemMenu, TaskflowApp};
 use crate::message::Message;
 
 impl TaskflowApp {
@@ -52,17 +52,17 @@ impl TaskflowApp {
             }
             Message::CreateTarea => {
                 let Some(proyecto_id) = self.selected_proyecto else {
-                    self.tarea_error =
-                        Some("Selecciona un proyecto para crear una tarea.".to_owned());
+                    self.tarea_error = Some(
+                        crate::theme::strings()
+                            .select_proyecto_for_tarea()
+                            .to_owned(),
+                    );
                     return Task::none();
                 };
 
                 let created = if let Some(column) = self.creating_kanban_column {
-                    self.workspace.create_kanban_tarea(
-                        proyecto_id,
-                        &self.tarea_title_draft,
-                        column,
-                    )
+                    self.workspace
+                        .create_kanban_tarea(proyecto_id, &self.tarea_title_draft, column)
                 } else {
                     self.workspace
                         .create_tarea(proyecto_id, &self.tarea_title_draft)
@@ -71,7 +71,8 @@ impl TaskflowApp {
                 match created {
                     Ok(_) => self.cancel_tarea_create(),
                     Err(error) => {
-                        self.tarea_error = Some(error.message().to_owned());
+                        self.tarea_error =
+                            Some(crate::theme::strings().create_tarea_error(error).to_owned());
                         self.creating_tarea = true;
                     }
                 }
@@ -118,7 +119,8 @@ impl TaskflowApp {
                     match self.workspace.rename_tarea(id, &self.tarea_rename_draft) {
                         Ok(()) => self.cancel_tarea_edit(),
                         Err(error) => {
-                            self.tarea_rename_error = Some(error.message().to_owned());
+                            self.tarea_rename_error =
+                                Some(crate::theme::strings().create_tarea_error(error).to_owned());
                         }
                     }
                 }

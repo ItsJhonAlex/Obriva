@@ -1,7 +1,7 @@
+use iced::Point;
 use taskflow_core::{
     Entorno, EntornoId, KanbanColumn, Proyecto, ProyectoId, Tarea, TareaId, TaskBoard,
 };
-use iced::Point;
 
 #[derive(Clone, Copy)]
 pub struct EntornoPanel<'a> {
@@ -69,9 +69,7 @@ impl<'a> TaskPanel<'a> {
 
         self.tareas
             .iter()
-            .filter(|tarea| {
-                tarea.proyecto_id() == proyecto_id && tarea.board() == self.board
-            })
+            .filter(|tarea| tarea.proyecto_id() == proyecto_id && tarea.board() == self.board)
             .collect()
     }
 }
@@ -95,10 +93,10 @@ impl<'a> ProjectPanel<'a> {
 }
 
 impl<'a> EntornoPanel<'a> {
-    pub fn current_name(self) -> &'a str {
+    pub fn current_name(self) -> String {
         self.selected
             .and_then(|id| self.entornos.iter().find(|entorno| entorno.id() == id))
-            .map(Entorno::name)
-            .unwrap_or("Sin entorno")
+            .map(|entorno| entorno.name().to_owned())
+            .unwrap_or_else(|| crate::theme::strings().no_entorno().to_owned())
     }
 }

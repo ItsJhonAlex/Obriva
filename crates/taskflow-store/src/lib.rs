@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension};
 use taskflow_core::{
-    Entorno, EntornoId, KanbanColumn, Proyecto, ProyectoId, TaskBoard, Tarea, TareaId, Workspace,
+    Entorno, EntornoId, KanbanColumn, Proyecto, ProyectoId, Tarea, TareaId, TaskBoard, Workspace,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -61,10 +61,45 @@ impl SaveError {
 }
 
 pub fn default_db_path() -> PathBuf {
-    let base = std::env::var_os("APPDATA")
+    resolve_db_path(&data_root())
+}
+
+pub fn data_root() -> PathBuf {
+    std::env::var_os("APPDATA")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("TaskFlow").join("taskflow.db")
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+pub fn obriva_db_path(root: &Path) -> PathBuf {
+    root.join("Obriva").join("obriva.db")
+}
+
+pub fn legacy_taskflow_db_path(root: &Path) -> PathBuf {
+    root.join("TaskFlow").join("taskflow.db")
+}
+
+/// Prefer `%APPDATA%\Obriva\obriva.db`. If that file is missing and the legacy
+/// TaskFlow database exists, copy it into the Obriva folder. If the copy fails,
+/// keep reading the legacy file so no user data is lost.
+pub fn resolve_db_path(root: &Path) -> PathBuf {
+    let obriva = obriva_db_path(root);
+    if obriva.exists() {
+        return obriva;
+    }
+
+    let legacy = legacy_taskflow_db_path(root);
+    if !legacy.exists() {
+        return obriva;
+    }
+
+    if let Some(parent) = obriva.parent()
+        && fs::create_dir_all(parent).is_ok()
+        && fs::copy(&legacy, &obriva).is_ok()
+    {
+        return obriva;
+    }
+
+    legacy
 }
 
 pub fn load(path: &Path) -> Result<LoadedApp, LoadError> {
@@ -194,8 +229,9 @@ fn write_app(
         }
     }
     {
-        let mut insert = transaction
-            .prepare("INSERT INTO proyectos (id, entorno_id, name, board) VALUES (?1, ?2, ?3, ?4)")?;
+        let mut insert = transaction.prepare(
+            "INSERT INTO proyectos (id, entorno_id, name, board) VALUES (?1, ?2, ?3, ?4)",
+        )?;
         for proyecto in workspace.proyectos() {
             insert.execute((
                 proyecto.id().get() as i64,
@@ -315,10 +351,8 @@ mod tests {
     use taskflow_core::{KanbanColumn, ProyectoId, TareaId, TaskBoard, Workspace};
 
     fn temp_db(name: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "taskflow-persist-{}-{name}.db",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("taskflow-persist-{}-{name}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         path
     }
@@ -354,7 +388,10 @@ mod tests {
         save(&path, &workspace, &prefs).expect("save should succeed");
         let loaded = load(&path).expect("saved database should load");
 
-        assert_eq!(loaded.workspace.entorno(personal).unwrap().name(), "Personal");
+        assert_eq!(
+            loaded.workspace.entorno(personal).unwrap().name(),
+            "Personal"
+        );
         assert_eq!(loaded.workspace.proyecto(casa).unwrap().name(), "Casa");
         let tarea = loaded.workspace.tarea(pan).unwrap();
         assert_eq!(tarea.title(), "Comprar pan");
@@ -382,9 +419,7 @@ mod tests {
         save(&path, &workspace, &UiPrefs::default()).expect("save should succeed");
         let loaded = load(&path).expect("saved database should load");
 
-        let checklist = loaded
-            .workspace
-            .tareas_of_board(casa, TaskBoard::Checklist);
+        let checklist = loaded.workspace.tareas_of_board(casa, TaskBoard::Checklist);
         let kanban = loaded.workspace.tareas_of_board(casa, TaskBoard::Kanban);
         assert_eq!(checklist.len(), 1);
         assert_eq!(checklist[0].title(), "Comprar pan");
@@ -442,7 +477,11 @@ mod tests {
         assert!(tarea.done());
         assert_eq!(tarea.board(), TaskBoard::Checklist);
         assert_eq!(
-            loaded.workspace.proyecto(ProyectoId::new(1)).unwrap().board(),
+            loaded
+                .workspace
+                .proyecto(ProyectoId::new(1))
+                .unwrap()
+                .board(),
             TaskBoard::Checklist
         );
 
@@ -475,5 +514,52 @@ mod tests {
         assert_eq!(error, LoadError::Corrupt);
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    fn temp_root(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("obriva-data-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn uses_obriva_database_when_it_already_exists() {
+        let root = temp_root("existing-obriva");
+        let obriva = obriva_db_path(&root);
+        std::fs::create_dir_all(obriva.parent().unwrap()).unwrap();
+        std::fs::write(&obriva, b"obriva").unwrap();
+        let legacy = legacy_taskflow_db_path(&root);
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, b"legacy").unwrap();
+
+        assert_eq!(resolve_db_path(&root), obriva);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copies_legacy_taskflow_database_into_obriva() {
+        let root = temp_root("migrate-legacy");
+        let legacy = legacy_taskflow_db_path(&root);
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        let mut workspace = Workspace::new();
+        workspace.create_entorno("Personal").unwrap();
+        save(&legacy, &workspace, &UiPrefs::default()).unwrap();
+
+        let resolved = resolve_db_path(&root);
+        assert_eq!(resolved, obriva_db_path(&root));
+        let loaded = load(&resolved).unwrap();
+        assert_eq!(loaded.workspace.entornos()[0].name(), "Personal");
+        assert!(legacy.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn creates_a_new_obriva_path_when_no_database_exists() {
+        let root = temp_root("fresh");
+        assert_eq!(resolve_db_path(&root), obriva_db_path(&root));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
