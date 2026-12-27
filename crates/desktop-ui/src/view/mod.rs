@@ -1,3 +1,4 @@
+pub mod agenda;
 pub mod checklist;
 pub mod dialogs;
 pub mod kanban;

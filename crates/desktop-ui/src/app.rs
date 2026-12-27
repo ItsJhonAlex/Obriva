@@ -8,6 +8,7 @@ use taskflow_core::{
     EntornoId, KanbanColumn, Priority, ProyectoId, TareaId, TaskFilter, Workspace, today_iso,
 };
 use taskflow_store::{UiPrefs, default_db_path, load, save};
+use taskflow_ui::agenda::AgendaState;
 use taskflow_ui::kanban_drag::KanbanDrag;
 use taskflow_ui::menu::{ContextMenu, entorno_item_menu_origin, kanban_item_menu_origin};
 use taskflow_ui::shortcuts::Shortcut;
@@ -30,6 +31,7 @@ pub const TAREA_RENAME_ID: &str = "tarea-rename";
 pub const SEARCH_INPUT_ID: &str = "task-search";
 pub const TASK_EDITOR_TITLE_ID: &str = "task-editor-title";
 pub const TASK_EDITOR_TAG_ID: &str = "task-editor-tag";
+pub const AGENDA_QUICK_ADD_ID: &str = "agenda-quick-add";
 
 pub struct TaskEditor {
     pub id: TareaId,
@@ -96,6 +98,7 @@ pub struct TaskflowApp {
     pub(crate) task_filter: TaskFilter,
     pub(crate) task_editor: Option<TaskEditor>,
     pub(crate) today: String,
+    pub(crate) agenda: AgendaState,
     pub(crate) persist_error: Option<String>,
     pub(crate) confirming_delete_entorno: Option<EntornoId>,
     pub(crate) kanban_drag: KanbanDrag,
@@ -195,6 +198,7 @@ impl TaskflowApp {
             task_filter: TaskFilter::default(),
             task_editor: None,
             today: today_iso(),
+            agenda: AgendaState::default(),
             persist_error: persist_error.map(str::to_owned),
             confirming_delete_entorno: None,
             kanban_drag: KanbanDrag::default(),
@@ -322,6 +326,15 @@ impl TaskflowApp {
                 task_editor: self.task_editor.as_ref(),
                 editor_title_input_id: TASK_EDITOR_TITLE_ID,
                 editor_tag_input_id: TASK_EDITOR_TAG_ID,
+                agenda: view::agenda::AgendaPanel {
+                    workspace: &self.workspace,
+                    state: &self.agenda,
+                    filter: &self.task_filter,
+                    search_input_id: SEARCH_INPUT_ID,
+                    quick_input_id: AGENDA_QUICK_ADD_ID,
+                    today: &self.today,
+                    active_project: self.selected_proyecto,
+                },
             },
             view::layout::OverlayMenus {
                 entorno_item: self.entorno_item_menu.map(|menu| {
@@ -425,6 +438,7 @@ fn on_runtime_event(event: Event, _status: event::Status, _window: window::Id) -
             Shortcut::SetSidebarPosition(position) => Some(Message::SetSidebarPosition(position)),
             Shortcut::CloseMenu => Some(Message::CloseOverlays),
             Shortcut::FocusSearch => Some(Message::FocusSearch),
+            Shortcut::OpenAgenda => Some(Message::OpenAgenda),
         },
         _ => None,
     }

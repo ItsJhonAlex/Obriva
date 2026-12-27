@@ -1,6 +1,6 @@
 use taskflow_core::{
-    CreateEntornoError, CreateProyectoError, CreateTareaError, DueFilter, DueStatus, KanbanColumn,
-    Priority, UpdateTareaError,
+    AgendaBucket, AgendaScope, CreateEntornoError, CreateProyectoError, CreateTareaError,
+    DueFilter, DueStatus, KanbanColumn, Priority, UpdateTareaError,
 };
 use taskflow_ui::sidebar::SidebarPosition;
 
@@ -316,7 +316,10 @@ impl Strings {
     }
 
     pub fn tag_placeholder(self) -> &'static str {
-        self.pick("Add tag and press Enter", "Agregar etiqueta y presionar Enter")
+        self.pick(
+            "Add tag and press Enter",
+            "Agregar etiqueta y presionar Enter",
+        )
     }
 
     pub fn notes_label(self) -> &'static str {
@@ -331,6 +334,83 @@ impl Strings {
         self.pick("Notes", "Notas")
     }
 
+    pub fn agenda_nav(self) -> &'static str {
+        self.pick("Today / Agenda", "Hoy / Agenda")
+    }
+
+    pub fn agenda_title(self) -> &'static str {
+        self.pick("Today & Agenda", "Hoy y agenda")
+    }
+
+    pub fn agenda_overdue(self) -> &'static str {
+        self.pick("Overdue", "Vencidas")
+    }
+
+    pub fn agenda_upcoming(self) -> &'static str {
+        self.pick("Upcoming", "Próximas")
+    }
+
+    pub fn agenda_unscheduled(self) -> &'static str {
+        self.pick("No date", "Sin fecha")
+    }
+
+    pub fn agenda_scope(self, scope: AgendaScope) -> &'static str {
+        match scope {
+            AgendaScope::AllUpcoming => self.pick("All upcoming", "Todas las próximas"),
+            AgendaScope::TodayAndOverdue => self.pick("Today & overdue", "Hoy y vencidas"),
+            AgendaScope::Next7Days => self.pick("Next 7 days", "Próximos 7 días"),
+            AgendaScope::Unscheduled => self.pick("Unscheduled", "Sin fecha"),
+        }
+    }
+
+    pub fn agenda_bucket(self, bucket: AgendaBucket) -> &'static str {
+        match bucket {
+            AgendaBucket::Overdue => self.pick("Overdue", "Vencidas"),
+            AgendaBucket::Today => self.pick("Today", "Hoy"),
+            AgendaBucket::Tomorrow => self.pick("Tomorrow", "Mañana"),
+            AgendaBucket::ThisWeek => self.pick("This week", "Esta semana"),
+            AgendaBucket::Later => self.pick("Later", "Más adelante"),
+            AgendaBucket::Unscheduled => self.pick("Unscheduled", "Sin fecha"),
+        }
+    }
+
+    pub fn agenda_show_completed(self) -> &'static str {
+        self.pick("Show completed", "Mostrar completadas")
+    }
+
+    pub fn agenda_hide_completed(self) -> &'static str {
+        self.pick("Hide completed", "Ocultar completadas")
+    }
+
+    pub fn agenda_quick_add_placeholder(self) -> &'static str {
+        self.pick(
+            "Add a task for today and press Enter",
+            "Agrega una tarea para hoy y presiona Enter",
+        )
+    }
+
+    pub fn agenda_quick_add(self) -> &'static str {
+        self.pick("Add for today", "Agregar para hoy")
+    }
+
+    pub fn agenda_add_to(self) -> &'static str {
+        self.pick("Add to", "Agregar a")
+    }
+
+    pub fn agenda_no_projects(self) -> &'static str {
+        self.pick(
+            "Create a project first to add tasks.",
+            "Crea primero un proyecto para agregar tareas.",
+        )
+    }
+
+    pub fn agenda_empty(self) -> &'static str {
+        self.pick(
+            "Nothing scheduled here. Enjoy the clear agenda!",
+            "No hay nada programado aquí. ¡Agenda despejada!",
+        )
+    }
+
     pub fn update_tarea_error(self, error: UpdateTareaError) -> &'static str {
         match error {
             UpdateTareaError::EmptyTitle => self.pick(
@@ -341,10 +421,9 @@ impl Strings {
                 "Due date must use YYYY-MM-DD format.",
                 "La fecha límite debe tener el formato AAAA-MM-DD.",
             ),
-            UpdateTareaError::NotFound => self.pick(
-                "That task no longer exists.",
-                "Esa tarea ya no existe.",
-            ),
+            UpdateTareaError::NotFound => {
+                self.pick("That task no longer exists.", "Esa tarea ya no existe.")
+            }
         }
     }
 
@@ -438,5 +517,11 @@ mod tests {
         assert_eq!(es.create_tarea(), "Crear tarea");
         assert_eq!(en.kanban_column(KanbanColumn::Todo), "To do");
         assert_eq!(es.kanban_column(KanbanColumn::Todo), "Pendiente");
+        assert_eq!(en.agenda_nav(), "Today / Agenda");
+        assert_eq!(es.agenda_nav(), "Hoy / Agenda");
+        assert_eq!(en.agenda_bucket(AgendaBucket::ThisWeek), "This week");
+        assert_eq!(es.agenda_bucket(AgendaBucket::ThisWeek), "Esta semana");
+        assert_eq!(en.agenda_scope(AgendaScope::Next7Days), "Next 7 days");
+        assert_eq!(es.agenda_scope(AgendaScope::Next7Days), "Próximos 7 días");
     }
 }

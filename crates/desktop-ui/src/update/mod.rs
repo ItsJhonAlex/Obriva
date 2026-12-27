@@ -1,3 +1,4 @@
+mod agenda;
 mod entorno;
 mod overlays;
 mod proyecto;
@@ -80,6 +81,16 @@ impl TaskflowApp {
             | Message::TaskEditorRemoveTag(_)
             | Message::SaveTaskEditor => self.handle_tarea_message(message),
             Message::CloseOverlays => self.handle_overlay_message(message),
+            Message::OpenAgenda
+            | Message::SetAgendaScope(_)
+            | Message::ToggleAgendaCompleted
+            | Message::ToggleAgendaGroup(_)
+            | Message::AgendaQuickTitleChanged(_)
+            | Message::SetAgendaQuickProject(_)
+            | Message::AgendaQuickAdd
+            | Message::ToggleAgendaTask(_)
+            | Message::RescheduleAgendaTask(_, _)
+            | Message::OpenAgendaProject(_) => self.handle_agenda_message(message),
             Message::LookTick => self.reload_look_if_changed(),
             Message::WindowReady => crate::app::apply_material(&self.look),
         }

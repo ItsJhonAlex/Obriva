@@ -68,6 +68,7 @@ pub struct TaskPanel<'a> {
     pub task_editor: Option<&'a TaskEditor>,
     pub editor_title_input_id: &'static str,
     pub editor_tag_input_id: &'static str,
+    pub agenda: super::agenda::AgendaPanel<'a>,
 }
 
 impl<'a> TaskPanel<'a> {

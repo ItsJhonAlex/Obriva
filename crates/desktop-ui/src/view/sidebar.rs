@@ -14,7 +14,14 @@ pub(super) fn sidebar_panel<'a>(
     sidebar: &'a Sidebar,
     entornos: EntornoPanel<'a>,
     proyectos: ProjectPanel<'a>,
+    tareas: super::panels::TaskPanel<'a>,
 ) -> Element<'a, Message> {
+    let agenda_open = tareas.agenda.state.is_open();
+    let agenda_badge = tareas
+        .agenda
+        .workspace
+        .agenda_counts(tareas.agenda.today)
+        .attention();
     let size = sidebar.visible_size();
     let (width, height) = if sidebar.position.is_vertical_bar() {
         (Length::Fixed(size), Fill)
@@ -23,9 +30,9 @@ pub(super) fn sidebar_panel<'a>(
     };
 
     let content: Element<'_, Message> = if sidebar.expanded {
-        expanded_sidebar(sidebar, entornos, proyectos)
+        expanded_sidebar(sidebar, entornos, proyectos, agenda_open, agenda_badge)
     } else {
-        collapsed_sidebar(sidebar, entornos)
+        collapsed_sidebar(sidebar, entornos, agenda_open, agenda_badge)
     };
 
     let panel = container(content)
@@ -47,13 +54,16 @@ pub(super) fn expanded_sidebar<'a>(
     sidebar: &'a Sidebar,
     entornos: EntornoPanel<'a>,
     proyectos: ProjectPanel<'a>,
+    agenda_open: bool,
+    agenda_badge: usize,
 ) -> Element<'a, Message> {
     let switcher = entorno_switcher(entornos, true);
     let body = column![
         text(strings().app_name())
             .size(scaled(18.0))
             .color(text_color()),
-        project_section(proyectos),
+        agenda_entry(agenda_open, agenda_badge, true),
+        project_section(proyectos, agenda_open),
     ]
     .spacing(10)
     .width(Fill)
@@ -78,6 +88,8 @@ pub(super) fn expanded_sidebar<'a>(
 pub(super) fn collapsed_sidebar<'a>(
     sidebar: &Sidebar,
     entornos: EntornoPanel<'a>,
+    agenda_open: bool,
+    agenda_badge: usize,
 ) -> Element<'a, Message> {
     let name = entornos.current_name();
     let initial = name
@@ -87,22 +99,90 @@ pub(super) fn collapsed_sidebar<'a>(
         .to_uppercase()
         .to_string();
     let avatar = entorno_avatar(initial);
+    let agenda = agenda_entry(agenda_open, agenda_badge, false);
 
     if sidebar.position.is_vertical_bar() {
-        container(avatar)
+        container(column![agenda, avatar].spacing(6).align_x(iced::Center))
             .width(Fill)
             .height(Fill)
             .align_x(iced::Center)
             .padding([8, 0])
             .into()
     } else {
-        container(avatar)
+        container(row![agenda, avatar].spacing(6).align_y(iced::Center))
             .width(Fill)
             .height(Fill)
             .align_y(iced::Center)
             .padding([0, 8])
             .into()
     }
+}
+
+/// "Today / Agenda" entry shown at the top of the sidebar, with a badge for
+/// open overdue + due-today tasks.
+pub(super) fn agenda_entry(
+    agenda_open: bool,
+    agenda_badge: usize,
+    expanded: bool,
+) -> Element<'static, Message> {
+    let label: Element<'static, Message> = if expanded {
+        let mut content = row![
+            text("☀").size(scaled(13.0)).color(accent_color()),
+            text(strings().agenda_nav())
+                .size(scaled(13.0))
+                .color(text_color()),
+            space().width(Fill),
+        ]
+        .spacing(8)
+        .align_y(iced::Center)
+        .width(Fill);
+        if agenda_badge > 0 {
+            content = content.push(agenda_badge_chip(agenda_badge));
+        }
+        content.into()
+    } else {
+        let icon = text("☀").size(scaled(13.0)).color(accent_color());
+        if agenda_badge > 0 {
+            column![icon, agenda_badge_chip(agenda_badge)]
+                .spacing(2)
+                .align_x(iced::Center)
+                .into()
+        } else {
+            icon.into()
+        }
+    };
+
+    button(label)
+        .width(if expanded { Fill } else { Length::Shrink })
+        .padding(if expanded { [6, 8] } else { [4, 6] })
+        .on_press(Message::OpenAgenda)
+        .style(move |_, status| {
+            menu_button_style(
+                if agenda_open {
+                    selected_bg()
+                } else {
+                    Color::TRANSPARENT
+                },
+                status,
+            )
+        })
+        .into()
+}
+
+fn agenda_badge_chip(count: usize) -> Element<'static, Message> {
+    let tint = danger();
+    container(text(count.to_string()).size(scaled(10.5)).color(tint))
+        .padding([1, 6])
+        .style(move |_| container::Style {
+            background: Some(tinted_bg(tint).into()),
+            border: Border {
+                color: tint,
+                width: 1.0,
+                radius: 9.0.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
 }
 
 pub(super) fn footer_divider(vertical: bool) -> Element<'static, Message> {
@@ -171,7 +251,10 @@ pub(super) fn entorno_avatar(initial: String) -> Element<'static, Message> {
         .into()
 }
 
-pub(super) fn project_section<'a>(proyectos: ProjectPanel<'a>) -> Element<'a, Message> {
+pub(super) fn project_section<'a>(
+    proyectos: ProjectPanel<'a>,
+    agenda_open: bool,
+) -> Element<'a, Message> {
     let items = proyectos.of_selected_entorno();
     let list: Element<'_, Message> = if proyectos.selected_entorno.is_none() {
         text(strings().select_or_create_entorno())
@@ -186,7 +269,7 @@ pub(super) fn project_section<'a>(proyectos: ProjectPanel<'a>) -> Element<'a, Me
     } else {
         let mut column = column([]).spacing(2).width(Fill);
         for proyecto in items {
-            column = column.push(project_item(proyecto, proyectos));
+            column = column.push(project_item(proyecto, proyectos, agenda_open));
             if proyectos.editing == Some(proyecto.id())
                 && let Some(error) = proyectos.edit_error
             {
@@ -233,8 +316,9 @@ pub(super) fn project_header<'a>(proyectos: ProjectPanel<'a>) -> Element<'a, Mes
 pub(super) fn project_item<'a>(
     proyecto: &'a Proyecto,
     proyectos: ProjectPanel<'a>,
+    agenda_open: bool,
 ) -> Element<'a, Message> {
-    let is_selected = proyectos.selected == Some(proyecto.id());
+    let is_selected = !agenda_open && proyectos.selected == Some(proyecto.id());
 
     if proyectos.editing == Some(proyecto.id()) {
         return mouse_area(

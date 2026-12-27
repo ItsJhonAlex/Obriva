@@ -41,6 +41,10 @@ impl TaskflowApp {
                 }
                 if self.workspace.entorno(id).is_some() {
                     self.selected_entorno = Some(id);
+                    if self.agenda.is_open() {
+                        self.task_filter.clear();
+                    }
+                    self.agenda.close();
                     self.sync_selected_proyecto();
                     self.cancel_proyecto_create();
                     self.cancel_proyecto_edit();

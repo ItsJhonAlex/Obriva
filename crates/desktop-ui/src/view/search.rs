@@ -7,12 +7,23 @@ use crate::message::Message;
 use crate::theme::*;
 
 pub(super) fn search_filter_bar<'a>(tareas: TaskPanel<'a>) -> Element<'a, Message> {
-    let filter = tareas.filter;
+    filter_bar(
+        tareas.filter,
+        tareas.search_input_id,
+        tareas.available_tags(),
+    )
+}
+
+pub(super) fn filter_bar<'a>(
+    filter: &'a taskflow_core::TaskFilter,
+    search_input_id: &'static str,
+    tags: Vec<String>,
+) -> Element<'a, Message> {
     let active = filter.is_active();
 
     let mut search_row = row![
         text_input(strings().search_placeholder(), &filter.query)
-            .id(tareas.search_input_id)
+            .id(search_input_id)
             .on_input(Message::SearchQueryChanged)
             .padding([6, 10])
             .size(scaled(13.0))
@@ -24,10 +35,14 @@ pub(super) fn search_filter_bar<'a>(tareas: TaskPanel<'a>) -> Element<'a, Messag
 
     if active {
         search_row = search_row.push(
-            button(text(strings().clear_filters()).size(scaled(12.0)).color(text_color()))
-                .padding([6, 10])
-                .on_press(Message::ClearTaskFilters)
-                .style(|_, status| menu_button_style(menu_bg(), status)),
+            button(
+                text(strings().clear_filters())
+                    .size(scaled(12.0))
+                    .color(text_color()),
+            )
+            .padding([6, 10])
+            .on_press(Message::ClearTaskFilters)
+            .style(|_, status| menu_button_style(menu_bg(), status)),
         );
     }
 
@@ -89,7 +104,6 @@ pub(super) fn search_filter_bar<'a>(tareas: TaskPanel<'a>) -> Element<'a, Messag
     .spacing(6)
     .width(Fill);
 
-    let tags = tareas.available_tags();
     if !tags.is_empty() {
         let mut tag_pills: Vec<Element<'a, Message>> = Vec::new();
         for tag in tags {
@@ -102,7 +116,9 @@ pub(super) fn search_filter_bar<'a>(tareas: TaskPanel<'a>) -> Element<'a, Messag
                 button(text(format!("#{tag}")).size(scaled(11.5)))
                     .padding([3, 8])
                     .on_press(Message::SetFilterTag(next_tag))
-                    .style(move |_, status| pill_button_style(selected, Some(accent_color()), status))
+                    .style(move |_, status| {
+                        pill_button_style(selected, Some(accent_color()), status)
+                    })
                     .into(),
             );
         }
@@ -158,11 +174,7 @@ pub(super) fn task_badges<'a>(tarea: &'a Tarea, today: &'a str) -> Option<Elemen
     }
 }
 
-fn badge_chip<'a>(
-    label: String,
-    fg: Color,
-    bg: Option<Color>,
-) -> Element<'a, Message> {
+fn badge_chip<'a>(label: String, fg: Color, bg: Option<Color>) -> Element<'a, Message> {
     let border_color = bg.map(|_| fg).unwrap_or_else(menu_border);
     let background = bg.unwrap_or_else(menu_bg);
     container(text(label).size(scaled(11.0)).color(fg))

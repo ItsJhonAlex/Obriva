@@ -6,6 +6,7 @@ pub enum Shortcut {
     SetSidebarPosition(SidebarPosition),
     CloseMenu,
     FocusSearch,
+    OpenAgenda,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +15,7 @@ pub enum ShortcutKey {
     KeyB,
     KeyF,
     KeyK,
+    KeyT,
     ArrowLeft,
     ArrowRight,
     ArrowUp,
@@ -47,6 +49,11 @@ pub fn from_key_press(
             ShortcutKey::KeyF | ShortcutKey::KeyK => return Some(Shortcut::FocusSearch),
             _ => {}
         }
+    }
+
+    // Ctrl+Shift+T opens the Today / Agenda view.
+    if modifiers.control && modifiers.shift && !modifiers.alt && key == ShortcutKey::KeyT {
+        return Some(Shortcut::OpenAgenda);
     }
 
     if modifiers.control && modifiers.alt {
@@ -118,6 +125,26 @@ mod tests {
             press(ShortcutKey::ArrowDown, modifiers),
             Some(Shortcut::SetSidebarPosition(SidebarPosition::Bottom))
         );
+    }
+
+    #[test]
+    fn ctrl_shift_t_opens_the_agenda() {
+        let ctrl_shift = ShortcutModifiers {
+            control: true,
+            shift: true,
+            alt: false,
+        };
+        assert_eq!(
+            press(ShortcutKey::KeyT, ctrl_shift),
+            Some(Shortcut::OpenAgenda)
+        );
+        assert_eq!(press(ShortcutKey::KeyT, ShortcutModifiers::default()), None);
+        let ctrl = ShortcutModifiers {
+            control: true,
+            ..ShortcutModifiers::default()
+        };
+        assert_eq!(press(ShortcutKey::KeyT, ctrl), None);
+        assert_eq!(press(ShortcutKey::KeyK, ctrl_shift), None);
     }
 
     #[test]

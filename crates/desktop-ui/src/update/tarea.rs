@@ -9,7 +9,8 @@ use crate::message::Message;
 
 impl TaskflowApp {
     fn open_task_editor(&mut self, id: TareaId) -> Task<Message> {
-        if !self.tarea_belongs_to_selected_proyecto(id) {
+        let in_agenda = self.agenda.is_open() && self.workspace.tarea(id).is_some();
+        if !in_agenda && !self.tarea_belongs_to_selected_proyecto(id) {
             return Task::none();
         }
         let Some(tarea) = self.workspace.tarea(id) else {
@@ -239,11 +240,8 @@ impl TaskflowApp {
                     match self.workspace.update_tarea(editor.id, details) {
                         Ok(()) => self.task_editor = None,
                         Err(error) => {
-                            editor.error = Some(
-                                crate::theme::strings()
-                                    .update_tarea_error(error)
-                                    .to_owned(),
-                            );
+                            editor.error =
+                                Some(crate::theme::strings().update_tarea_error(error).to_owned());
                         }
                     }
                 }
@@ -286,7 +284,9 @@ impl TaskflowApp {
                 self.tarea_item_menu = None;
             }
             Message::FocusSearch => {
-                if self.selected_proyecto.is_some() && self.task_editor.is_none() {
+                if (self.selected_proyecto.is_some() || self.agenda.is_open())
+                    && self.task_editor.is_none()
+                {
                     self.menu = None;
                     self.entorno_menu_open = false;
                     self.entorno_item_menu = None;
@@ -315,5 +315,4 @@ impl TaskflowApp {
 
         Task::none()
     }
-
 }

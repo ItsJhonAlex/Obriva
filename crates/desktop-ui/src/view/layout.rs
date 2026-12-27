@@ -27,7 +27,7 @@ pub fn main_layout<'a>(
     menus: OverlayMenus,
     persist_error: Option<&'a str>,
 ) -> Element<'a, Message> {
-    let sidebar_panel = sidebar_panel(sidebar, entornos, proyectos);
+    let sidebar_panel = sidebar_panel(sidebar, entornos, proyectos, tareas);
     let content = content_panel(entornos, proyectos, tareas, persist_error);
 
     let body: Element<'_, Message> = if sidebar.position.is_vertical_bar() {
@@ -201,6 +201,7 @@ pub(super) fn content_panel<'a>(
     let proyecto = proyectos.selected_proyecto();
 
     let body: Element<'_, Message> = match (entorno, proyecto) {
+        _ if tareas.agenda.state.is_open() => super::agenda::agenda_view(tareas.agenda),
         (_, Some(proyecto)) => checklist::task_board(proyecto.name(), tareas),
         (Some(entorno), None) if proyectos.of_selected_entorno().is_empty() => column![
             text(entorno.name()).size(scaled(22.0)).color(text_color()),
