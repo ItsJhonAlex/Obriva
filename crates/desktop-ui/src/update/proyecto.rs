@@ -56,6 +56,9 @@ impl TaskflowApp {
                 if let Some(proyecto) = self.workspace.proyecto(id)
                     && self.selected_entorno == Some(proyecto.entorno_id())
                 {
+                    if self.selected_proyecto != Some(id) {
+                        self.task_filter.clear();
+                    }
                     self.selected_proyecto = Some(id);
                     self.cancel_proyecto_create();
                     self.cancel_proyecto_edit();

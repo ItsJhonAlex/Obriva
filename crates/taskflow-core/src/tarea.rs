@@ -1,4 +1,90 @@
+use crate::date::{DueStatus, classify_due_date};
 use crate::proyecto::ProyectoId;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Priority {
+    #[default]
+    None = 0,
+    Low = 1,
+    Medium = 2,
+    High = 3,
+    Urgent = 4,
+}
+
+impl Priority {
+    pub const ALL: [Self; 5] = [
+        Self::None,
+        Self::Low,
+        Self::Medium,
+        Self::High,
+        Self::Urgent,
+    ];
+
+    pub fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::Low,
+            2 => Self::Medium,
+            3 => Self::High,
+            4 => Self::Urgent,
+            _ => Self::None,
+        }
+    }
+
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Urgent => "urgent",
+        }
+    }
+
+    pub fn from_key(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "low" => Self::Low,
+            "medium" => Self::Medium,
+            "high" => Self::High,
+            "urgent" => Self::Urgent,
+            _ => Self::None,
+        }
+    }
+}
+
+pub fn normalize_tags<I, S>(tags: I) -> Vec<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut normalized = Vec::new();
+    for raw in tags {
+        let cleaned = raw.as_ref().trim().trim_start_matches('#').trim();
+        if cleaned.is_empty() {
+            continue;
+        }
+        let lower = cleaned.to_lowercase();
+        if !normalized
+            .iter()
+            .any(|existing: &String| existing.to_lowercase() == lower)
+        {
+            normalized.push(cleaned.to_owned());
+        }
+    }
+    normalized
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TareaDetails {
+    pub title: String,
+    pub priority: Priority,
+    pub due_date: Option<String>,
+    pub notes: String,
+    pub tags: Vec<String>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TaskBoard {
@@ -78,6 +164,10 @@ pub struct Tarea {
     board: TaskBoard,
     done: bool,
     column: KanbanColumn,
+    priority: Priority,
+    due_date: Option<String>,
+    notes: String,
+    tags: Vec<String>,
 }
 
 impl Tarea {
@@ -109,6 +199,33 @@ impl Tarea {
         done: bool,
         column: KanbanColumn,
     ) -> Self {
+        Self::restore_rich(
+            id,
+            proyecto_id,
+            title,
+            board,
+            done,
+            column,
+            Priority::None,
+            None,
+            String::new(),
+            Vec::new(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_rich(
+        id: TareaId,
+        proyecto_id: ProyectoId,
+        title: String,
+        board: TaskBoard,
+        done: bool,
+        column: KanbanColumn,
+        priority: Priority,
+        due_date: Option<String>,
+        notes: String,
+        tags: Vec<String>,
+    ) -> Self {
         Self {
             id,
             proyecto_id,
@@ -116,6 +233,10 @@ impl Tarea {
             board,
             done,
             column,
+            priority,
+            due_date,
+            notes,
+            tags: normalize_tags(tags),
         }
     }
 
@@ -146,8 +267,43 @@ impl Tarea {
         }
     }
 
+    pub fn priority(&self) -> Priority {
+        self.priority
+    }
+
+    pub fn due_date(&self) -> Option<&str> {
+        self.due_date.as_deref()
+    }
+
+    pub fn notes(&self) -> &str {
+        &self.notes
+    }
+
+    pub fn tags(&self) -> &[String] {
+        &self.tags
+    }
+
+    pub fn due_status(&self, today: &str) -> DueStatus {
+        classify_due_date(self.due_date.as_deref(), today)
+    }
+
     pub(crate) fn rename(&mut self, title: String) {
         self.title = title;
+    }
+
+    pub(crate) fn update_details(
+        &mut self,
+        title: String,
+        priority: Priority,
+        due_date: Option<String>,
+        notes: String,
+        tags: Vec<String>,
+    ) {
+        self.title = title;
+        self.priority = priority;
+        self.due_date = due_date;
+        self.notes = notes;
+        self.tags = tags;
     }
 
     pub(crate) fn toggle(&mut self) {
@@ -171,6 +327,23 @@ impl CreateTareaError {
         match self {
             Self::EmptyTitle => "El título de la tarea no puede estar vacío.",
             Self::ProyectoNotFound => "Ese proyecto ya no existe.",
+            Self::NotFound => "Esa tarea ya no existe.",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateTareaError {
+    EmptyTitle,
+    InvalidDueDate,
+    NotFound,
+}
+
+impl UpdateTareaError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::EmptyTitle => "El título de la tarea no puede estar vacío.",
+            Self::InvalidDueDate => "La fecha límite debe tener el formato AAAA-MM-DD.",
             Self::NotFound => "Esa tarea ya no existe.",
         }
     }

@@ -32,6 +32,8 @@ fn shortcut_key(key: &Key, physical_key: Physical) -> ShortcutKey {
 
     match code {
         Code::KeyB => ShortcutKey::KeyB,
+        Code::KeyF => ShortcutKey::KeyF,
+        Code::KeyK => ShortcutKey::KeyK,
         Code::ArrowLeft => ShortcutKey::ArrowLeft,
         Code::ArrowRight => ShortcutKey::ArrowRight,
         Code::ArrowUp => ShortcutKey::ArrowUp,

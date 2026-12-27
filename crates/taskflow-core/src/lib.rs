@@ -1,13 +1,20 @@
+mod date;
 mod entorno;
+mod filter;
 mod proyecto;
 mod tarea;
 mod workspace;
 
+pub use date::{
+    DueStatus, add_days, classify_due_date, format_iso_date, is_valid_iso_date, parse_iso_date,
+    today_iso,
+};
 pub use entorno::{CreateEntornoError, DeleteEntornoError, Entorno, EntornoId};
+pub use filter::{DueFilter, TaskFilter, collect_tags};
 pub use proyecto::{CreateProyectoError, DeleteProyectoError, Proyecto, ProyectoId};
 pub use tarea::{
-    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Tarea, TareaId, TaskBoard,
-    ToggleTareaError,
+    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Priority, Tarea,
+    TareaDetails, TareaId, TaskBoard, ToggleTareaError, UpdateTareaError, normalize_tags,
 };
 pub use workspace::Workspace;
 
@@ -734,5 +741,100 @@ mod tests {
             workspace.proyecto(proyecto).unwrap().board(),
             TaskBoard::Kanban
         );
+    }
+}
+#[cfg(test)]
+mod rich_task_tests {
+    use super::*;
+
+    #[test]
+    fn updates_rich_task_fields_and_normalizes_tags() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Trabajo").unwrap();
+        let p = ws.create_proyecto(e, "Obriva").unwrap();
+        let t = ws.create_tarea(p, "Initial").unwrap();
+
+        ws.update_tarea(
+            t,
+            TareaDetails {
+                title: "  Ship v0.2.0  ".into(),
+                priority: Priority::High,
+                due_date: Some(" 2026-12-31 ".into()),
+                notes: "  Verify clippy and SQLite migration  ".into(),
+                tags: vec![
+                    " #Rust ".into(),
+                    "rust".into(),
+                    "".into(),
+                    "UI".into(),
+                    "ui".into(),
+                ],
+            },
+        )
+        .expect("valid rich update should succeed");
+
+        let tarea = ws.tarea(t).unwrap();
+        assert_eq!(tarea.title(), "Ship v0.2.0");
+        assert_eq!(tarea.priority(), Priority::High);
+        assert_eq!(tarea.due_date(), Some("2026-12-31"));
+        assert_eq!(tarea.notes(), "Verify clippy and SQLite migration");
+        assert_eq!(tarea.tags(), &["Rust", "UI"]);
+    }
+
+    #[test]
+    fn rejects_invalid_due_date_and_blank_title() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Casa").unwrap();
+        let t = ws.create_tarea(p, "Pagar luz").unwrap();
+
+        let err = ws
+            .update_tarea(
+                t,
+                TareaDetails {
+                    title: "Pagar luz".into(),
+                    priority: Priority::Medium,
+                    due_date: Some("2026-02-30".into()),
+                    notes: String::new(),
+                    tags: vec![],
+                },
+            )
+            .expect_err("invalid ISO date must fail");
+        assert_eq!(err, UpdateTareaError::InvalidDueDate);
+
+        let err = ws
+            .update_tarea(
+                t,
+                TareaDetails {
+                    title: "   ".into(),
+                    priority: Priority::None,
+                    due_date: None,
+                    notes: String::new(),
+                    tags: vec![],
+                },
+            )
+            .expect_err("blank title must fail");
+        assert_eq!(err, UpdateTareaError::EmptyTitle);
+    }
+
+    #[test]
+    fn clears_due_date_when_blank() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Casa").unwrap();
+        let t = ws.create_tarea(p, "Tarea").unwrap();
+
+        ws.update_tarea(
+            t,
+            TareaDetails {
+                title: "Tarea".into(),
+                priority: Priority::Low,
+                due_date: Some("   ".into()),
+                notes: String::new(),
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        assert_eq!(ws.tarea(t).unwrap().due_date(), None);
     }
 }

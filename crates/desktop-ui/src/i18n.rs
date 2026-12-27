@@ -1,4 +1,7 @@
-use taskflow_core::{CreateEntornoError, CreateProyectoError, CreateTareaError, KanbanColumn};
+use taskflow_core::{
+    CreateEntornoError, CreateProyectoError, CreateTareaError, DueFilter, DueStatus, KanbanColumn,
+    Priority, UpdateTareaError,
+};
 use taskflow_ui::sidebar::SidebarPosition;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,6 +233,118 @@ impl Strings {
             (Language::Es, KanbanColumn::Todo) => "Mover a Pendiente",
             (Language::Es, KanbanColumn::Doing) => "Mover a En curso",
             (Language::Es, KanbanColumn::Done) => "Mover a Hecho",
+        }
+    }
+
+    pub fn search_placeholder(self) -> &'static str {
+        self.pick("Search tasks... (Ctrl+K)", "Buscar tareas... (Ctrl+K)")
+    }
+
+    pub fn clear_filters(self) -> &'static str {
+        self.pick("Clear", "Limpiar")
+    }
+
+    pub fn all(self) -> &'static str {
+        self.pick("All", "Todas")
+    }
+
+    pub fn no_matching_tasks(self) -> &'static str {
+        self.pick(
+            "No tasks match the current search or filters.",
+            "Ninguna tarea coincide con la búsqueda o filtros actuales.",
+        )
+    }
+
+    pub fn edit_task(self) -> &'static str {
+        self.pick("Edit task", "Editar tarea")
+    }
+
+    pub fn save(self) -> &'static str {
+        self.pick("Save", "Guardar")
+    }
+
+    pub fn priority_label(self) -> &'static str {
+        self.pick("Priority", "Prioridad")
+    }
+
+    pub fn priority(self, priority: Priority) -> &'static str {
+        match priority {
+            Priority::None => self.pick("None", "Ninguna"),
+            Priority::Low => self.pick("Low", "Baja"),
+            Priority::Medium => self.pick("Medium", "Media"),
+            Priority::High => self.pick("High", "Alta"),
+            Priority::Urgent => self.pick("Urgent", "Urgente"),
+        }
+    }
+
+    pub fn due_date_label(self) -> &'static str {
+        self.pick("Due date", "Fecha límite")
+    }
+
+    pub fn due_date_placeholder(self) -> &'static str {
+        self.pick("YYYY-MM-DD", "AAAA-MM-DD")
+    }
+
+    pub fn today(self) -> &'static str {
+        self.pick("Today", "Hoy")
+    }
+
+    pub fn tomorrow(self) -> &'static str {
+        self.pick("Tomorrow", "Mañana")
+    }
+
+    pub fn due_filter(self, filter: DueFilter) -> &'static str {
+        match filter {
+            DueFilter::All => self.pick("Any date", "Cualquier fecha"),
+            DueFilter::Overdue => self.pick("Overdue", "Vencidas"),
+            DueFilter::Today => self.pick("Today", "Hoy"),
+            DueFilter::Upcoming => self.pick("Upcoming", "Próximas"),
+            DueFilter::HasDueDate => self.pick("With date", "Con fecha"),
+        }
+    }
+
+    pub fn due_status_short(self, status: DueStatus) -> &'static str {
+        match status {
+            DueStatus::Overdue => self.pick("Overdue", "Vencida"),
+            DueStatus::Today => self.pick("Today", "Hoy"),
+            DueStatus::Upcoming | DueStatus::None => "",
+        }
+    }
+
+    pub fn tags_label(self) -> &'static str {
+        self.pick("Tags", "Etiquetas")
+    }
+
+    pub fn tag_placeholder(self) -> &'static str {
+        self.pick("Add tag and press Enter", "Agregar etiqueta y presionar Enter")
+    }
+
+    pub fn notes_label(self) -> &'static str {
+        self.pick("Notes", "Notas")
+    }
+
+    pub fn notes_placeholder(self) -> &'static str {
+        self.pick("Add notes or details...", "Agrega notas o detalles...")
+    }
+
+    pub fn has_notes_badge(self) -> &'static str {
+        self.pick("Notes", "Notas")
+    }
+
+    pub fn update_tarea_error(self, error: UpdateTareaError) -> &'static str {
+        match error {
+            UpdateTareaError::EmptyTitle => self.pick(
+                "Task title cannot be empty.",
+                "El título de la tarea no puede estar vacío.",
+            ),
+            UpdateTareaError::InvalidDueDate => self.pick(
+                "Due date must use YYYY-MM-DD format.",
+                "La fecha límite debe tener el formato AAAA-MM-DD.",
+            ),
+            UpdateTareaError::NotFound => self.pick(
+                "That task no longer exists.",
+                "Esa tarea ya no existe.",
+            ),
         }
     }
 

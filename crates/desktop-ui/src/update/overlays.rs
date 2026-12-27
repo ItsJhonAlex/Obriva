@@ -11,6 +11,8 @@ impl TaskflowApp {
 
         if self.confirming_delete_entorno.is_some() {
             self.confirming_delete_entorno = None;
+        } else if self.task_editor.is_some() {
+            self.task_editor = None;
         } else if self.tarea_item_menu.is_some() {
             self.tarea_item_menu = None;
         } else if self.editing_tarea.is_some() {
@@ -27,6 +29,10 @@ impl TaskflowApp {
             self.cancel_entorno_edit();
         } else if self.creating_proyecto {
             self.cancel_proyecto_create();
+        } else if self.menu.is_some() || self.entorno_menu_open || self.kanban_drag.dragged().is_some() {
+            self.close_overlays();
+        } else if self.task_filter.is_active() {
+            self.task_filter.clear();
         } else {
             self.close_overlays();
         }
@@ -56,6 +62,7 @@ impl TaskflowApp {
         });
         if !belongs {
             self.selected_proyecto = None;
+            self.task_filter.clear();
             self.close_tarea_overlays();
         }
     }
@@ -89,6 +96,7 @@ impl TaskflowApp {
 
     pub(crate) fn close_tarea_overlays(&mut self) {
         self.tarea_item_menu = None;
+        self.task_editor = None;
         self.cancel_tarea_create();
         self.cancel_tarea_edit();
     }

@@ -1,8 +1,9 @@
 use crate::entorno::{CreateEntornoError, DeleteEntornoError, Entorno, EntornoId};
 use crate::proyecto::{CreateProyectoError, DeleteProyectoError, Proyecto, ProyectoId};
+use crate::date::is_valid_iso_date;
 use crate::tarea::{
-    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Tarea, TareaId, TaskBoard,
-    ToggleTareaError,
+    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Tarea, TareaDetails,
+    TareaId, TaskBoard, ToggleTareaError, UpdateTareaError, normalize_tags,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -266,6 +267,32 @@ impl Workspace {
         self.tareas
             .push(Tarea::kanban(id, proyecto_id, title.to_owned(), column));
         Ok(id)
+    }
+
+    pub fn update_tarea(
+        &mut self,
+        id: TareaId,
+        details: TareaDetails,
+    ) -> Result<(), UpdateTareaError> {
+        let title = details.title.trim();
+        if title.is_empty() {
+            return Err(UpdateTareaError::EmptyTitle);
+        }
+
+        let due_date = match details.due_date.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(value) if is_valid_iso_date(value) => Some(value.to_owned()),
+            Some(_) => return Err(UpdateTareaError::InvalidDueDate),
+        };
+
+        let Some(tarea) = self.tareas.iter_mut().find(|tarea| tarea.id() == id) else {
+            return Err(UpdateTareaError::NotFound);
+        };
+
+        let notes = details.notes.trim().to_owned();
+        let tags = normalize_tags(details.tags);
+        tarea.update_details(title.to_owned(), details.priority, due_date, notes, tags);
+        Ok(())
     }
 
     pub fn rename_tarea(

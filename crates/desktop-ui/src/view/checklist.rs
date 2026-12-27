@@ -8,6 +8,7 @@ use taskflow_core::{Tarea, TaskBoard};
 use super::dialogs::create_tarea_form;
 use super::kanban::kanban_board;
 use super::panels::TaskPanel;
+use super::search::{search_filter_bar, task_badges};
 use crate::message::Message;
 use crate::theme::*;
 
@@ -56,32 +57,40 @@ pub(super) fn checklist_board<'a>(
     proyecto_name: &'a str,
     tareas: TaskPanel<'a>,
 ) -> Element<'a, Message> {
-    let items = tareas.of_selected_proyecto();
-    let list: Element<'_, Message> = if items.is_empty() {
+    let all_items = tareas.of_selected_proyecto();
+    let items = tareas.filtered_of_selected_proyecto();
+
+    let list: Element<'_, Message> = if all_items.is_empty() {
         text(strings().empty_proyecto_tareas())
             .size(scaled(14.0))
             .color(muted())
             .into()
+    } else if items.is_empty() {
+        text(strings().no_matching_tasks())
+            .size(scaled(14.0))
+            .color(muted())
+            .into()
     } else {
-        let mut column = column([]).spacing(4).width(Fill);
+        let mut list_col = column([]).spacing(4).width(Fill);
         for tarea in items {
-            column = column.push(task_item(tarea, tareas));
+            list_col = list_col.push(task_item(tarea, tareas));
             if tareas.editing == Some(tarea.id())
                 && let Some(error) = tareas.edit_error
             {
-                column = column.push(text(error).size(scaled(12.0)).color(danger()));
+                list_col = list_col.push(text(error).size(scaled(12.0)).color(danger()));
             }
         }
-        column.into()
+        list_col.into()
     };
 
     let mut board = column![
         text(proyecto_name).size(scaled(22.0)).color(text_color()),
         board_tabs(tareas.board),
+        search_filter_bar(tareas),
         task_header(),
         scrollable(list).height(Fill).width(Fill),
     ]
-    .spacing(12)
+    .spacing(10)
     .width(Fill)
     .height(Fill);
 
@@ -134,20 +143,35 @@ pub(super) fn task_item<'a>(tarea: &'a Tarea, tareas: TaskPanel<'a>) -> Element<
         .into();
     }
 
+    let id = tarea.id();
     let title_color = if tarea.done() { muted() } else { text_color() };
+
+    let mut content_col = column![
+        rich_text![
+            span::<(), iced::Font>(tarea.title())
+                .strikethrough(tarea.done())
+                .color(title_color)
+        ]
+        .size(scaled(14.0))
+    ]
+    .spacing(4)
+    .width(Fill);
+
+    if let Some(badges) = task_badges(tarea, tareas.today) {
+        content_col = content_col.push(badges);
+    }
+
+    let edit_button = button(text(strings().edit()).size(scaled(11.5)).color(muted()))
+        .padding([3, 7])
+        .on_press(Message::OpenTaskEditor(id))
+        .style(|_, status| menu_button_style(Color::TRANSPARENT, status));
+
     mouse_area(
         container(
             row![
-                checkbox(tarea.done()).on_toggle({
-                    let id = tarea.id();
-                    move |_| Message::ToggleTarea(id)
-                }),
-                rich_text![
-                    span::<(), iced::Font>(tarea.title())
-                        .strikethrough(tarea.done())
-                        .color(title_color)
-                ]
-                .size(scaled(14.0)),
+                checkbox(tarea.done()).on_toggle(move |_| Message::ToggleTarea(id)),
+                content_col,
+                edit_button,
             ]
             .spacing(10)
             .align_y(iced::Center),
@@ -164,6 +188,6 @@ pub(super) fn task_item<'a>(tarea: &'a Tarea, tareas: TaskPanel<'a>) -> Element<
             ..container::Style::default()
         }),
     )
-    .on_right_press(Message::OpenTareaItemMenu(tarea.id()))
+    .on_right_press(Message::OpenTareaItemMenu(id))
     .into()
 }

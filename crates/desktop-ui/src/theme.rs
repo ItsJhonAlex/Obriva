@@ -3,7 +3,9 @@ use std::cell::RefCell;
 use iced::widget::{button, container};
 use iced::{Background, Border, Color, Element};
 
-use crate::look::{Look, Palette};
+use taskflow_core::{DueStatus, Priority};
+
+use crate::look::{Look, LookTheme, Palette};
 use crate::message::Message;
 
 thread_local! {
@@ -130,4 +132,110 @@ pub fn menu_button_style(background: Color, status: button::Status) -> button::S
 
 pub fn strings() -> crate::i18n::Strings {
     crate::i18n::Strings::new(current().language)
+}
+pub fn accent_color() -> Color {
+    palette().accent
+}
+
+pub fn accent_text() -> Color {
+    palette().accent_text
+}
+
+pub fn priority_color(priority: Priority) -> Color {
+    let light = current().theme == LookTheme::Light;
+    match priority {
+        Priority::None => muted(),
+        Priority::Low => {
+            if light {
+                Color::from_rgb8(0x2B, 0x6C, 0xB0)
+            } else {
+                Color::from_rgb8(0x63, 0xB3, 0xED)
+            }
+        }
+        Priority::Medium => {
+            if light {
+                Color::from_rgb8(0xB7, 0x79, 0x1F)
+            } else {
+                Color::from_rgb8(0xF6, 0xAD, 0x55)
+            }
+        }
+        Priority::High => {
+            if light {
+                Color::from_rgb8(0xC0, 0x56, 0x21)
+            } else {
+                Color::from_rgb8(0xFB, 0x92, 0x3C)
+            }
+        }
+        Priority::Urgent => danger(),
+    }
+}
+
+pub fn due_color(status: DueStatus) -> Color {
+    match status {
+        DueStatus::Overdue => danger(),
+        DueStatus::Today => accent_color(),
+        DueStatus::Upcoming | DueStatus::None => muted(),
+    }
+}
+
+pub fn tinted_bg(tint: Color) -> Color {
+    let alpha = if current().theme == LookTheme::Light {
+        0.13
+    } else {
+        0.20
+    };
+    blend_over(menu_bg(), Color { a: alpha, ..tint })
+}
+
+pub fn primary_button_style(status: button::Status) -> button::Style {
+    let accent = accent_color();
+    let bg = match status {
+        button::Status::Hovered | button::Status::Pressed => {
+            blend_over(accent, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.12 })
+        }
+        _ => accent,
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color: accent_text(),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 6.0.into(),
+        },
+        shadow: iced::Shadow::default(),
+        snap: true,
+    }
+}
+
+pub fn pill_button_style(selected: bool, tint: Option<Color>, status: button::Status) -> button::Style {
+    let base = if selected {
+        tint.map(tinted_bg).unwrap_or_else(selected_bg)
+    } else {
+        Color::TRANSPARENT
+    };
+    let background = match status {
+        button::Status::Hovered | button::Status::Pressed => menu_hover(),
+        _ => base,
+    };
+    let border_color = if selected {
+        tint.unwrap_or_else(accent_color)
+    } else {
+        menu_border()
+    };
+    button::Style {
+        background: Some(Background::Color(background)),
+        text_color: if selected {
+            tint.unwrap_or_else(text_color)
+        } else {
+            muted()
+        },
+        border: Border {
+            color: border_color,
+            width: 1.0,
+            radius: 12.0.into(),
+        },
+        shadow: iced::Shadow::default(),
+        snap: true,
+    }
 }

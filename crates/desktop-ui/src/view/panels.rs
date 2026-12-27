@@ -1,7 +1,10 @@
 use iced::Point;
 use taskflow_core::{
-    Entorno, EntornoId, KanbanColumn, Proyecto, ProyectoId, Tarea, TareaId, TaskBoard,
+    Entorno, EntornoId, KanbanColumn, Proyecto, ProyectoId, Tarea, TareaId, TaskBoard, TaskFilter,
+    collect_tags,
 };
+
+use crate::app::TaskEditor;
 
 #[derive(Clone, Copy)]
 pub struct EntornoPanel<'a> {
@@ -59,6 +62,12 @@ pub struct TaskPanel<'a> {
     pub dragging: Option<TareaId>,
     pub hover_column: Option<KanbanColumn>,
     pub cursor: Point,
+    pub filter: &'a TaskFilter,
+    pub search_input_id: &'static str,
+    pub today: &'a str,
+    pub task_editor: Option<&'a TaskEditor>,
+    pub editor_title_input_id: &'static str,
+    pub editor_tag_input_id: &'static str,
 }
 
 impl<'a> TaskPanel<'a> {
@@ -71,6 +80,18 @@ impl<'a> TaskPanel<'a> {
             .iter()
             .filter(|tarea| tarea.proyecto_id() == proyecto_id && tarea.board() == self.board)
             .collect()
+    }
+
+    pub fn filtered_of_selected_proyecto(self) -> Vec<&'a Tarea> {
+        self.of_selected_proyecto()
+            .into_iter()
+            .filter(|tarea| self.filter.matches(tarea, self.today))
+            .collect()
+    }
+
+    pub fn available_tags(self) -> Vec<String> {
+        let all = self.of_selected_proyecto();
+        collect_tags(&all)
     }
 }
 

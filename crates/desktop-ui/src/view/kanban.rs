@@ -5,6 +5,7 @@ use taskflow_core::{KanbanColumn, Tarea, TareaId};
 use super::checklist::{board_tabs, task_item};
 use super::dialogs::create_tarea_form;
 use super::panels::TaskPanel;
+use super::search::{search_filter_bar, task_badges};
 use crate::message::Message;
 use crate::theme::*;
 
@@ -38,21 +39,34 @@ pub(super) fn kanban_board<'a>(
     proyecto_name: &'a str,
     tareas: TaskPanel<'a>,
 ) -> Element<'a, Message> {
-    let items = tareas.of_selected_proyecto();
+    let all_items = tareas.of_selected_proyecto();
+    let items = tareas.filtered_of_selected_proyecto();
+    let no_matches = !all_items.is_empty() && items.is_empty() && tareas.filter.is_active();
+
     let mut columns = row([]).spacing(10).width(Fill).height(Fill);
     for column in KanbanColumn::ALL {
         columns = columns.push(kanban_column(column, &items, tareas));
     }
 
-    column![
+    let mut board = column![
         text(proyecto_name).size(scaled(22.0)).color(text_color()),
         board_tabs(tareas.board),
-        columns,
+        search_filter_bar(tareas),
     ]
-    .spacing(12)
+    .spacing(10)
     .width(Fill)
-    .height(Fill)
-    .into()
+    .height(Fill);
+
+    if no_matches {
+        board = board.push(
+            text(strings().no_matching_tasks())
+                .size(scaled(13.0))
+                .color(muted()),
+        );
+    }
+
+    board = board.push(columns);
+    board.into()
 }
 
 pub(super) fn kanban_column<'a>(
@@ -138,27 +152,44 @@ pub(super) fn kanban_card<'a>(tarea: &'a Tarea, tareas: TaskPanel<'a>) -> Elemen
         return task_item(tarea, tareas);
     }
 
-    let dragging = tareas.dragging == Some(tarea.id());
+    let id = tarea.id();
+    let dragging = tareas.dragging == Some(id);
+
+    let title_row = row![
+        text(tarea.title())
+            .size(scaled(13.0))
+            .color(if dragging { muted() } else { text_color() })
+            .width(Fill),
+        button(text("···").size(scaled(11.0)).color(muted()))
+            .padding([1, 5])
+            .on_press(Message::OpenTaskEditor(id))
+            .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+    ]
+    .spacing(4)
+    .align_y(iced::Center)
+    .width(Fill);
+
+    let mut card_body = column![title_row].spacing(6).width(Fill);
+    if let Some(badges) = task_badges(tarea, tareas.today) {
+        card_body = card_body.push(badges);
+    }
+
     mouse_area(
-        container(text(tarea.title()).size(scaled(13.0)).color(if dragging {
-            muted()
-        } else {
-            text_color()
-        }))
-        .width(Fill)
-        .padding([8, 10])
-        .style(move |_| container::Style {
-            background: Some(if dragging { menu_hover() } else { content_bg() }.into()),
-            border: Border {
-                color: menu_border(),
-                width: 1.0,
-                radius: 6.0.into(),
-            },
-            ..container::Style::default()
-        }),
+        container(card_body)
+            .width(Fill)
+            .padding([8, 10])
+            .style(move |_| container::Style {
+                background: Some(if dragging { menu_hover() } else { content_bg() }.into()),
+                border: Border {
+                    color: menu_border(),
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..container::Style::default()
+            }),
     )
-    .on_press(Message::StartKanbanDrag(tarea.id()))
-    .on_right_press(Message::OpenTareaItemMenu(tarea.id()))
+    .on_press(Message::StartKanbanDrag(id))
+    .on_right_press(Message::OpenTareaItemMenu(id))
     .interaction(if dragging {
         mouse::Interaction::Grabbing
     } else {

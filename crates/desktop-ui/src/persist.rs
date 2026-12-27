@@ -82,6 +82,30 @@ mod tests {
     }
 
     #[test]
+    fn writes_when_rich_task_fields_change() {
+        let mut workspace = Workspace::new();
+        let e = workspace.create_entorno("Personal").unwrap();
+        let p = workspace.create_proyecto(e, "Obriva").unwrap();
+        let t = workspace.create_tarea(p, "Task").unwrap();
+        let last = snapshot(&workspace, Some(e), Some(p), &Sidebar::default());
+
+        workspace
+            .update_tarea(
+                t,
+                taskflow_core::TareaDetails {
+                    title: "Task".into(),
+                    priority: taskflow_core::Priority::High,
+                    due_date: Some("2026-12-31".into()),
+                    notes: "Important".into(),
+                    tags: vec!["work".into()],
+                },
+            )
+            .unwrap();
+        let current = snapshot(&workspace, Some(e), Some(p), &Sidebar::default());
+        assert!(should_write(false, &current, &last));
+    }
+
+    #[test]
     fn writes_when_workspace_data_changes() {
         let last = empty_snapshot();
         let mut workspace = Workspace::new();

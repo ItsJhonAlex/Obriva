@@ -59,7 +59,26 @@ impl TaskflowApp {
             | Message::DeleteTarea
             | Message::StartKanbanDrag(_)
             | Message::HoverKanbanColumn(_)
-            | Message::LeaveKanbanColumn(_) => self.handle_tarea_message(message),
+            | Message::LeaveKanbanColumn(_)
+            | Message::FocusSearch
+            | Message::SearchQueryChanged(_)
+            | Message::SetFilterPriority(_)
+            | Message::SetFilterDue(_)
+            | Message::SetFilterTag(_)
+            | Message::ClearTaskFilters
+            | Message::OpenTaskEditor(_)
+            | Message::CloseTaskEditor
+            | Message::TaskEditorTitleChanged(_)
+            | Message::TaskEditorPriorityChanged(_)
+            | Message::TaskEditorDueDateChanged(_)
+            | Message::TaskEditorSetDueToday
+            | Message::TaskEditorSetDueTomorrow
+            | Message::TaskEditorClearDue
+            | Message::TaskEditorNotesAction(_)
+            | Message::TaskEditorTagInputChanged(_)
+            | Message::TaskEditorAddTag
+            | Message::TaskEditorRemoveTag(_)
+            | Message::SaveTaskEditor => self.handle_tarea_message(message),
             Message::CloseOverlays => self.handle_overlay_message(message),
             Message::LookTick => self.reload_look_if_changed(),
             Message::WindowReady => crate::app::apply_material(&self.look),

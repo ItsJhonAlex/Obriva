@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension};
 use taskflow_core::{
-    Entorno, EntornoId, KanbanColumn, Proyecto, ProyectoId, Tarea, TareaId, TaskBoard, Workspace,
+    Entorno, EntornoId, KanbanColumn, Priority, Proyecto, ProyectoId, Tarea, TareaId, TaskBoard,
+    Workspace,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -160,7 +161,8 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
     let mut tareas = Vec::new();
     {
         let mut statement = connection.prepare(
-            "SELECT id, proyecto_id, title, done, board, kanban_column FROM tareas ORDER BY id",
+            "SELECT id, proyecto_id, title, done, board, kanban_column, priority, due_date, notes, tags
+             FROM tareas ORDER BY id",
         )?;
         let rows = statement.query_map([], |row| {
             let board = TaskBoard::from_key(&row.get::<_, String>(4)?);
@@ -169,13 +171,22 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
                 .as_deref()
                 .map(KanbanColumn::from_key)
                 .unwrap_or(KanbanColumn::Todo);
-            Ok(Tarea::restore(
+            let priority = Priority::from_u8(row.get::<_, i64>(6)?.clamp(0, 255) as u8);
+            let due_date: Option<String> = row.get(7)?;
+            let notes: String = row.get(8)?;
+            let tags_json: String = row.get(9)?;
+            let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+            Ok(Tarea::restore_rich(
                 TareaId::new(row.get::<_, i64>(0)? as u64),
                 ProyectoId::new(row.get::<_, i64>(1)? as u64),
                 row.get(2)?,
                 board,
                 row.get::<_, i64>(3)? != 0,
                 column,
+                priority,
+                due_date,
+                notes,
+                tags,
             ))
         })?;
         for row in rows {
@@ -243,10 +254,12 @@ fn write_app(
     }
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO tareas (id, proyecto_id, title, done, board, kanban_column)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO tareas (
+                id, proyecto_id, title, done, board, kanban_column, priority, due_date, notes, tags
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         )?;
         for tarea in workspace.tareas() {
+            let tags_json = serde_json::to_string(tarea.tags()).unwrap_or_else(|_| "[]".to_owned());
             insert.execute((
                 tarea.id().get() as i64,
                 tarea.proyecto_id().get() as i64,
@@ -254,6 +267,10 @@ fn write_app(
                 i64::from(tarea.done()),
                 tarea.board().as_key(),
                 tarea.column().map(KanbanColumn::as_key),
+                i64::from(tarea.priority().as_u8()),
+                tarea.due_date(),
+                tarea.notes(),
+                tags_json,
             ))?;
         }
     }
@@ -279,7 +296,7 @@ fn write_app(
     transaction.commit()
 }
 
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 
 fn schema_version(connection: &Connection) -> rusqlite::Result<i32> {
     connection.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -307,7 +324,11 @@ fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
             title TEXT NOT NULL,
             done INTEGER NOT NULL,
             board TEXT NOT NULL DEFAULT 'checklist',
-            kanban_column TEXT
+            kanban_column TEXT,
+            priority INTEGER NOT NULL DEFAULT 0,
+            due_date TEXT,
+            notes TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '[]'
          );
          CREATE TABLE IF NOT EXISTS app_state (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -331,6 +352,15 @@ fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
         "TEXT NOT NULL DEFAULT 'checklist'",
     )?;
     ensure_column(connection, "tareas", "kanban_column", "TEXT")?;
+    ensure_column(
+        connection,
+        "tareas",
+        "priority",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(connection, "tareas", "due_date", "TEXT")?;
+    ensure_column(connection, "tareas", "notes", "TEXT NOT NULL DEFAULT ''")?;
+    ensure_column(connection, "tareas", "tags", "TEXT NOT NULL DEFAULT '[]'")?;
     connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
 }
@@ -589,5 +619,110 @@ mod tests {
         assert!(loaded.workspace.entornos().is_empty());
 
         let _ = std::fs::remove_file(&path);
+    }
+}
+#[cfg(test)]
+mod rich_migration_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use taskflow_core::TareaDetails;
+
+    fn temp_db(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("obriva_{name}_{nanos}.db"))
+    }
+
+    #[test]
+    fn round_trips_rich_task_fields() {
+        let path = temp_db("rich_roundtrip");
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Obriva").unwrap();
+        let t = ws.create_tarea(p, "Ship v0.2").unwrap();
+        ws.update_tarea(
+            t,
+            TareaDetails {
+                title: "Ship v0.2".into(),
+                priority: Priority::Urgent,
+                due_date: Some("2026-12-31".into()),
+                notes: "Line 1\nLine 2 with \"quotes\"".into(),
+                tags: vec!["Rust".into(), "release-0.2".into()],
+            },
+        )
+        .unwrap();
+
+        save(&path, &ws, &UiPrefs::default()).expect("save should succeed");
+        let loaded = load(&path).expect("load should succeed");
+        let tarea = loaded.workspace.tarea(t).expect("task should exist");
+
+        assert_eq!(tarea.title(), "Ship v0.2");
+        assert_eq!(tarea.priority(), Priority::Urgent);
+        assert_eq!(tarea.due_date(), Some("2026-12-31"));
+        assert_eq!(tarea.notes(), "Line 1\nLine 2 with \"quotes\"");
+        assert_eq!(tarea.tags(), &["Rust", "release-0.2"]);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn migrates_v1_database_without_losing_existing_tasks() {
+        let path = temp_db("v1_migration");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE entornos (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+                 CREATE TABLE proyectos (
+                    id INTEGER PRIMARY KEY,
+                    entorno_id INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    board TEXT NOT NULL DEFAULT 'checklist'
+                 );
+                 CREATE TABLE tareas (
+                    id INTEGER PRIMARY KEY,
+                    proyecto_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    done INTEGER NOT NULL,
+                    board TEXT NOT NULL DEFAULT 'checklist',
+                    kanban_column TEXT
+                 );
+                 CREATE TABLE app_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    selected_entorno INTEGER,
+                    selected_proyecto INTEGER,
+                    sidebar_position TEXT NOT NULL,
+                    sidebar_expanded INTEGER NOT NULL,
+                    sidebar_size REAL NOT NULL
+                 );
+                 INSERT INTO entornos (id, name) VALUES (1, 'Trabajo');
+                 INSERT INTO proyectos (id, entorno_id, name, board) VALUES (1, 1, 'Legacy', 'kanban');
+                 INSERT INTO tareas (id, proyecto_id, title, done, board, kanban_column)
+                    VALUES (1, 1, 'Existing task', 0, 'kanban', 'doing');
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        }
+
+        let loaded = load(&path).expect("v1 db should migrate cleanly");
+        let tarea = loaded
+            .workspace
+            .tarea(TareaId::new(1))
+            .expect("existing task should be preserved");
+        assert_eq!(tarea.title(), "Existing task");
+        assert_eq!(tarea.column(), Some(KanbanColumn::Doing));
+        assert_eq!(tarea.priority(), Priority::None);
+        assert_eq!(tarea.due_date(), None);
+        assert_eq!(tarea.notes(), "");
+        assert!(tarea.tags().is_empty());
+
+        let conn = Connection::open(&path).unwrap();
+        let version: i32 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+
+        let _ = fs::remove_file(&path);
     }
 }

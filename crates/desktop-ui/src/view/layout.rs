@@ -4,7 +4,9 @@ use taskflow_ui::menu::ContextMenu;
 use taskflow_ui::sidebar::{DIVIDER_THICKNESS, Sidebar, SidebarPosition};
 
 use super::checklist;
-use super::dialogs::{confirm_delete_backdrop, confirm_delete_dialog};
+use super::dialogs::{
+    confirm_delete_backdrop, confirm_delete_dialog, task_editor_backdrop, task_editor_dialog,
+};
 use super::kanban::kanban_drag_ghost;
 use super::menus::{
     entorno_item_menu, entorno_menu, entorno_menu_backdrop, lado_submenu, menu_backdrop,
@@ -70,6 +72,19 @@ pub fn main_layout<'a>(
             shell,
             confirm_delete_backdrop(),
             confirm_delete_dialog(name, proyecto_count)
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into()
+    } else if let Some(editor) = tareas.task_editor {
+        stack![
+            shell,
+            task_editor_backdrop(),
+            task_editor_dialog(
+                editor,
+                tareas.editor_title_input_id,
+                tareas.editor_tag_input_id,
+            )
         ]
         .width(Fill)
         .height(Fill)

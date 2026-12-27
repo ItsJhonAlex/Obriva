@@ -1,4 +1,5 @@
-use taskflow_core::{EntornoId, KanbanColumn, ProyectoId, TareaId, TaskBoard};
+use iced::widget::text_editor;
+use taskflow_core::{DueFilter, EntornoId, KanbanColumn, Priority, ProyectoId, TareaId, TaskBoard};
 use taskflow_ui::sidebar::SidebarPosition;
 
 #[derive(Debug, Clone)]
@@ -52,6 +53,25 @@ pub enum Message {
     SaveTareaRename,
     MoveKanbanTarea(KanbanColumn),
     DeleteTarea,
+    FocusSearch,
+    SearchQueryChanged(String),
+    SetFilterPriority(Option<Priority>),
+    SetFilterDue(DueFilter),
+    SetFilterTag(Option<String>),
+    ClearTaskFilters,
+    OpenTaskEditor(TareaId),
+    CloseTaskEditor,
+    TaskEditorTitleChanged(String),
+    TaskEditorPriorityChanged(Priority),
+    TaskEditorDueDateChanged(String),
+    TaskEditorSetDueToday,
+    TaskEditorSetDueTomorrow,
+    TaskEditorClearDue,
+    TaskEditorNotesAction(text_editor::Action),
+    TaskEditorTagInputChanged(String),
+    TaskEditorAddTag,
+    TaskEditorRemoveTag(String),
+    SaveTaskEditor,
     LookTick,
     WindowReady,
 }

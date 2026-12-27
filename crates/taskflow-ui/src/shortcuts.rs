@@ -5,12 +5,15 @@ pub enum Shortcut {
     ToggleSidebar,
     SetSidebarPosition(SidebarPosition),
     CloseMenu,
+    FocusSearch,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShortcutKey {
     Escape,
     KeyB,
+    KeyF,
+    KeyK,
     ArrowLeft,
     ArrowRight,
     ArrowUp,
@@ -38,8 +41,12 @@ pub fn from_key_press(
         return Some(Shortcut::CloseMenu);
     }
 
-    if modifiers.control && !modifiers.alt && !modifiers.shift && key == ShortcutKey::KeyB {
-        return Some(Shortcut::ToggleSidebar);
+    if modifiers.control && !modifiers.alt && !modifiers.shift {
+        match key {
+            ShortcutKey::KeyB => return Some(Shortcut::ToggleSidebar),
+            ShortcutKey::KeyF | ShortcutKey::KeyK => return Some(Shortcut::FocusSearch),
+            _ => {}
+        }
     }
 
     if modifiers.control && modifiers.alt {
@@ -75,6 +82,16 @@ mod tests {
             ),
             Some(Shortcut::ToggleSidebar)
         );
+    }
+
+    #[test]
+    fn ctrl_k_and_ctrl_f_focus_search() {
+        let ctrl = ShortcutModifiers {
+            control: true,
+            ..ShortcutModifiers::default()
+        };
+        assert_eq!(press(ShortcutKey::KeyK, ctrl), Some(Shortcut::FocusSearch));
+        assert_eq!(press(ShortcutKey::KeyF, ctrl), Some(Shortcut::FocusSearch));
     }
 
     #[test]
