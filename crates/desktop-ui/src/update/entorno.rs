@@ -10,9 +10,20 @@ impl TaskflowApp {
                 self.entorno_name_draft = name;
                 self.entorno_error = None;
             }
+            Message::EntornoColorChanged(color) => {
+                self.entorno_color_draft = color;
+            }
+            Message::EntornoIconChanged(icon) => {
+                self.entorno_icon_draft = icon;
+            }
             Message::CreateEntorno => match self.workspace.create_entorno(&self.entorno_name_draft)
             {
                 Ok(id) => {
+                    let _ = self.workspace.set_entorno_appearance(
+                        id,
+                        self.entorno_color_draft,
+                        self.entorno_icon_draft.clone(),
+                    );
                     self.selected_entorno = Some(id);
                     self.selected_proyecto = None;
                     self.cancel_proyecto_create();
@@ -20,6 +31,8 @@ impl TaskflowApp {
                     self.proyecto_item_menu = None;
                     self.close_tarea_overlays();
                     self.entorno_name_draft.clear();
+                    self.entorno_color_draft = taskflow_core::AccentColor::Default;
+                    self.entorno_icon_draft = None;
                     self.entorno_error = None;
                     self.creating_entorno = false;
                     self.entorno_menu_open = false;
@@ -45,6 +58,7 @@ impl TaskflowApp {
                         self.task_filter.clear();
                     }
                     self.agenda.close();
+                    self.settings_open = false;
                     self.sync_selected_proyecto();
                     self.cancel_proyecto_create();
                     self.cancel_proyecto_edit();
@@ -100,11 +114,13 @@ impl TaskflowApp {
                 {
                     self.editing_entorno = Some(menu.id);
                     self.entorno_rename_draft = entorno.name().to_owned();
+                    self.entorno_edit_color = entorno.color();
+                    self.entorno_edit_icon = entorno.icon().map(str::to_owned);
                     self.entorno_rename_error = None;
                     self.creating_entorno = false;
                     self.entorno_error = None;
                     self.entorno_item_menu = None;
-                    self.entorno_menu_open = true;
+                    self.entorno_menu_open = false;
                     return iced::widget::operation::focus(ENTORNO_RENAME_ID);
                 }
             }
@@ -112,13 +128,26 @@ impl TaskflowApp {
                 self.entorno_rename_draft = name;
                 self.entorno_rename_error = None;
             }
+            Message::EntornoEditColorChanged(color) => {
+                self.entorno_edit_color = color;
+            }
+            Message::EntornoEditIconChanged(icon) => {
+                self.entorno_edit_icon = icon;
+            }
             Message::SaveEntornoRename => {
                 if let Some(id) = self.editing_entorno {
                     match self
                         .workspace
                         .rename_entorno(id, &self.entorno_rename_draft)
                     {
-                        Ok(()) => self.cancel_entorno_edit(),
+                        Ok(()) => {
+                            let _ = self.workspace.set_entorno_appearance(
+                                id,
+                                self.entorno_edit_color,
+                                self.entorno_edit_icon.clone(),
+                            );
+                            self.cancel_entorno_edit();
+                        }
                         Err(error) => {
                             self.entorno_rename_error = Some(
                                 crate::theme::strings()
@@ -128,6 +157,9 @@ impl TaskflowApp {
                         }
                     }
                 }
+            }
+            Message::CancelEditEntorno => {
+                self.cancel_entorno_edit();
             }
             Message::DeleteEntorno => {
                 if let Some(menu) = self.entorno_item_menu

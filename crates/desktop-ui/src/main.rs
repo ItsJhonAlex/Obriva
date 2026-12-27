@@ -11,6 +11,7 @@ mod look;
 mod material;
 mod message;
 mod persist;
+mod settings;
 mod shortcuts;
 mod theme;
 mod update;

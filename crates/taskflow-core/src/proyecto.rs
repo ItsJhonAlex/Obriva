@@ -1,4 +1,5 @@
 use crate::entorno::EntornoId;
+use crate::style::{AccentColor, normalize_icon};
 use crate::tarea::TaskBoard;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -20,6 +21,8 @@ pub struct Proyecto {
     entorno_id: EntornoId,
     name: String,
     board: TaskBoard,
+    color: AccentColor,
+    icon: Option<String>,
 }
 
 impl Proyecto {
@@ -28,11 +31,24 @@ impl Proyecto {
     }
 
     pub fn restore(id: ProyectoId, entorno_id: EntornoId, name: String, board: TaskBoard) -> Self {
+        Self::restore_with_style(id, entorno_id, name, board, AccentColor::Default, None)
+    }
+
+    pub fn restore_with_style(
+        id: ProyectoId,
+        entorno_id: EntornoId,
+        name: String,
+        board: TaskBoard,
+        color: AccentColor,
+        icon: Option<String>,
+    ) -> Self {
         Self {
             id,
             entorno_id,
             name,
             board,
+            color,
+            icon: normalize_icon(icon.as_deref()),
         }
     }
 
@@ -52,12 +68,25 @@ impl Proyecto {
         self.board
     }
 
+    pub fn color(&self) -> AccentColor {
+        self.color
+    }
+
+    pub fn icon(&self) -> Option<&str> {
+        self.icon.as_deref()
+    }
+
     pub(crate) fn rename(&mut self, name: String) {
         self.name = name;
     }
 
     pub(crate) fn set_board(&mut self, board: TaskBoard) {
         self.board = board;
+    }
+
+    pub(crate) fn set_appearance(&mut self, color: AccentColor, icon: Option<String>) {
+        self.color = color;
+        self.icon = normalize_icon(icon.as_deref());
     }
 }
 

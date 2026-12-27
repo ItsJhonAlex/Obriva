@@ -1,5 +1,6 @@
 use crate::date::{add_days, is_valid_iso_date};
 use crate::proyecto::ProyectoId;
+use crate::style::AccentColor;
 use crate::tarea::{KanbanColumn, Tarea, TaskBoard};
 use crate::workspace::Workspace;
 
@@ -96,8 +97,9 @@ pub fn agenda_bucket(due_date: Option<&str>, today: &str) -> AgendaBucket {
     AgendaBucket::Later
 }
 
-/// Whether a task counts as completed: checked checklist items and Kanban
-/// cards in the Done column.
+/// Whether a task counts as completed using its standalone fields: checked
+/// checklist items and Kanban cards in a Done column.
+/// Prefer `Workspace::is_tarea_completed` when custom columns may be present.
 pub fn tarea_is_completed(tarea: &Tarea) -> bool {
     match tarea.board() {
         TaskBoard::Checklist => tarea.done(),
@@ -111,6 +113,8 @@ pub struct AgendaItem<'a> {
     pub tarea: &'a Tarea,
     pub project_id: ProyectoId,
     pub project_name: &'a str,
+    pub project_color: AccentColor,
+    pub project_icon: Option<&'a str>,
     pub bucket: AgendaBucket,
     pub completed: bool,
 }
@@ -147,6 +151,22 @@ fn compare_items(a: &AgendaItem<'_>, b: &AgendaItem<'_>) -> std::cmp::Ordering {
 }
 
 impl Workspace {
+    /// Whether a task counts as completed in this workspace, honoring custom
+    /// Kanban column `is_done` flags.
+    pub fn is_tarea_completed(&self, tarea: &Tarea) -> bool {
+        match tarea.board() {
+            TaskBoard::Checklist => tarea.done(),
+            TaskBoard::Kanban => {
+                if let Some(col_id) = tarea.column_id()
+                    && let Some(col) = self.kanban_column(col_id)
+                {
+                    return col.is_done();
+                }
+                tarea.column() == Some(KanbanColumn::Done)
+            }
+        }
+    }
+
     /// Every task that is visible in its project (tasks of the project's
     /// current board), with its agenda bucket.
     pub fn agenda_items(&self, today: &str) -> Vec<AgendaItem<'_>> {
@@ -157,8 +177,10 @@ impl Workspace {
                     tarea,
                     project_id: proyecto.id(),
                     project_name: proyecto.name(),
+                    project_color: proyecto.color(),
+                    project_icon: proyecto.icon(),
                     bucket: agenda_bucket(tarea.due_date(), today),
-                    completed: tarea_is_completed(tarea),
+                    completed: self.is_tarea_completed(tarea),
                 });
             }
         }

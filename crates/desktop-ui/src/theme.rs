@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use iced::widget::{button, container};
 use iced::{Background, Border, Color, Element};
 
-use taskflow_core::{DueStatus, Priority};
+use taskflow_core::{AccentColor, DueStatus, Priority};
 
 use crate::look::{Look, LookTheme, Palette};
 use crate::message::Message;
@@ -238,4 +238,35 @@ pub fn pill_button_style(selected: bool, tint: Option<Color>, status: button::St
         shadow: iced::Shadow::default(),
         snap: true,
     }
+}
+
+pub fn accent_swatch(color: AccentColor) -> Color {
+    match color {
+        AccentColor::Default => accent_color(),
+        AccentColor::Blue => Color::from_rgb8(0x3B, 0x82, 0xF6),
+        AccentColor::Indigo => Color::from_rgb8(0x63, 0x66, 0xF1),
+        AccentColor::Purple => Color::from_rgb8(0x93, 0x33, 0xEA),
+        AccentColor::Pink => Color::from_rgb8(0xEC, 0x48, 0x99),
+        AccentColor::Red => Color::from_rgb8(0xEF, 0x44, 0x44),
+        AccentColor::Orange => Color::from_rgb8(0xF9, 0x73, 0x16),
+        AccentColor::Amber => Color::from_rgb8(0xD9, 0x77, 0x06),
+        AccentColor::Green => Color::from_rgb8(0x16, 0xA3, 0x4A),
+        AccentColor::Teal => Color::from_rgb8(0x0D, 0x94, 0x88),
+    }
+}
+
+pub fn color_dot<'a>(color: Color, size: f32) -> Element<'a, Message> {
+    container(iced::widget::space())
+        .width(iced::Length::Fixed(size))
+        .height(iced::Length::Fixed(size))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(color)),
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: (size / 2.0).into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
 }

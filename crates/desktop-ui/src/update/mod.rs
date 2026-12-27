@@ -2,6 +2,7 @@ mod agenda;
 mod entorno;
 mod overlays;
 mod proyecto;
+mod settings;
 mod sidebar;
 mod tarea;
 
@@ -23,6 +24,8 @@ impl TaskflowApp {
             | Message::OpenLadoSubmenu
             | Message::CloseSidebarMenu => self.handle_sidebar_message(message),
             Message::EntornoNameChanged(_)
+            | Message::EntornoColorChanged(_)
+            | Message::EntornoIconChanged(_)
             | Message::CreateEntorno
             | Message::SelectEntorno(_)
             | Message::ToggleEntornoMenu
@@ -31,19 +34,28 @@ impl TaskflowApp {
             | Message::OpenEntornoItemMenu(_)
             | Message::StartEditEntorno
             | Message::EntornoRenameChanged(_)
+            | Message::EntornoEditColorChanged(_)
+            | Message::EntornoEditIconChanged(_)
             | Message::SaveEntornoRename
+            | Message::CancelEditEntorno
             | Message::DeleteEntorno
             | Message::ConfirmDeleteEntorno
             | Message::CancelDeleteEntorno => self.handle_entorno_message(message),
             Message::StartCreateProyecto
             | Message::ProyectoNameChanged(_)
+            | Message::ProyectoColorChanged(_)
+            | Message::ProyectoIconChanged(_)
             | Message::CreateProyecto
             | Message::SelectProyecto(_)
             | Message::OpenProyectoItemMenu(_)
             | Message::CloseProyectoItemMenu
             | Message::StartEditProyecto
+            | Message::StartEditActiveProyecto
             | Message::ProyectoRenameChanged(_)
+            | Message::ProyectoEditColorChanged(_)
+            | Message::ProyectoEditIconChanged(_)
             | Message::SaveProyectoRename
+            | Message::CancelEditProyecto
             | Message::DeleteProyecto => self.handle_proyecto_message(message),
             Message::SelectTaskBoard(_)
             | Message::StartCreateTarea
@@ -57,7 +69,22 @@ impl TaskflowApp {
             | Message::TareaRenameChanged(_)
             | Message::SaveTareaRename
             | Message::MoveKanbanTarea(_)
+            | Message::MoveKanbanTareaDirect(_, _)
             | Message::DeleteTarea
+            | Message::StartAddKanbanColumn
+            | Message::CancelAddKanbanColumn
+            | Message::NewKanbanColumnNameChanged(_)
+            | Message::ToggleNewKanbanColumnDone
+            | Message::CreateKanbanColumn
+            | Message::OpenKanbanColumnMenu(_)
+            | Message::CloseKanbanColumnMenu
+            | Message::StartRenameKanbanColumn
+            | Message::KanbanColumnRenameChanged(_)
+            | Message::SaveKanbanColumnRename
+            | Message::CancelRenameKanbanColumn
+            | Message::ToggleKanbanColumnDone(_)
+            | Message::MoveKanbanColumn(_, _)
+            | Message::DeleteKanbanColumn(_)
             | Message::StartKanbanDrag(_)
             | Message::HoverKanbanColumn(_)
             | Message::LeaveKanbanColumn(_)
@@ -91,6 +118,16 @@ impl TaskflowApp {
             | Message::ToggleAgendaTask(_)
             | Message::RescheduleAgendaTask(_, _)
             | Message::OpenAgendaProject(_) => self.handle_agenda_message(message),
+            Message::OpenSettings
+            | Message::SetLanguageSetting(_)
+            | Message::SetThemeSetting(_)
+            | Message::SetStartupView(_)
+            | Message::SetDefaultBoard(_)
+            | Message::SetDefaultPriority(_)
+            | Message::SetAgendaShowCompletedDefault(_)
+            | Message::OpenDataFolder
+            | Message::CreateJsonBackup
+            | Message::DismissSettingsNotice => self.handle_settings_message(message),
             Message::LookTick => self.reload_look_if_changed(),
             Message::WindowReady => crate::app::apply_material(&self.look),
         }

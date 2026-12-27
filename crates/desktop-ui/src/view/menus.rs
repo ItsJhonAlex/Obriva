@@ -1,8 +1,8 @@
 use iced::widget::{
-    button, column, container, mouse_area, pin, row, scrollable, space, text, text_input,
+    button, column, mouse_area, pin, row, scrollable, space, text,
 };
-use iced::{Border, Color, Element, Fill, Length};
-use taskflow_core::{Entorno, KanbanColumn};
+use iced::{Color, Element, Fill, Length};
+use taskflow_core::{Entorno, KanbanColumnDef, KanbanColumnId};
 use taskflow_ui::menu::{
     ContextMenu, ENTORNO_ITEM_HEIGHT, ENTORNO_ITEM_MENU_WIDTH, ENTORNO_MENU_WIDTH,
     KANBAN_ITEM_MENU_WIDTH, MENU_WIDTH, SUBMENU_WIDTH, capped_entorno_menu_height,
@@ -12,7 +12,7 @@ use taskflow_ui::sidebar::{Sidebar, SidebarPosition};
 
 use super::dialogs::create_entorno_form;
 use super::panels::EntornoPanel;
-use super::sidebar::entorno_avatar;
+use super::sidebar::{entorno_avatar, entorno_badge_label};
 use crate::message::Message;
 use crate::theme::*;
 
@@ -107,56 +107,13 @@ pub(super) fn entorno_menu_item<'a>(
     panel: EntornoPanel<'a>,
 ) -> Element<'a, Message> {
     let selected = panel.selected == Some(entorno.id());
-    let initial = entorno
-        .name()
-        .chars()
-        .next()
-        .unwrap_or('?')
-        .to_uppercase()
-        .to_string();
-
-    if panel.editing == Some(entorno.id()) {
-        return mouse_area(
-            container(
-                row![
-                    entorno_avatar(initial),
-                    text_input(strings().entorno_name(), panel.edit_draft)
-                        .id(panel.rename_input_id)
-                        .on_input(Message::EntornoRenameChanged)
-                        .on_submit(Message::SaveEntornoRename)
-                        .padding(6)
-                        .width(Fill),
-                ]
-                .spacing(8)
-                .align_y(iced::Center),
-            )
-            .width(Fill)
-            .padding([4, 6])
-            .style(move |_| container::Style {
-                background: Some(
-                    if selected {
-                        selected_bg()
-                    } else {
-                        menu_hover()
-                    }
-                    .into(),
-                ),
-                border: Border {
-                    color: Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: 6.0.into(),
-                },
-                ..container::Style::default()
-            }),
-        )
-        .on_right_press(Message::OpenEntornoItemMenu(entorno.id()))
-        .into();
-    }
+    let badge = entorno_badge_label(entorno.name(), entorno.icon());
+    let color = entorno.color();
 
     mouse_area(
         button(
             row![
-                entorno_avatar(initial),
+                entorno_avatar(badge, color),
                 text(entorno.name()).size(scaled(13.0)).color(text_color()),
                 space().width(Fill),
                 text(if selected { "✓" } else { "" })
@@ -192,23 +149,24 @@ pub(super) fn proyecto_context_menu(x: f32, y: f32) -> Element<'static, Message>
     item_context_menu(x, y, Message::StartEditProyecto, Message::DeleteProyecto)
 }
 
-pub(super) fn tarea_context_menu(
+pub(super) fn tarea_context_menu<'a>(
     x: f32,
     y: f32,
-    kanban_column: Option<KanbanColumn>,
-) -> Element<'static, Message> {
+    kanban_column: Option<KanbanColumnId>,
+    project_columns: &[&'a KanbanColumnDef],
+) -> Element<'a, Message> {
     let Some(current) = kanban_column else {
         return item_context_menu(x, y, Message::StartEditTarea, Message::DeleteTarea);
     };
 
     let mut actions =
         column![menu_action(strings().edit(), "", Message::StartEditTarea)].spacing(2);
-    for column in KanbanColumn::ALL {
-        if column != current {
-            actions = actions.push(menu_action(
-                strings().move_to_column(column),
+    for col in project_columns {
+        if col.id() != current {
+            actions = actions.push(menu_action_owned(
+                strings().move_to_column_name(col.name()),
                 "",
-                Message::MoveKanbanTarea(column),
+                Message::MoveKanbanTarea(col.id()),
             ));
         }
     }
@@ -223,6 +181,77 @@ pub(super) fn tarea_context_menu(
     );
 
     pin(menu_surface(actions, KANBAN_ITEM_MENU_WIDTH))
+        .x(x)
+        .y(y)
+        .into()
+}
+
+pub(super) fn kanban_column_menu_backdrop<'a>() -> Element<'a, Message> {
+    mouse_area(space().width(Fill).height(Fill))
+        .on_press(Message::CloseKanbanColumnMenu)
+        .on_right_press(Message::CloseKanbanColumnMenu)
+        .into()
+}
+
+pub(super) fn kanban_column_context_menu<'a>(
+    x: f32,
+    y: f32,
+    col_id: KanbanColumnId,
+    project_columns: &[&'a KanbanColumnDef],
+) -> Element<'a, Message> {
+    let Some(pos) = project_columns.iter().position(|c| c.id() == col_id) else {
+        return space().into();
+    };
+    let col = project_columns[pos];
+    let total = project_columns.len();
+
+    let mut actions = column![menu_action(
+        strings().rename_column(),
+        "",
+        Message::StartRenameKanbanColumn,
+    )]
+    .spacing(2);
+
+    if pos > 0 {
+        actions = actions.push(menu_action(
+            strings().move_column_left(),
+            "",
+            Message::MoveKanbanColumn(col_id, -1),
+        ));
+    }
+    if pos + 1 < total {
+        actions = actions.push(menu_action(
+            strings().move_column_right(),
+            "",
+            Message::MoveKanbanColumn(col_id, 1),
+        ));
+    }
+
+    let done_label = if col.is_done() {
+        strings().unmark_done_column()
+    } else {
+        strings().mark_done_column()
+    };
+    actions = actions.push(menu_action(
+        done_label,
+        if col.is_done() { "✓" } else { "" },
+        Message::ToggleKanbanColumnDone(col_id),
+    ));
+
+    if total > 1 {
+        actions = actions.push(
+            button(
+                row![text(strings().delete_column()).size(scaled(13.0)).color(danger())]
+                    .align_y(iced::Center),
+            )
+            .width(Fill)
+            .padding([7, 10])
+            .on_press(Message::DeleteKanbanColumn(col_id))
+            .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+        );
+    }
+
+    pin(menu_surface(actions, KANBAN_ITEM_MENU_WIDTH + 30.0))
         .x(x)
         .y(y)
         .into()

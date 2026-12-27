@@ -3,7 +3,7 @@ use iced::widget::{
     text_input,
 };
 use iced::{Border, Color, Element, Fill};
-use taskflow_core::{Tarea, TaskBoard};
+use taskflow_core::{Proyecto, Tarea, TaskBoard};
 
 use super::dialogs::create_tarea_form;
 use super::kanban::kanban_board;
@@ -12,13 +12,36 @@ use super::search::{search_filter_bar, task_badges};
 use crate::message::Message;
 use crate::theme::*;
 
+pub(super) fn project_title_header<'a>(proyecto: &'a Proyecto) -> Element<'a, Message> {
+    let mut header = row([]).spacing(8).align_y(iced::Center);
+    if !proyecto.color().is_default() {
+        header = header.push(color_dot(accent_swatch(proyecto.color()), 10.0));
+    }
+    if let Some(icon) = proyecto.icon() {
+        let icon_color = if proyecto.color().is_default() {
+            text_color()
+        } else {
+            accent_swatch(proyecto.color())
+        };
+        header = header.push(text(icon).size(scaled(19.0)).color(icon_color));
+    }
+    header = header.push(text(proyecto.name()).size(scaled(22.0)).color(text_color()));
+    header = header.push(
+        button(text("✎").size(scaled(13.0)).color(muted()))
+            .padding([3, 7])
+            .on_press(Message::StartEditActiveProyecto)
+            .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+    );
+    header.into()
+}
+
 pub(super) fn task_board<'a>(
-    proyecto_name: &'a str,
+    proyecto: &'a Proyecto,
     tareas: TaskPanel<'a>,
 ) -> Element<'a, Message> {
     match tareas.board {
-        TaskBoard::Checklist => checklist_board(proyecto_name, tareas),
-        TaskBoard::Kanban => kanban_board(proyecto_name, tareas),
+        TaskBoard::Checklist => checklist_board(proyecto, tareas),
+        TaskBoard::Kanban => kanban_board(proyecto, tareas),
     }
 }
 
@@ -54,7 +77,7 @@ pub(super) fn board_tab(
 }
 
 pub(super) fn checklist_board<'a>(
-    proyecto_name: &'a str,
+    proyecto: &'a Proyecto,
     tareas: TaskPanel<'a>,
 ) -> Element<'a, Message> {
     let all_items = tareas.of_selected_proyecto();
@@ -84,7 +107,7 @@ pub(super) fn checklist_board<'a>(
     };
 
     let mut board = column![
-        text(proyecto_name).size(scaled(22.0)).color(text_color()),
+        project_title_header(proyecto),
         board_tabs(tareas.board),
         search_filter_bar(tareas),
         task_header(),

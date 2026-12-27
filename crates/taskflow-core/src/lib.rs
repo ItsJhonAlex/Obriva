@@ -2,7 +2,9 @@ mod agenda;
 mod date;
 mod entorno;
 mod filter;
+mod kanban;
 mod proyecto;
+mod style;
 mod tarea;
 mod workspace;
 
@@ -16,7 +18,11 @@ pub use date::{
 };
 pub use entorno::{CreateEntornoError, DeleteEntornoError, Entorno, EntornoId};
 pub use filter::{DueFilter, TaskFilter, collect_tags};
+pub use kanban::{
+    DEFAULT_KANBAN_COLUMNS, KanbanColumnDef, KanbanColumnError, KanbanColumnId,
+};
 pub use proyecto::{CreateProyectoError, DeleteProyectoError, Proyecto, ProyectoId};
+pub use style::{AccentColor, PRESET_ICONS, normalize_icon};
 pub use tarea::{
     CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Priority, Tarea,
     TareaDetails, TareaId, TaskBoard, ToggleTareaError, UpdateTareaError, normalize_tags,
@@ -841,5 +847,141 @@ mod rich_task_tests {
         .unwrap();
 
         assert_eq!(ws.tarea(t).unwrap().due_date(), None);
+    }
+
+    #[test]
+    fn updates_entorno_and_proyecto_color_and_icon() {
+        let mut workspace = Workspace::new();
+        let e = workspace.create_entorno("Personal").unwrap();
+        let p = workspace.create_proyecto(e, "Obriva").unwrap();
+
+        assert_eq!(workspace.entorno(e).unwrap().color(), AccentColor::Default);
+        assert_eq!(workspace.entorno(e).unwrap().icon(), None);
+
+        workspace
+            .set_entorno_appearance(e, AccentColor::Purple, Some("  ★  ".into()))
+            .unwrap();
+        workspace
+            .set_proyecto_appearance(p, AccentColor::Teal, Some("  ⚡  ".into()))
+            .unwrap();
+
+        assert_eq!(workspace.entorno(e).unwrap().color(), AccentColor::Purple);
+        assert_eq!(workspace.entorno(e).unwrap().icon(), Some("★"));
+        assert_eq!(workspace.proyecto(p).unwrap().color(), AccentColor::Teal);
+        assert_eq!(workspace.proyecto(p).unwrap().icon(), Some("⚡"));
+
+        // Blank icon clears it
+        workspace
+            .set_proyecto_appearance(p, AccentColor::Amber, Some("   ".into()))
+            .unwrap();
+        assert_eq!(workspace.proyecto(p).unwrap().icon(), None);
+    }
+
+    #[test]
+    fn seeds_three_default_kanban_columns_for_new_project() {
+        let mut workspace = Workspace::new();
+        let e = workspace.create_entorno("Work").unwrap();
+        let p = workspace.create_proyecto(e, "App").unwrap();
+
+        let cols = workspace.kanban_columns_of(p);
+        assert_eq!(cols.len(), 3);
+        assert_eq!(cols[0].name(), "To do");
+        assert!(!cols[0].is_done());
+        assert_eq!(cols[1].name(), "Doing");
+        assert!(!cols[1].is_done());
+        assert_eq!(cols[2].name(), "Done");
+        assert!(cols[2].is_done());
+    }
+
+    #[test]
+    fn supports_custom_kanban_column_crud_reordering_and_safe_delete() {
+        let mut workspace = Workspace::new();
+        let e = workspace.create_entorno("Work").unwrap();
+        let p = workspace.create_proyecto(e, "App").unwrap();
+        workspace.set_proyecto_board(p, TaskBoard::Kanban).unwrap();
+
+        let review = workspace.add_kanban_column(p, "Review", false).unwrap();
+        assert_eq!(workspace.kanban_columns_of(p).len(), 4);
+
+        // Duplicate name rejected
+        assert_eq!(
+            workspace.add_kanban_column(p, "review", false),
+            Err(KanbanColumnError::DuplicateName)
+        );
+
+        // Move Review left (before Done)
+        workspace.move_kanban_column(review, -1).unwrap();
+        let names: Vec<&str> = workspace
+            .kanban_columns_of(p)
+            .into_iter()
+            .map(KanbanColumnDef::name)
+            .collect();
+        assert_eq!(names, vec!["To do", "Doing", "Review", "Done"]);
+
+        // Create card in Review, then rename Review
+        let card = workspace
+            .create_kanban_tarea_in_column(p, "PR #42", review)
+            .unwrap();
+        assert_eq!(workspace.tarea(card).unwrap().column_id(), Some(review));
+        workspace.rename_kanban_column(review, "QA").unwrap();
+        assert_eq!(workspace.kanban_column(review).unwrap().name(), "QA");
+
+        // Deleting QA migrates the card to the previous column (Doing)
+        let doing_id = workspace.kanban_columns_of(p)[1].id();
+        workspace.delete_kanban_column(review).unwrap();
+        assert_eq!(workspace.kanban_columns_of(p).len(), 3);
+        assert_eq!(workspace.tarea(card).unwrap().column_id(), Some(doing_id));
+
+        // Cannot delete the last remaining column
+        let c2 = workspace.kanban_columns_of(p)[2].id();
+        let c1 = workspace.kanban_columns_of(p)[1].id();
+        let c0 = workspace.kanban_columns_of(p)[0].id();
+        workspace.delete_kanban_column(c2).unwrap();
+        workspace.delete_kanban_column(c1).unwrap();
+        assert_eq!(
+            workspace.delete_kanban_column(c0),
+            Err(KanbanColumnError::LastColumn)
+        );
+    }
+
+    #[test]
+    fn agenda_completion_respects_custom_is_done_kanban_column() {
+        let mut workspace = Workspace::new();
+        let e = workspace.create_entorno("Work").unwrap();
+        let p = workspace.create_proyecto(e, "Ship").unwrap();
+        workspace.set_proyecto_board(p, TaskBoard::Kanban).unwrap();
+
+        let shipped = workspace.add_kanban_column(p, "Shipped", true).unwrap();
+        let todo = workspace.kanban_columns_of(p)[0].id();
+        let card = workspace
+            .create_kanban_tarea_in_column(p, "Release v0.2", todo)
+            .unwrap();
+        workspace
+            .update_tarea(
+                card,
+                TareaDetails {
+                    title: "Release v0.2".into(),
+                    priority: Priority::High,
+                    due_date: Some("2026-12-27".into()),
+                    notes: String::new(),
+                    tags: Vec::new(),
+                },
+            )
+            .unwrap();
+
+        assert!(!workspace.is_tarea_completed(workspace.tarea(card).unwrap()));
+
+        // Move to custom Shipped (is_done = true)
+        workspace.move_kanban_tarea_to_column(card, shipped).unwrap();
+        assert!(workspace.is_tarea_completed(workspace.tarea(card).unwrap()));
+
+        // Toggle completion via workspace -> moves back to first non-done column
+        workspace.toggle_tarea_completion(card).unwrap();
+        assert!(!workspace.is_tarea_completed(workspace.tarea(card).unwrap()));
+        assert_eq!(workspace.tarea(card).unwrap().column_id(), Some(todo));
+
+        // Toggle again -> moves to a done column
+        workspace.toggle_tarea_completion(card).unwrap();
+        assert!(workspace.is_tarea_completed(workspace.tarea(card).unwrap()));
     }
 }

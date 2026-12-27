@@ -1,7 +1,6 @@
 use iced::Task;
 use taskflow_core::{
-    KanbanColumn, ProyectoId, TareaDetails, TareaId, TaskBoard, add_days, tarea_is_completed,
-    today_iso,
+    KanbanColumn, ProyectoId, TareaDetails, TareaId, TaskBoard, add_days, today_iso,
 };
 use taskflow_ui::agenda::RescheduleTarget;
 
@@ -13,6 +12,7 @@ impl TaskflowApp {
         match message {
             Message::OpenAgenda => {
                 self.close_overlays();
+                self.settings_open = false;
                 if !self.agenda.is_open() {
                     self.task_filter.clear();
                     self.agenda.open();
@@ -95,7 +95,10 @@ impl TaskflowApp {
         };
 
         let id = match created {
-            Ok(id) => id,
+            Ok(id) => {
+                self.apply_default_priority(id);
+                id
+            }
             Err(error) => {
                 self.agenda
                     .set_quick_error(crate::theme::strings().create_tarea_error(error));
@@ -119,22 +122,7 @@ impl TaskflowApp {
     }
 
     fn toggle_agenda_task(&mut self, id: TareaId) {
-        let Some(tarea) = self.workspace.tarea(id) else {
-            return;
-        };
-        match tarea.board() {
-            TaskBoard::Checklist => {
-                let _ = self.workspace.toggle_tarea(id);
-            }
-            TaskBoard::Kanban => {
-                let column = if tarea_is_completed(tarea) {
-                    KanbanColumn::Todo
-                } else {
-                    KanbanColumn::Done
-                };
-                let _ = self.workspace.move_kanban_tarea(id, column);
-            }
-        }
+        let _ = self.workspace.toggle_tarea_completion(id);
     }
 
     fn reschedule_agenda_task(&mut self, id: TareaId, target: RescheduleTarget) {

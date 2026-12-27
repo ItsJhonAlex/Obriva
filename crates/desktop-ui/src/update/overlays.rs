@@ -33,6 +33,9 @@ impl TaskflowApp {
             self.close_overlays();
         } else if self.task_filter.is_active() {
             self.task_filter.clear();
+        } else if self.settings_open {
+            self.settings_open = false;
+            self.settings_notice = None;
         } else {
             self.close_overlays();
         }
@@ -51,6 +54,8 @@ impl TaskflowApp {
     pub(crate) fn cancel_proyecto_create(&mut self) {
         self.creating_proyecto = false;
         self.proyecto_name_draft.clear();
+        self.proyecto_color_draft = taskflow_core::AccentColor::Default;
+        self.proyecto_icon_draft = None;
         self.proyecto_error = None;
     }
 
@@ -79,6 +84,8 @@ impl TaskflowApp {
     pub(crate) fn cancel_entorno_edit(&mut self) {
         self.editing_entorno = None;
         self.entorno_rename_draft.clear();
+        self.entorno_edit_color = taskflow_core::AccentColor::Default;
+        self.entorno_edit_icon = None;
         self.entorno_rename_error = None;
     }
 
@@ -91,14 +98,32 @@ impl TaskflowApp {
     pub(crate) fn cancel_proyecto_edit(&mut self) {
         self.editing_proyecto = None;
         self.proyecto_rename_draft.clear();
+        self.proyecto_edit_color = taskflow_core::AccentColor::Default;
+        self.proyecto_edit_icon = None;
         self.proyecto_rename_error = None;
     }
 
     pub(crate) fn close_tarea_overlays(&mut self) {
         self.tarea_item_menu = None;
         self.task_editor = None;
+        self.kanban_column_menu = None;
+        self.cancel_kanban_column_add();
+        self.cancel_kanban_column_rename();
         self.cancel_tarea_create();
         self.cancel_tarea_edit();
+    }
+
+    pub(crate) fn cancel_kanban_column_add(&mut self) {
+        self.adding_kanban_column = false;
+        self.new_column_name_draft.clear();
+        self.new_column_is_done = false;
+        self.kanban_column_error = None;
+    }
+
+    pub(crate) fn cancel_kanban_column_rename(&mut self) {
+        self.editing_kanban_column = None;
+        self.kanban_column_rename_draft.clear();
+        self.kanban_column_rename_error = None;
     }
 
     pub(crate) fn cancel_tarea_create(&mut self) {

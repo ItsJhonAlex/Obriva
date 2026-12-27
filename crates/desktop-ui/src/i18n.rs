@@ -1,5 +1,6 @@
 use taskflow_core::{
     AgendaBucket, AgendaScope, CreateEntornoError, CreateProyectoError, CreateTareaError,
+    KanbanColumnError,
     DueFilter, DueStatus, KanbanColumn, Priority, UpdateTareaError,
 };
 use taskflow_ui::sidebar::SidebarPosition;
@@ -225,6 +226,7 @@ impl Strings {
         }
     }
 
+    #[allow(dead_code)]
     pub fn move_to_column(self, column: KanbanColumn) -> &'static str {
         match (self.language, column) {
             (Language::En, KanbanColumn::Todo) => "Move to To do",
@@ -411,6 +413,211 @@ impl Strings {
         )
     }
 
+    pub fn settings_nav(self) -> &'static str {
+        self.pick("Settings", "Configuración")
+    }
+
+    pub fn settings_title(self) -> &'static str {
+        self.pick("Settings", "Configuración")
+    }
+
+    pub fn settings_general(self) -> &'static str {
+        self.pick("General & appearance", "General y apariencia")
+    }
+
+    pub fn settings_language(self) -> &'static str {
+        self.pick("Language", "Idioma")
+    }
+
+    pub fn settings_language_option(
+        self,
+        option: crate::settings::LanguageSetting,
+    ) -> &'static str {
+        match option {
+            crate::settings::LanguageSetting::FollowLook => {
+                self.pick("Default (look / system)", "Predeterminado (look / sistema)")
+            }
+            crate::settings::LanguageSetting::English => "English",
+            crate::settings::LanguageSetting::Spanish => "Español",
+        }
+    }
+
+    pub fn settings_theme(self) -> &'static str {
+        self.pick("Theme", "Tema")
+    }
+
+    pub fn settings_theme_option(self, option: crate::settings::ThemeSettingPref) -> &'static str {
+        match option {
+            crate::settings::ThemeSettingPref::FollowLook => {
+                self.pick("System / follow look", "Sistema / seguir look")
+            }
+            crate::settings::ThemeSettingPref::Light => self.pick("Light", "Claro"),
+            crate::settings::ThemeSettingPref::Dark => self.pick("Dark", "Oscuro"),
+        }
+    }
+
+    pub fn settings_look_active_note(self) -> &'static str {
+        self.pick(
+            "A look.json (rustyfiles look) is active. \"System / follow look\" and \"Default\" use it; explicit choices override it.",
+            "Hay un look.json (look de rustyfiles) activo. \"Sistema / seguir look\" y \"Predeterminado\" lo usan; las opciones explícitas lo reemplazan.",
+        )
+    }
+
+    pub fn settings_startup_view(self) -> &'static str {
+        self.pick("Startup view", "Vista al iniciar")
+    }
+
+    pub fn settings_startup_option(self, option: crate::settings::StartupView) -> &'static str {
+        match option {
+            crate::settings::StartupView::LastProject => {
+                self.pick("Last opened project", "Último proyecto abierto")
+            }
+            crate::settings::StartupView::Agenda => self.pick("Today / Agenda", "Hoy / Agenda"),
+        }
+    }
+
+    pub fn settings_tasks(self) -> &'static str {
+        self.pick("Tasks & agenda", "Tareas y agenda")
+    }
+
+    pub fn settings_default_board(self) -> &'static str {
+        self.pick(
+            "Default board for new projects",
+            "Tablero predeterminado para proyectos nuevos",
+        )
+    }
+
+    pub fn settings_default_priority(self) -> &'static str {
+        self.pick(
+            "Default priority for new tasks",
+            "Prioridad predeterminada para tareas nuevas",
+        )
+    }
+
+    pub fn settings_agenda_completed(self) -> &'static str {
+        self.pick(
+            "Show completed tasks in Agenda by default",
+            "Mostrar tareas completadas en la Agenda por defecto",
+        )
+    }
+
+    pub fn settings_on(self) -> &'static str {
+        self.pick("On", "Activado")
+    }
+
+    pub fn settings_off(self) -> &'static str {
+        self.pick("Off", "Desactivado")
+    }
+
+    pub fn settings_data(self) -> &'static str {
+        self.pick("Data & backups", "Datos y copias de seguridad")
+    }
+
+    pub fn settings_open_tasks(self) -> &'static str {
+        self.pick("Open tasks", "Tareas abiertas")
+    }
+
+    pub fn settings_completed_tasks(self) -> &'static str {
+        self.pick("Completed tasks", "Tareas completadas")
+    }
+
+    pub fn settings_database(self) -> &'static str {
+        self.pick("Database", "Base de datos")
+    }
+
+    pub fn settings_open_folder(self) -> &'static str {
+        self.pick("Open folder", "Abrir carpeta")
+    }
+
+    pub fn settings_create_backup(self) -> &'static str {
+        self.pick("Create JSON backup", "Crear copia JSON")
+    }
+
+    pub fn settings_backup_saved(self, file: &str) -> String {
+        match self.language {
+            Language::En => format!("Backup saved: {file}"),
+            Language::Es => format!("Copia de seguridad guardada: {file}"),
+        }
+    }
+
+    pub fn settings_backup_failed(self) -> &'static str {
+        self.pick(
+            "The backup could not be created.",
+            "No se pudo crear la copia de seguridad.",
+        )
+    }
+
+    pub fn settings_open_folder_failed(self) -> &'static str {
+        self.pick(
+            "The data folder could not be opened.",
+            "No se pudo abrir la carpeta de datos.",
+        )
+    }
+
+    pub fn settings_save_failed(self) -> &'static str {
+        self.pick(
+            "Settings could not be saved.",
+            "No se pudo guardar la configuración.",
+        )
+    }
+
+    pub fn settings_shortcuts(self) -> &'static str {
+        self.pick("Keyboard shortcuts", "Atajos de teclado")
+    }
+
+    pub fn shortcut_search(self) -> &'static str {
+        self.pick("Search and filter tasks", "Buscar y filtrar tareas")
+    }
+
+    pub fn shortcut_agenda(self) -> &'static str {
+        self.pick("Open Today / Agenda", "Abrir Hoy / Agenda")
+    }
+
+    pub fn shortcut_settings(self) -> &'static str {
+        self.pick("Open Settings", "Abrir Configuración")
+    }
+
+    pub fn shortcut_sidebar(self) -> &'static str {
+        self.pick(
+            "Collapse or expand the sidebar",
+            "Contraer o extender la barra lateral",
+        )
+    }
+
+    pub fn shortcut_sidebar_position(self) -> &'static str {
+        self.pick(
+            "Move the sidebar to that side",
+            "Mover la barra lateral a ese lado",
+        )
+    }
+
+    pub fn shortcut_escape(self) -> &'static str {
+        self.pick(
+            "Close dialogs and menus, clear filters, leave Settings",
+            "Cerrar diálogos y menús, limpiar filtros, salir de Configuración",
+        )
+    }
+
+    pub fn shortcut_enter(self) -> &'static str {
+        self.pick("Confirm the current input", "Confirmar la entrada actual")
+    }
+
+    pub fn settings_about(self) -> &'static str {
+        self.pick("About", "Acerca de")
+    }
+
+    pub fn settings_version(self) -> &'static str {
+        self.pick("Version", "Versión")
+    }
+
+    pub fn settings_license(self) -> &'static str {
+        self.pick("License", "Licencia")
+    }
+
+    pub fn settings_repository(self) -> &'static str {
+        self.pick("Repository", "Repositorio")
+    }
+
     pub fn update_tarea_error(self, error: UpdateTareaError) -> &'static str {
         match error {
             UpdateTareaError::EmptyTitle => self.pick(
@@ -427,6 +634,7 @@ impl Strings {
         }
     }
 
+    #[allow(dead_code)]
     pub fn kanban_column(self, column: KanbanColumn) -> &'static str {
         match (self.language, column) {
             (Language::En, KanbanColumn::Todo) => "To do",
@@ -470,6 +678,136 @@ impl Strings {
             }
             (Language::En, CreateProyectoError::EntornoNotFound) => "That space no longer exists.",
             (Language::En, CreateProyectoError::NotFound) => "That project no longer exists.",
+            (Language::Es, _) => error.message(),
+        }
+    }
+
+    pub fn color_label(self) -> &'static str {
+        match self.language {
+            Language::En => "Color",
+            Language::Es => "Color",
+        }
+    }
+
+    pub fn icon_label(self) -> &'static str {
+        match self.language {
+            Language::En => "Icon",
+            Language::Es => "Ícono",
+        }
+    }
+
+    pub fn edit_entorno_title(self) -> &'static str {
+        match self.language {
+            Language::En => "Customize space",
+            Language::Es => "Personalizar entorno",
+        }
+    }
+
+    pub fn edit_proyecto_title(self) -> &'static str {
+        match self.language {
+            Language::En => "Customize project",
+            Language::Es => "Personalizar proyecto",
+        }
+    }
+
+    pub fn add_column(self) -> &'static str {
+        match self.language {
+            Language::En => "+ Add column",
+            Language::Es => "+ Nueva columna",
+        }
+    }
+
+    pub fn column_name_placeholder(self) -> &'static str {
+        match self.language {
+            Language::En => "Column name",
+            Language::Es => "Nombre de columna",
+        }
+    }
+
+    pub fn done_column_flag(self) -> &'static str {
+        match self.language {
+            Language::En => "Done column",
+            Language::Es => "Columna completada",
+        }
+    }
+
+    pub fn rename_column(self) -> &'static str {
+        match self.language {
+            Language::En => "Rename column",
+            Language::Es => "Renombrar columna",
+        }
+    }
+
+    pub fn move_column_left(self) -> &'static str {
+        match self.language {
+            Language::En => "Move left",
+            Language::Es => "Mover a la izquierda",
+        }
+    }
+
+    pub fn move_column_right(self) -> &'static str {
+        match self.language {
+            Language::En => "Move right",
+            Language::Es => "Mover a la derecha",
+        }
+    }
+
+    pub fn mark_done_column(self) -> &'static str {
+        match self.language {
+            Language::En => "Mark as Done column",
+            Language::Es => "Marcar como completada",
+        }
+    }
+
+    pub fn unmark_done_column(self) -> &'static str {
+        match self.language {
+            Language::En => "Unmark Done column",
+            Language::Es => "Quitar marca completada",
+        }
+    }
+
+    pub fn delete_column(self) -> &'static str {
+        match self.language {
+            Language::En => "Delete column",
+            Language::Es => "Eliminar columna",
+        }
+    }
+
+    pub fn add(self) -> &'static str {
+        match self.language {
+            Language::En => "Add",
+            Language::Es => "Añadir",
+        }
+    }
+
+    pub fn display_column_name(self, name: &str) -> &str {
+        match (self.language, name) {
+            (Language::Es, "To do") => "Pendiente",
+            (Language::Es, "Doing") => "En curso",
+            (Language::Es, "Done") => "Hecho",
+            _ => name,
+        }
+    }
+
+    pub fn move_to_column_name(self, name: &str) -> String {
+        let display = self.display_column_name(name);
+        match self.language {
+            Language::En => format!("Move to {display}"),
+            Language::Es => format!("Mover a {display}"),
+        }
+    }
+
+    pub fn kanban_column_error(self, error: KanbanColumnError) -> &'static str {
+        match (self.language, error) {
+            (Language::En, KanbanColumnError::EmptyName) => "The column name cannot be empty.",
+            (Language::En, KanbanColumnError::DuplicateName) => {
+                "A column with that name already exists in this project."
+            }
+            (Language::En, KanbanColumnError::ProyectoNotFound) => "That project no longer exists.",
+            (Language::En, KanbanColumnError::NotFound) => "That column no longer exists.",
+            (Language::En, KanbanColumnError::LastColumn) => {
+                "A project must keep at least one column."
+            }
             (Language::Es, _) => error.message(),
         }
     }
@@ -523,5 +861,22 @@ mod tests {
         assert_eq!(es.agenda_bucket(AgendaBucket::ThisWeek), "Esta semana");
         assert_eq!(en.agenda_scope(AgendaScope::Next7Days), "Next 7 days");
         assert_eq!(es.agenda_scope(AgendaScope::Next7Days), "Próximos 7 días");
+        assert_eq!(en.settings_nav(), "Settings");
+        assert_eq!(es.settings_nav(), "Configuración");
+        assert_eq!(
+            es.settings_language_option(crate::settings::LanguageSetting::Spanish),
+            "Español"
+        );
+        assert_eq!(
+            en.settings_backup_saved("obriva-backup-1.json"),
+            "Backup saved: obriva-backup-1.json"
+        );
+        assert_eq!(en.display_column_name("To do"), "To do");
+        assert_eq!(es.display_column_name("To do"), "Pendiente");
+        assert_eq!(es.display_column_name("Review"), "Review");
+        assert_eq!(en.move_to_column_name("Review"), "Move to Review");
+        assert_eq!(es.move_to_column_name("Done"), "Mover a Hecho");
+        assert_eq!(en.add_column(), "+ Add column");
+        assert_eq!(es.add_column(), "+ Nueva columna");
     }
 }

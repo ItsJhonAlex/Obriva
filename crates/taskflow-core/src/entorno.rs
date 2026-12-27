@@ -1,3 +1,5 @@
+use crate::style::{AccentColor, normalize_icon};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EntornoId(u64);
 
@@ -15,11 +17,27 @@ impl EntornoId {
 pub struct Entorno {
     id: EntornoId,
     name: String,
+    color: AccentColor,
+    icon: Option<String>,
 }
 
 impl Entorno {
     pub fn new(id: EntornoId, name: String) -> Self {
-        Self { id, name }
+        Self::restore(id, name, AccentColor::Default, None)
+    }
+
+    pub fn restore(
+        id: EntornoId,
+        name: String,
+        color: AccentColor,
+        icon: Option<String>,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            color,
+            icon: normalize_icon(icon.as_deref()),
+        }
     }
 
     pub fn id(&self) -> EntornoId {
@@ -30,8 +48,21 @@ impl Entorno {
         &self.name
     }
 
+    pub fn color(&self) -> AccentColor {
+        self.color
+    }
+
+    pub fn icon(&self) -> Option<&str> {
+        self.icon.as_deref()
+    }
+
     pub(crate) fn rename(&mut self, name: String) {
         self.name = name;
+    }
+
+    pub(crate) fn set_appearance(&mut self, color: AccentColor, icon: Option<String>) {
+        self.color = color;
+        self.icon = normalize_icon(icon.as_deref());
     }
 }
 

@@ -1,8 +1,8 @@
 use iced::widget::{
-    button, column, container, mouse_area, row, scrollable, space, text, text_input,
+    button, column, container, mouse_area, row, scrollable, space, text,
 };
 use iced::{Border, Color, Element, Fill, Length};
-use taskflow_core::Proyecto;
+use taskflow_core::{AccentColor, Proyecto};
 use taskflow_ui::sidebar::Sidebar;
 
 use super::dialogs::create_proyecto_form;
@@ -16,7 +16,9 @@ pub(super) fn sidebar_panel<'a>(
     proyectos: ProjectPanel<'a>,
     tareas: super::panels::TaskPanel<'a>,
 ) -> Element<'a, Message> {
-    let agenda_open = tareas.agenda.state.is_open();
+    let settings_open = tareas.settings_open;
+    let agenda_selected = !settings_open && tareas.agenda.state.is_open();
+    let agenda_open = settings_open || tareas.agenda.state.is_open();
     let agenda_badge = tareas
         .agenda
         .workspace
@@ -30,9 +32,24 @@ pub(super) fn sidebar_panel<'a>(
     };
 
     let content: Element<'_, Message> = if sidebar.expanded {
-        expanded_sidebar(sidebar, entornos, proyectos, agenda_open, agenda_badge)
+        expanded_sidebar(
+            sidebar,
+            entornos,
+            proyectos,
+            agenda_open,
+            agenda_badge,
+            settings_open,
+            agenda_selected,
+        )
     } else {
-        collapsed_sidebar(sidebar, entornos, agenda_open, agenda_badge)
+        collapsed_sidebar(
+            sidebar,
+            entornos,
+            agenda_open,
+            agenda_badge,
+            settings_open,
+            agenda_selected,
+        )
     };
 
     let panel = container(content)
@@ -56,13 +73,16 @@ pub(super) fn expanded_sidebar<'a>(
     proyectos: ProjectPanel<'a>,
     agenda_open: bool,
     agenda_badge: usize,
+    settings_open: bool,
+    agenda_selected: bool,
 ) -> Element<'a, Message> {
     let switcher = entorno_switcher(entornos, true);
+    let settings = settings_entry(settings_open, true);
     let body = column![
         text(strings().app_name())
             .size(scaled(18.0))
             .color(text_color()),
-        agenda_entry(agenda_open, agenda_badge, true),
+        agenda_entry(agenda_selected, agenda_badge, true),
         project_section(proyectos, agenda_open),
     ]
     .spacing(10)
@@ -70,13 +90,13 @@ pub(super) fn expanded_sidebar<'a>(
     .height(Fill);
 
     if sidebar.position.is_vertical_bar() {
-        column![body, footer_divider(true), switcher]
+        column![body, settings, footer_divider(true), switcher]
             .spacing(8)
             .width(Fill)
             .height(Fill)
             .into()
     } else {
-        row![body, footer_divider(false), switcher]
+        row![body, settings, footer_divider(false), switcher]
             .spacing(12)
             .align_y(iced::Center)
             .width(Fill)
@@ -88,33 +108,51 @@ pub(super) fn expanded_sidebar<'a>(
 pub(super) fn collapsed_sidebar<'a>(
     sidebar: &Sidebar,
     entornos: EntornoPanel<'a>,
-    agenda_open: bool,
+    _agenda_open: bool,
     agenda_badge: usize,
+    settings_open: bool,
+    agenda_selected: bool,
 ) -> Element<'a, Message> {
     let name = entornos.current_name();
-    let initial = name
-        .chars()
-        .next()
-        .unwrap_or('?')
-        .to_uppercase()
-        .to_string();
-    let avatar = entorno_avatar(initial);
-    let agenda = agenda_entry(agenda_open, agenda_badge, false);
+    let (badge, color) = entornos
+        .selected_entorno()
+        .map(|e| (entorno_badge_label(e.name(), e.icon()), e.color()))
+        .unwrap_or_else(|| (entorno_badge_label(&name, None), AccentColor::Default));
+    let avatar = entorno_avatar(badge, color);
+    let agenda = agenda_entry(agenda_selected, agenda_badge, false);
 
     if sidebar.position.is_vertical_bar() {
-        container(column![agenda, avatar].spacing(6).align_x(iced::Center))
-            .width(Fill)
-            .height(Fill)
-            .align_x(iced::Center)
-            .padding([8, 0])
-            .into()
+        container(
+            column![
+                agenda,
+                space().height(Fill),
+                settings_entry(settings_open, false),
+                avatar
+            ]
+            .spacing(6)
+            .align_x(iced::Center),
+        )
+        .width(Fill)
+        .height(Fill)
+        .align_x(iced::Center)
+        .padding([8, 0])
+        .into()
     } else {
-        container(row![agenda, avatar].spacing(6).align_y(iced::Center))
-            .width(Fill)
-            .height(Fill)
-            .align_y(iced::Center)
-            .padding([0, 8])
-            .into()
+        container(
+            row![
+                agenda,
+                space().width(Fill),
+                settings_entry(settings_open, false),
+                avatar
+            ]
+            .spacing(6)
+            .align_y(iced::Center),
+        )
+        .width(Fill)
+        .height(Fill)
+        .align_y(iced::Center)
+        .padding([0, 8])
+        .into()
     }
 }
 
@@ -185,6 +223,42 @@ fn agenda_badge_chip(count: usize) -> Element<'static, Message> {
         .into()
 }
 
+/// "Settings / Configuración" entry at the bottom of the sidebar.
+pub(super) fn settings_entry(settings_open: bool, expanded: bool) -> Element<'static, Message> {
+    let label: Element<'static, Message> = if expanded {
+        row![
+            text("⚙").size(scaled(13.0)).color(muted()),
+            text(strings().settings_nav())
+                .size(scaled(13.0))
+                .color(text_color()),
+            space().width(Fill),
+            text("Ctrl+,").size(scaled(11.0)).color(muted()),
+        ]
+        .spacing(8)
+        .align_y(iced::Center)
+        .width(Fill)
+        .into()
+    } else {
+        text("⚙").size(scaled(14.0)).color(muted()).into()
+    };
+
+    button(label)
+        .width(if expanded { Fill } else { Length::Shrink })
+        .padding(if expanded { [6, 8] } else { [4, 6] })
+        .on_press(Message::OpenSettings)
+        .style(move |_, status| {
+            menu_button_style(
+                if settings_open {
+                    selected_bg()
+                } else {
+                    Color::TRANSPARENT
+                },
+                status,
+            )
+        })
+        .into()
+}
+
 pub(super) fn footer_divider(vertical: bool) -> Element<'static, Message> {
     container(space())
         .width(if vertical { Fill } else { Length::Fixed(1.0) })
@@ -201,16 +275,14 @@ pub(super) fn entorno_switcher<'a>(
     expanded: bool,
 ) -> Element<'a, Message> {
     let name = entornos.current_name();
-    let initial = name
-        .chars()
-        .next()
-        .unwrap_or('?')
-        .to_uppercase()
-        .to_string();
+    let (badge, color) = entornos
+        .selected_entorno()
+        .map(|e| (entorno_badge_label(e.name(), e.icon()), e.color()))
+        .unwrap_or_else(|| (entorno_badge_label(&name, None), AccentColor::Default));
 
     let content: Element<'_, Message> = if expanded {
         row![
-            entorno_avatar(initial),
+            entorno_avatar(badge, color),
             text(name).size(scaled(13.0)).color(text_color()),
             space().width(Fill),
             text(if entornos.menu_open { "▾" } else { "▴" })
@@ -221,7 +293,7 @@ pub(super) fn entorno_switcher<'a>(
         .align_y(iced::Center)
         .into()
     } else {
-        entorno_avatar(initial)
+        entorno_avatar(badge, color)
     };
 
     button(content)
@@ -232,18 +304,43 @@ pub(super) fn entorno_switcher<'a>(
         .into()
 }
 
-pub(super) fn entorno_avatar(initial: String) -> Element<'static, Message> {
-    container(text(initial).size(scaled(12.0)).color(text_color()))
+pub(super) fn entorno_badge_label(name: &str, icon: Option<&str>) -> String {
+    if let Some(icon) = icon {
+        return icon.to_owned();
+    }
+    name.chars()
+        .next()
+        .unwrap_or('?')
+        .to_uppercase()
+        .to_string()
+}
+
+pub(super) fn entorno_avatar(label: String, color: AccentColor) -> Element<'static, Message> {
+    let bg = if color.is_default() {
+        selected_bg()
+    } else {
+        tinted_bg(accent_swatch(color))
+    };
+    let fg = if color.is_default() {
+        text_color()
+    } else {
+        accent_swatch(color)
+    };
+    container(text(label).size(scaled(12.0)).color(fg))
         .width(Length::Fixed(22.0))
         .height(Length::Fixed(22.0))
         .center_x(Length::Fixed(22.0))
         .center_y(Length::Fixed(22.0))
-        .style(|_| container::Style {
-            background: Some(selected_bg().into()),
-            text_color: Some(text_color()),
+        .style(move |_| container::Style {
+            background: Some(bg.into()),
+            text_color: Some(fg),
             border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
+                color: if color.is_default() {
+                    Color::TRANSPARENT
+                } else {
+                    fg
+                },
+                width: if color.is_default() { 0.0 } else { 1.0 },
                 radius: 6.0.into(),
             },
             ..container::Style::default()
@@ -270,11 +367,6 @@ pub(super) fn project_section<'a>(
         let mut column = column([]).spacing(2).width(Fill);
         for proyecto in items {
             column = column.push(project_item(proyecto, proyectos, agenda_open));
-            if proyectos.editing == Some(proyecto.id())
-                && let Some(error) = proyectos.edit_error
-            {
-                column = column.push(text(error).size(scaled(12.0)).color(danger()));
-            }
         }
         column.into()
     };
@@ -320,41 +412,22 @@ pub(super) fn project_item<'a>(
 ) -> Element<'a, Message> {
     let is_selected = !agenda_open && proyectos.selected == Some(proyecto.id());
 
-    if proyectos.editing == Some(proyecto.id()) {
-        return mouse_area(
-            container(
-                text_input(strings().proyecto_name(), proyectos.edit_draft)
-                    .id(proyectos.rename_input_id)
-                    .on_input(Message::ProyectoRenameChanged)
-                    .on_submit(Message::SaveProyectoRename)
-                    .padding(6)
-                    .width(Fill),
-            )
-            .width(Fill)
-            .padding([4, 6])
-            .style(move |_| container::Style {
-                background: Some(
-                    if is_selected {
-                        selected_bg()
-                    } else {
-                        menu_hover()
-                    }
-                    .into(),
-                ),
-                border: Border {
-                    color: Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: 6.0.into(),
-                },
-                ..container::Style::default()
-            }),
-        )
-        .on_right_press(Message::OpenProyectoItemMenu(proyecto.id()))
-        .into();
+    let mut label_row = row([]).spacing(6).align_y(iced::Center);
+    if !proyecto.color().is_default() {
+        label_row = label_row.push(color_dot(accent_swatch(proyecto.color()), 8.0));
     }
+    if let Some(icon) = proyecto.icon() {
+        let icon_color = if proyecto.color().is_default() {
+            muted()
+        } else {
+            accent_swatch(proyecto.color())
+        };
+        label_row = label_row.push(text(icon).size(scaled(12.0)).color(icon_color));
+    }
+    label_row = label_row.push(text(proyecto.name()).size(scaled(13.0)).color(text_color()));
 
     mouse_area(
-        button(text(proyecto.name()).size(scaled(13.0)).color(text_color()))
+        button(label_row)
             .width(Fill)
             .padding([6, 8])
             .on_press(Message::SelectProyecto(proyecto.id()))

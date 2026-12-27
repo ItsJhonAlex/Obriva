@@ -114,4 +114,22 @@ mod tests {
 
         assert!(should_write(false, &current, &last));
     }
+
+    #[test]
+    fn writes_when_appearance_or_custom_columns_change() {
+        let mut workspace = Workspace::new();
+        let e = workspace.create_entorno("Personal").unwrap();
+        let p = workspace.create_proyecto(e, "Obriva").unwrap();
+        let last = snapshot(&workspace, Some(e), Some(p), &Sidebar::default());
+
+        workspace
+            .set_proyecto_appearance(p, taskflow_core::AccentColor::Purple, Some("★".into()))
+            .unwrap();
+        let after_style = snapshot(&workspace, Some(e), Some(p), &Sidebar::default());
+        assert!(should_write(false, &after_style, &last));
+
+        workspace.add_kanban_column(p, "QA", false).unwrap();
+        let after_col = snapshot(&workspace, Some(e), Some(p), &Sidebar::default());
+        assert!(should_write(false, &after_col, &after_style));
+    }
 }

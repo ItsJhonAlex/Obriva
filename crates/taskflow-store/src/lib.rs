@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension};
 use taskflow_core::{
-    Entorno, EntornoId, KanbanColumn, Priority, Proyecto, ProyectoId, Tarea, TareaId, TaskBoard,
-    Workspace,
+    AccentColor, DEFAULT_KANBAN_COLUMNS, Entorno, EntornoId, KanbanColumn, KanbanColumnDef,
+    KanbanColumnId, Priority, Proyecto, ProyectoId, Tarea, TareaId, TaskBoard, Workspace,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -129,11 +129,16 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
 
     let mut entornos = Vec::new();
     {
-        let mut statement = connection.prepare("SELECT id, name FROM entornos ORDER BY id")?;
+        let mut statement =
+            connection.prepare("SELECT id, name, color, icon FROM entornos ORDER BY id")?;
         let rows = statement.query_map([], |row| {
-            Ok(Entorno::new(
+            let color = AccentColor::from_key(&row.get::<_, String>(2)?);
+            let icon: Option<String> = row.get(3)?;
+            Ok(Entorno::restore(
                 EntornoId::new(row.get::<_, i64>(0)? as u64),
                 row.get(1)?,
+                color,
+                icon,
             ))
         })?;
         for row in rows {
@@ -143,14 +148,19 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
 
     let mut proyectos = Vec::new();
     {
-        let mut statement =
-            connection.prepare("SELECT id, entorno_id, name, board FROM proyectos ORDER BY id")?;
+        let mut statement = connection.prepare(
+            "SELECT id, entorno_id, name, board, color, icon FROM proyectos ORDER BY id",
+        )?;
         let rows = statement.query_map([], |row| {
-            Ok(Proyecto::restore(
+            let color = AccentColor::from_key(&row.get::<_, String>(4)?);
+            let icon: Option<String> = row.get(5)?;
+            Ok(Proyecto::restore_with_style(
                 ProyectoId::new(row.get::<_, i64>(0)? as u64),
                 EntornoId::new(row.get::<_, i64>(1)? as u64),
                 row.get(2)?,
                 TaskBoard::from_key(&row.get::<_, String>(3)?),
+                color,
+                icon,
             ))
         })?;
         for row in rows {
@@ -158,10 +168,30 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
         }
     }
 
+    let mut kanban_columns = Vec::new();
+    {
+        let mut statement = connection.prepare(
+            "SELECT id, proyecto_id, name, position, is_done
+             FROM kanban_columns ORDER BY proyecto_id, position, id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(KanbanColumnDef::restore(
+                KanbanColumnId::new(row.get::<_, i64>(0)? as u64),
+                ProyectoId::new(row.get::<_, i64>(1)? as u64),
+                row.get(2)?,
+                row.get::<_, i64>(3)?.max(0) as usize,
+                row.get::<_, i64>(4)? != 0,
+            ))
+        })?;
+        for row in rows {
+            kanban_columns.push(row?);
+        }
+    }
+
     let mut tareas = Vec::new();
     {
         let mut statement = connection.prepare(
-            "SELECT id, proyecto_id, title, done, board, kanban_column, priority, due_date, notes, tags
+            "SELECT id, proyecto_id, title, done, board, kanban_column, column_id, priority, due_date, notes, tags
              FROM tareas ORDER BY id",
         )?;
         let rows = statement.query_map([], |row| {
@@ -171,18 +201,22 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
                 .as_deref()
                 .map(KanbanColumn::from_key)
                 .unwrap_or(KanbanColumn::Todo);
-            let priority = Priority::from_u8(row.get::<_, i64>(6)?.clamp(0, 255) as u8);
-            let due_date: Option<String> = row.get(7)?;
-            let notes: String = row.get(8)?;
-            let tags_json: String = row.get(9)?;
+            let column_id = row
+                .get::<_, Option<i64>>(6)?
+                .map(|id| KanbanColumnId::new(id as u64));
+            let priority = Priority::from_u8(row.get::<_, i64>(7)?.clamp(0, 255) as u8);
+            let due_date: Option<String> = row.get(8)?;
+            let notes: String = row.get(9)?;
+            let tags_json: String = row.get(10)?;
             let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
-            Ok(Tarea::restore_rich(
+            Ok(Tarea::restore_full(
                 TareaId::new(row.get::<_, i64>(0)? as u64),
                 ProyectoId::new(row.get::<_, i64>(1)? as u64),
                 row.get(2)?,
                 board,
                 row.get::<_, i64>(3)? != 0,
                 column,
+                column_id,
                 priority,
                 due_date,
                 notes,
@@ -217,7 +251,7 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
         .unwrap_or_default();
 
     Ok(LoadedApp {
-        workspace: Workspace::restore(entornos, proyectos, tareas),
+        workspace: Workspace::restore_with_columns(entornos, proyectos, kanban_columns, tareas),
         prefs,
     })
 }
@@ -230,18 +264,26 @@ fn write_app(
     ensure_schema(connection)?;
     let transaction = connection.transaction()?;
     transaction.execute("DELETE FROM tareas", [])?;
+    transaction.execute("DELETE FROM kanban_columns", [])?;
     transaction.execute("DELETE FROM proyectos", [])?;
     transaction.execute("DELETE FROM entornos", [])?;
 
     {
-        let mut insert = transaction.prepare("INSERT INTO entornos (id, name) VALUES (?1, ?2)")?;
+        let mut insert = transaction.prepare(
+            "INSERT INTO entornos (id, name, color, icon) VALUES (?1, ?2, ?3, ?4)",
+        )?;
         for entorno in workspace.entornos() {
-            insert.execute((entorno.id().get() as i64, entorno.name()))?;
+            insert.execute((
+                entorno.id().get() as i64,
+                entorno.name(),
+                entorno.color().as_key(),
+                entorno.icon(),
+            ))?;
         }
     }
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO proyectos (id, entorno_id, name, board) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO proyectos (id, entorno_id, name, board, color, icon) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )?;
         for proyecto in workspace.proyectos() {
             insert.execute((
@@ -249,14 +291,31 @@ fn write_app(
                 proyecto.entorno_id().get() as i64,
                 proyecto.name(),
                 proyecto.board().as_key(),
+                proyecto.color().as_key(),
+                proyecto.icon(),
+            ))?;
+        }
+    }
+    {
+        let mut insert = transaction.prepare(
+            "INSERT INTO kanban_columns (id, proyecto_id, name, position, is_done)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for col in workspace.kanban_columns() {
+            insert.execute((
+                col.id().get() as i64,
+                col.proyecto_id().get() as i64,
+                col.name(),
+                col.position() as i64,
+                i64::from(col.is_done()),
             ))?;
         }
     }
     {
         let mut insert = transaction.prepare(
             "INSERT INTO tareas (
-                id, proyecto_id, title, done, board, kanban_column, priority, due_date, notes, tags
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                id, proyecto_id, title, done, board, kanban_column, column_id, priority, due_date, notes, tags
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         )?;
         for tarea in workspace.tareas() {
             let tags_json = serde_json::to_string(tarea.tags()).unwrap_or_else(|_| "[]".to_owned());
@@ -267,6 +326,7 @@ fn write_app(
                 i64::from(tarea.done()),
                 tarea.board().as_key(),
                 tarea.column().map(KanbanColumn::as_key),
+                tarea.column_id().map(|id| id.get() as i64),
                 i64::from(tarea.priority().as_u8()),
                 tarea.due_date(),
                 tarea.notes(),
@@ -296,27 +356,39 @@ fn write_app(
     transaction.commit()
 }
 
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 fn schema_version(connection: &Connection) -> rusqlite::Result<i32> {
     connection.query_row("PRAGMA user_version", [], |row| row.get(0))
 }
 
 fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
-    if schema_version(connection)? >= SCHEMA_VERSION {
+    let current = schema_version(connection)?;
+    if current >= SCHEMA_VERSION {
         return Ok(());
     }
 
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS entornos (
             id INTEGER PRIMARY KEY,
-            name TEXT NOT NULL
+            name TEXT NOT NULL,
+            color TEXT NOT NULL DEFAULT 'default',
+            icon TEXT
          );
          CREATE TABLE IF NOT EXISTS proyectos (
             id INTEGER PRIMARY KEY,
             entorno_id INTEGER NOT NULL,
             name TEXT NOT NULL,
-            board TEXT NOT NULL DEFAULT 'checklist'
+            board TEXT NOT NULL DEFAULT 'checklist',
+            color TEXT NOT NULL DEFAULT 'default',
+            icon TEXT
+         );
+         CREATE TABLE IF NOT EXISTS kanban_columns (
+            id INTEGER PRIMARY KEY,
+            proyecto_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            is_done INTEGER NOT NULL DEFAULT 0
          );
          CREATE TABLE IF NOT EXISTS tareas (
             id INTEGER PRIMARY KEY,
@@ -325,6 +397,7 @@ fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
             done INTEGER NOT NULL,
             board TEXT NOT NULL DEFAULT 'checklist',
             kanban_column TEXT,
+            column_id INTEGER,
             priority INTEGER NOT NULL DEFAULT 0,
             due_date TEXT,
             notes TEXT NOT NULL DEFAULT '',
@@ -341,10 +414,24 @@ fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
     )?;
     ensure_column(
         connection,
+        "entornos",
+        "color",
+        "TEXT NOT NULL DEFAULT 'default'",
+    )?;
+    ensure_column(connection, "entornos", "icon", "TEXT")?;
+    ensure_column(
+        connection,
         "proyectos",
         "board",
         "TEXT NOT NULL DEFAULT 'checklist'",
     )?;
+    ensure_column(
+        connection,
+        "proyectos",
+        "color",
+        "TEXT NOT NULL DEFAULT 'default'",
+    )?;
+    ensure_column(connection, "proyectos", "icon", "TEXT")?;
     ensure_column(
         connection,
         "tareas",
@@ -352,6 +439,7 @@ fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
         "TEXT NOT NULL DEFAULT 'checklist'",
     )?;
     ensure_column(connection, "tareas", "kanban_column", "TEXT")?;
+    ensure_column(connection, "tareas", "column_id", "INTEGER")?;
     ensure_column(
         connection,
         "tareas",
@@ -361,7 +449,84 @@ fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
     ensure_column(connection, "tareas", "due_date", "TEXT")?;
     ensure_column(connection, "tareas", "notes", "TEXT NOT NULL DEFAULT ''")?;
     ensure_column(connection, "tareas", "tags", "TEXT NOT NULL DEFAULT '[]'")?;
+
+    if current < 3 {
+        migrate_v2_to_v3_columns(connection)?;
+    }
+
     connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    Ok(())
+}
+
+fn migrate_v2_to_v3_columns(connection: &Connection) -> rusqlite::Result<()> {
+    let project_ids: Vec<i64> = {
+        let mut stmt = connection.prepare("SELECT id FROM proyectos ORDER BY id")?;
+        stmt.query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+
+    let mut next_col_id: i64 = connection
+        .query_row(
+            "SELECT COALESCE(MAX(id), 0) + 1 FROM kanban_columns",
+            [],
+            |row| row.get(0),
+        )?;
+
+    for project_id in project_ids {
+        let existing_count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM kanban_columns WHERE proyecto_id = ?1",
+            [project_id],
+            |row| row.get(0),
+        )?;
+
+        let mut seeded_ids = [0i64; 3];
+        if existing_count == 0 {
+            for (pos, (name, is_done, _)) in DEFAULT_KANBAN_COLUMNS.into_iter().enumerate() {
+                let col_id = next_col_id;
+                next_col_id += 1;
+                connection.execute(
+                    "INSERT INTO kanban_columns (id, proyecto_id, name, position, is_done)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    (col_id, project_id, name, pos as i64, i64::from(is_done)),
+                )?;
+                seeded_ids[pos] = col_id;
+            }
+        } else {
+            let mut stmt = connection.prepare(
+                "SELECT id FROM kanban_columns WHERE proyecto_id = ?1 ORDER BY position, id",
+            )?;
+            let ids: Vec<i64> = stmt
+                .query_map([project_id], |row| row.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            seeded_ids[0] = ids.first().copied().unwrap_or(0);
+            seeded_ids[1] = ids.get(1).copied().unwrap_or(seeded_ids[0]);
+            seeded_ids[2] = ids.last().copied().unwrap_or(seeded_ids[0]);
+        }
+
+        // Map legacy Kanban tasks without column_id to the seeded columns
+        let legacy_tasks: Vec<(i64, Option<String>)> = {
+            let mut stmt = connection.prepare(
+                "SELECT id, kanban_column FROM tareas
+                 WHERE proyecto_id = ?1 AND board = 'kanban' AND column_id IS NULL",
+            )?;
+            stmt.query_map([project_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        for (task_id, legacy_col) in legacy_tasks {
+            let col_id = match legacy_col.as_deref() {
+                Some("doing") => seeded_ids[1],
+                Some("done") => seeded_ids[2],
+                _ => seeded_ids[0],
+            };
+            if col_id > 0 {
+                connection.execute(
+                    "UPDATE tareas SET column_id = ?1 WHERE id = ?2",
+                    (col_id, task_id),
+                )?;
+            }
+        }
+    }
+
     Ok(())
 }
 
@@ -721,8 +886,127 @@ mod rich_migration_tests {
         let version: i32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, SCHEMA_VERSION);
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn migrates_v2_database_to_v3_preserving_tasks_and_seeding_columns() {
+        let dir = std::env::temp_dir().join(format!(
+            "obriva-v2-to-v3-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("obriva.db");
+
+        // Create a v2 database directly via SQL
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE entornos (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+                 CREATE TABLE proyectos (id INTEGER PRIMARY KEY, entorno_id INTEGER NOT NULL, name TEXT NOT NULL, board TEXT NOT NULL DEFAULT 'checklist');
+                 CREATE TABLE tareas (
+                    id INTEGER PRIMARY KEY,
+                    proyecto_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    done INTEGER NOT NULL,
+                    board TEXT NOT NULL DEFAULT 'checklist',
+                    kanban_column TEXT,
+                    priority INTEGER NOT NULL DEFAULT 0,
+                    due_date TEXT,
+                    notes TEXT NOT NULL DEFAULT '',
+                    tags TEXT NOT NULL DEFAULT '[]'
+                 );
+                 CREATE TABLE app_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    selected_entorno INTEGER,
+                    selected_proyecto INTEGER,
+                    sidebar_position TEXT NOT NULL,
+                    sidebar_expanded INTEGER NOT NULL,
+                    sidebar_size REAL NOT NULL
+                 );
+                 INSERT INTO entornos (id, name) VALUES (1, 'Trabajo');
+                 INSERT INTO proyectos (id, entorno_id, name, board) VALUES (10, 1, 'Obriva', 'kanban');
+                 INSERT INTO tareas (id, proyecto_id, title, done, board, kanban_column, priority, due_date, notes, tags)
+                 VALUES
+                    (100, 10, 'Backlog item', 0, 'kanban', 'todo', 1, '2026-12-28', 'note', '[]'),
+                    (101, 10, 'In progress', 0, 'kanban', 'doing', 2, NULL, '', '[]'),
+                    (102, 10, 'Shipped', 0, 'kanban', 'done', 3, '2026-12-27', '', '[]');
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        }
+
+        let loaded = load(&db).expect("v2 database should migrate cleanly to v3");
+        let conn = Connection::open(&db).unwrap();
+        let version: i32 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 3);
+
+        let ws = loaded.workspace;
+        let p = ProyectoId::new(10);
+        assert_eq!(ws.entorno(EntornoId::new(1)).unwrap().color(), AccentColor::Default);
+        assert_eq!(ws.proyecto(p).unwrap().color(), AccentColor::Default);
+
+        let cols = ws.kanban_columns_of(p);
+        assert_eq!(cols.len(), 3);
+        assert_eq!(cols[0].name(), "To do");
+        assert_eq!(cols[1].name(), "Doing");
+        assert_eq!(cols[2].name(), "Done");
+        assert!(cols[2].is_done());
+
+        assert_eq!(ws.tarea(TareaId::new(100)).unwrap().column_id(), Some(cols[0].id()));
+        assert_eq!(ws.tarea(TareaId::new(101)).unwrap().column_id(), Some(cols[1].id()));
+        assert_eq!(ws.tarea(TareaId::new(102)).unwrap().column_id(), Some(cols[2].id()));
+        assert!(ws.is_tarea_completed(ws.tarea(TareaId::new(102)).unwrap()));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn round_trips_colors_icons_and_custom_kanban_columns() {
+        let dir = std::env::temp_dir().join(format!(
+            "obriva-v3-roundtrip-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let db = dir.join("obriva.db");
+
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        ws.set_entorno_appearance(e, AccentColor::Indigo, Some("★".into()))
+            .unwrap();
+        let p = ws.create_proyecto(e, "App").unwrap();
+        ws.set_proyecto_appearance(p, AccentColor::Green, Some("⚡".into()))
+            .unwrap();
+        ws.set_proyecto_board(p, TaskBoard::Kanban).unwrap();
+        let review = ws.add_kanban_column(p, "Review", false).unwrap();
+        ws.move_kanban_column(review, -1).unwrap();
+        let card = ws
+            .create_kanban_tarea_in_column(p, "Check PR", review)
+            .unwrap();
+
+        save(&db, &ws, &UiPrefs::default()).unwrap();
+        let loaded = load(&db).unwrap().workspace;
+
+        assert_eq!(loaded.entorno(e).unwrap().color(), AccentColor::Indigo);
+        assert_eq!(loaded.entorno(e).unwrap().icon(), Some("★"));
+        assert_eq!(loaded.proyecto(p).unwrap().color(), AccentColor::Green);
+        assert_eq!(loaded.proyecto(p).unwrap().icon(), Some("⚡"));
+
+        let cols = loaded.kanban_columns_of(p);
+        assert_eq!(cols.len(), 4);
+        assert_eq!(cols[2].id(), review);
+        assert_eq!(cols[2].name(), "Review");
+        assert_eq!(loaded.tarea(card).unwrap().column_id(), Some(review));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

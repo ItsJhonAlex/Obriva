@@ -1,7 +1,7 @@
 use iced::Point;
 use taskflow_core::{
-    Entorno, EntornoId, KanbanColumn, Proyecto, ProyectoId, Tarea, TareaId, TaskBoard, TaskFilter,
-    collect_tags,
+    AccentColor, Entorno, EntornoId, KanbanColumnDef, KanbanColumnId, Proyecto, ProyectoId, Tarea,
+    TareaId, TaskBoard, TaskFilter, collect_tags,
 };
 
 use crate::app::TaskEditor;
@@ -11,11 +11,15 @@ pub struct EntornoPanel<'a> {
     pub entornos: &'a [Entorno],
     pub selected: Option<EntornoId>,
     pub draft_name: &'a str,
+    pub draft_color: AccentColor,
+    pub draft_icon: Option<&'a str>,
     pub error: Option<&'a str>,
     pub menu_open: bool,
     pub creating: bool,
     pub editing: Option<EntornoId>,
     pub edit_draft: &'a str,
+    pub edit_color: AccentColor,
+    pub edit_icon: Option<&'a str>,
     pub edit_error: Option<&'a str>,
     pub rename_input_id: &'static str,
     pub name_input_id: &'static str,
@@ -28,11 +32,15 @@ pub struct ProjectPanel<'a> {
     pub selected_entorno: Option<EntornoId>,
     pub selected: Option<ProyectoId>,
     pub draft_name: &'a str,
+    pub draft_color: AccentColor,
+    pub draft_icon: Option<&'a str>,
     pub error: Option<&'a str>,
     pub creating: bool,
     pub name_input_id: &'static str,
     pub editing: Option<ProyectoId>,
     pub edit_draft: &'a str,
+    pub edit_color: AccentColor,
+    pub edit_icon: Option<&'a str>,
     pub edit_error: Option<&'a str>,
     pub rename_input_id: &'static str,
 }
@@ -42,25 +50,36 @@ pub struct OverlayMenus {
     pub entorno_item: Option<(f32, f32)>,
     pub proyecto_item: Option<(f32, f32)>,
     pub tarea_item: Option<(f32, f32)>,
-    pub tarea_kanban_column: Option<KanbanColumn>,
+    pub tarea_kanban_column: Option<KanbanColumnId>,
+    pub kanban_column_menu: Option<(KanbanColumnId, f32, f32)>,
 }
 
 #[derive(Clone, Copy)]
 pub struct TaskPanel<'a> {
     pub tareas: &'a [Tarea],
+    pub kanban_columns: &'a [KanbanColumnDef],
     pub selected_proyecto: Option<ProyectoId>,
     pub board: TaskBoard,
     pub draft_title: &'a str,
     pub error: Option<&'a str>,
     pub creating: bool,
-    pub creating_column: Option<KanbanColumn>,
+    pub creating_column: Option<KanbanColumnId>,
+    pub adding_column: bool,
+    pub new_column_name: &'a str,
+    pub new_column_is_done: bool,
+    pub column_error: Option<&'a str>,
+    pub new_column_input_id: &'static str,
+    pub editing_column: Option<KanbanColumnId>,
+    pub column_rename_draft: &'a str,
+    pub column_rename_error: Option<&'a str>,
+    pub column_rename_input_id: &'static str,
     pub title_input_id: &'static str,
     pub editing: Option<TareaId>,
     pub edit_draft: &'a str,
     pub edit_error: Option<&'a str>,
     pub rename_input_id: &'static str,
     pub dragging: Option<TareaId>,
-    pub hover_column: Option<KanbanColumn>,
+    pub hover_column: Option<KanbanColumnId>,
     pub cursor: Point,
     pub filter: &'a TaskFilter,
     pub search_input_id: &'static str,
@@ -69,6 +88,8 @@ pub struct TaskPanel<'a> {
     pub editor_title_input_id: &'static str,
     pub editor_tag_input_id: &'static str,
     pub agenda: super::agenda::AgendaPanel<'a>,
+    pub settings_open: bool,
+    pub settings: super::settings::SettingsPanel<'a>,
 }
 
 impl<'a> TaskPanel<'a> {
@@ -81,6 +102,19 @@ impl<'a> TaskPanel<'a> {
             .iter()
             .filter(|tarea| tarea.proyecto_id() == proyecto_id && tarea.board() == self.board)
             .collect()
+    }
+
+    pub fn columns_of_selected_proyecto(self) -> Vec<&'a KanbanColumnDef> {
+        let Some(proyecto_id) = self.selected_proyecto else {
+            return Vec::new();
+        };
+        let mut cols: Vec<&'a KanbanColumnDef> = self
+            .kanban_columns
+            .iter()
+            .filter(|col| col.proyecto_id() == proyecto_id)
+            .collect();
+        cols.sort_by_key(|col| (col.position(), col.id().get()));
+        cols
     }
 
     pub fn filtered_of_selected_proyecto(self) -> Vec<&'a Tarea> {
@@ -115,9 +149,13 @@ impl<'a> ProjectPanel<'a> {
 }
 
 impl<'a> EntornoPanel<'a> {
-    pub fn current_name(self) -> String {
+    pub fn selected_entorno(self) -> Option<&'a Entorno> {
         self.selected
             .and_then(|id| self.entornos.iter().find(|entorno| entorno.id() == id))
+    }
+
+    pub fn current_name(self) -> String {
+        self.selected_entorno()
             .map(|entorno| entorno.name().to_owned())
             .unwrap_or_else(|| crate::theme::strings().no_entorno().to_owned())
     }

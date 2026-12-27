@@ -1,7 +1,7 @@
 use iced::widget::{
     button, column, container, mouse_area, opaque, row, space, text, text_editor, text_input,
 };
-use taskflow_core::Priority;
+use taskflow_core::{AccentColor, PRESET_ICONS, Priority};
 
 use crate::app::TaskEditor;
 use iced::{Border, Color, Element, Fill, Length};
@@ -66,6 +66,76 @@ pub(super) fn confirm_delete_dialog(name: &str, proyecto_count: usize) -> Elemen
     .into()
 }
 
+pub(super) fn color_swatch_picker<'a>(
+    selected: AccentColor,
+    on_select: fn(AccentColor) -> Message,
+) -> Element<'a, Message> {
+    let mut first_row = row([]).spacing(6).align_y(iced::Center);
+    let mut second_row = row([]).spacing(6).align_y(iced::Center);
+    for (idx, color) in AccentColor::ALL.into_iter().enumerate() {
+        let is_selected = color == selected;
+        let swatch = accent_swatch(color);
+        let btn = button(color_dot(swatch, 14.0))
+            .padding(3)
+            .on_press(on_select(color))
+            .style(move |_, status| {
+                let bg = if is_selected {
+                    selected_bg()
+                } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                    menu_hover()
+                } else {
+                    Color::TRANSPARENT
+                };
+                button::Style {
+                    background: Some(bg.into()),
+                    text_color: text_color(),
+                    border: Border {
+                        color: if is_selected { swatch } else { menu_border() },
+                        width: if is_selected { 1.5 } else { 1.0 },
+                        radius: 12.0.into(),
+                    },
+                    ..button::Style::default()
+                }
+            });
+        if idx < 5 {
+            first_row = first_row.push(btn);
+        } else {
+            second_row = second_row.push(btn);
+        }
+    }
+    column![first_row, second_row].spacing(5).into()
+}
+
+pub(super) fn icon_picker<'a>(
+    selected: Option<&'a str>,
+    on_select: fn(Option<String>) -> Message,
+) -> Element<'a, Message> {
+    let none_selected = selected.is_none();
+    let mut r1 = row([button(text("∅").size(scaled(12.0)))
+        .padding([3, 7])
+        .on_press(on_select(None))
+        .style(move |_, status| pill_button_style(none_selected, None, status))
+        .into()])
+    .spacing(4)
+    .align_y(iced::Center);
+    let mut r2 = row([]).spacing(4).align_y(iced::Center);
+
+    for (idx, icon) in PRESET_ICONS.iter().enumerate() {
+        let is_selected = selected == Some(*icon);
+        let btn: Element<'a, Message> = button(text(*icon).size(scaled(12.0)))
+            .padding([3, 7])
+            .on_press(on_select(Some((*icon).to_owned())))
+            .style(move |_, status| pill_button_style(is_selected, None, status))
+            .into();
+        if idx < 6 {
+            r1 = r1.push(btn);
+        } else {
+            r2 = r2.push(btn);
+        }
+    }
+    column![r1, r2].spacing(4).into()
+}
+
 pub(super) fn create_entorno_form<'a>(entornos: EntornoPanel<'a>) -> Element<'a, Message> {
     let mut form = column![
         text_input(strings().entorno_name(), entornos.draft_name)
@@ -74,6 +144,8 @@ pub(super) fn create_entorno_form<'a>(entornos: EntornoPanel<'a>) -> Element<'a,
             .on_submit(Message::CreateEntorno)
             .padding(8)
             .width(Fill),
+        color_swatch_picker(entornos.draft_color, Message::EntornoColorChanged),
+        icon_picker(entornos.draft_icon, Message::EntornoIconChanged),
         button(text(strings().create_entorno()).size(scaled(13.0)))
             .on_press(Message::CreateEntorno)
             .padding([8, 10])
@@ -97,6 +169,8 @@ pub(super) fn create_proyecto_form<'a>(proyectos: ProjectPanel<'a>) -> Element<'
             .on_submit(Message::CreateProyecto)
             .padding(8)
             .width(Fill),
+        color_swatch_picker(proyectos.draft_color, Message::ProyectoColorChanged),
+        icon_picker(proyectos.draft_icon, Message::ProyectoIconChanged),
         button(text(strings().create_proyecto()).size(scaled(13.0)))
             .on_press(Message::CreateProyecto)
             .padding([8, 10])
@@ -110,6 +184,97 @@ pub(super) fn create_proyecto_form<'a>(proyectos: ProjectPanel<'a>) -> Element<'
     }
 
     form.into()
+}
+
+pub(super) fn appearance_editor_backdrop<'a>(on_cancel: Message) -> Element<'a, Message> {
+    mouse_area(
+        container(space().width(Fill).height(Fill)).style(|_| container::Style {
+            background: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.45).into()),
+            ..container::Style::default()
+        }),
+    )
+    .on_press(on_cancel.clone())
+    .on_right_press(on_cancel)
+    .into()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn appearance_editor_dialog<'a>(
+    title: &'static str,
+    placeholder: &'static str,
+    input_id: &'static str,
+    name: &'a str,
+    color: AccentColor,
+    icon: Option<&'a str>,
+    error: Option<&'a str>,
+    on_name: fn(String) -> Message,
+    on_color: fn(AccentColor) -> Message,
+    on_icon: fn(Option<String>) -> Message,
+    on_save: Message,
+    on_cancel: Message,
+) -> Element<'a, Message> {
+    let mut body = column![
+        text(title).size(scaled(16.0)).color(text_color()),
+        text_input(placeholder, name)
+            .id(input_id)
+            .on_input(on_name)
+            .on_submit(on_save.clone())
+            .padding(8)
+            .width(Fill),
+        column![
+            text(strings().color_label()).size(scaled(12.0)).color(muted()),
+            color_swatch_picker(color, on_color),
+        ]
+        .spacing(6),
+        column![
+            text(strings().icon_label()).size(scaled(12.0)).color(muted()),
+            icon_picker(icon, on_icon),
+        ]
+        .spacing(6),
+    ]
+    .spacing(12)
+    .width(Fill);
+
+    if let Some(err) = error {
+        body = body.push(text(err).size(scaled(12.0)).color(danger()));
+    }
+
+    body = body.push(
+        row![
+            space().width(Fill),
+            button(text(strings().cancel()).size(scaled(13.0)).color(text_color()))
+                .padding([7, 12])
+                .on_press(on_cancel)
+                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+            button(text(strings().save()).size(scaled(13.0)))
+                .padding([7, 14])
+                .on_press(on_save)
+                .style(|_, status| primary_button_style(status)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center),
+    );
+
+    container(opaque(
+        container(body)
+            .width(Length::Fixed(340.0))
+            .padding(18)
+            .style(|_| container::Style {
+                background: Some(menu_bg().into()),
+                text_color: Some(text_color()),
+                border: Border {
+                    color: menu_border(),
+                    width: 1.0,
+                    radius: 10.0.into(),
+                },
+                ..container::Style::default()
+            }),
+    ))
+    .width(Fill)
+    .height(Fill)
+    .center_x(Fill)
+    .center_y(Fill)
+    .into()
 }
 
 pub(super) fn create_tarea_form<'a>(tareas: TaskPanel<'a>) -> Element<'a, Message> {

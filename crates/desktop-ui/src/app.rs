@@ -5,7 +5,8 @@ use iced::widget::text_editor;
 use iced::window;
 use iced::{Element, Point, Subscription, Task};
 use taskflow_core::{
-    EntornoId, KanbanColumn, Priority, ProyectoId, TareaId, TaskFilter, Workspace, today_iso,
+    AccentColor, EntornoId, KanbanColumnId, Priority, ProyectoId, TareaId, TaskFilter, Workspace,
+    today_iso,
 };
 use taskflow_store::{UiPrefs, default_db_path, load, save};
 use taskflow_ui::agenda::AgendaState;
@@ -32,6 +33,8 @@ pub const SEARCH_INPUT_ID: &str = "task-search";
 pub const TASK_EDITOR_TITLE_ID: &str = "task-editor-title";
 pub const TASK_EDITOR_TAG_ID: &str = "task-editor-tag";
 pub const AGENDA_QUICK_ADD_ID: &str = "agenda-quick-add";
+pub const NEW_KANBAN_COLUMN_ID: &str = "new-kanban-column";
+pub const KANBAN_COLUMN_RENAME_ID: &str = "kanban-column-rename";
 
 pub struct TaskEditor {
     pub id: TareaId,
@@ -65,6 +68,13 @@ pub struct TareaItemMenu {
     pub y: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct KanbanColumnMenu {
+    pub id: KanbanColumnId,
+    pub x: f32,
+    pub y: f32,
+}
+
 pub struct TaskflowApp {
     pub(crate) sidebar: Sidebar,
     pub(crate) cursor: Point,
@@ -72,23 +82,39 @@ pub struct TaskflowApp {
     pub(crate) workspace: Workspace,
     pub(crate) selected_entorno: Option<EntornoId>,
     pub(crate) entorno_name_draft: String,
+    pub(crate) entorno_color_draft: AccentColor,
+    pub(crate) entorno_icon_draft: Option<String>,
     pub(crate) entorno_error: Option<String>,
     pub(crate) entorno_menu_open: bool,
     pub(crate) creating_entorno: bool,
     pub(crate) entorno_item_menu: Option<EntornoItemMenu>,
     pub(crate) editing_entorno: Option<EntornoId>,
     pub(crate) entorno_rename_draft: String,
+    pub(crate) entorno_edit_color: AccentColor,
+    pub(crate) entorno_edit_icon: Option<String>,
     pub(crate) entorno_rename_error: Option<String>,
     pub(crate) selected_proyecto: Option<ProyectoId>,
     pub(crate) creating_proyecto: bool,
     pub(crate) proyecto_name_draft: String,
+    pub(crate) proyecto_color_draft: AccentColor,
+    pub(crate) proyecto_icon_draft: Option<String>,
     pub(crate) proyecto_error: Option<String>,
     pub(crate) proyecto_item_menu: Option<ProyectoItemMenu>,
     pub(crate) editing_proyecto: Option<ProyectoId>,
     pub(crate) proyecto_rename_draft: String,
+    pub(crate) proyecto_edit_color: AccentColor,
+    pub(crate) proyecto_edit_icon: Option<String>,
     pub(crate) proyecto_rename_error: Option<String>,
     pub(crate) creating_tarea: bool,
-    pub(crate) creating_kanban_column: Option<KanbanColumn>,
+    pub(crate) creating_kanban_column: Option<KanbanColumnId>,
+    pub(crate) adding_kanban_column: bool,
+    pub(crate) new_column_name_draft: String,
+    pub(crate) new_column_is_done: bool,
+    pub(crate) kanban_column_error: Option<String>,
+    pub(crate) kanban_column_menu: Option<KanbanColumnMenu>,
+    pub(crate) editing_kanban_column: Option<KanbanColumnId>,
+    pub(crate) kanban_column_rename_draft: String,
+    pub(crate) kanban_column_rename_error: Option<String>,
     pub(crate) tarea_title_draft: String,
     pub(crate) tarea_error: Option<String>,
     pub(crate) tarea_item_menu: Option<TareaItemMenu>,
@@ -99,12 +125,18 @@ pub struct TaskflowApp {
     pub(crate) task_editor: Option<TaskEditor>,
     pub(crate) today: String,
     pub(crate) agenda: AgendaState,
+    pub(crate) settings: crate::settings::AppSettings,
+    pub(crate) settings_open: bool,
+    pub(crate) settings_notice: Option<crate::view::settings::SettingsNotice>,
+    pub(crate) look_file_active: bool,
+    pub(crate) db_path_label: String,
     pub(crate) persist_error: Option<String>,
     pub(crate) confirming_delete_entorno: Option<EntornoId>,
     pub(crate) kanban_drag: KanbanDrag,
     last_persisted: PersistSnapshot,
     pub(crate) look: Look,
     look_path: Option<std::path::PathBuf>,
+    pub(crate) base_look: Look,
     look_stamp: Option<(std::time::SystemTime, u64)>,
     cli: CliArgs,
 }
@@ -123,9 +155,18 @@ impl TaskflowApp {
     }
 
     pub fn boot_prepared(cli: CliArgs, look: Look, look_path: Option<std::path::PathBuf>) -> Self {
+        let settings =
+            crate::settings::load_settings(&crate::settings::settings_path(&default_db_path()));
+        let look_file_active = look_path.as_deref().is_some_and(|path| path.is_file());
+        let base_look = look;
+        let look = crate::settings::apply_settings_to_look(base_look.clone(), &settings);
         theme::install(look.clone());
         let stamp = look_path.as_deref().and_then(look_stamp);
         let mut app = Self::from_storage();
+        app.settings = settings;
+        app.look_file_active = look_file_active;
+        app.base_look = base_look;
+        app.apply_startup_settings();
         app.look = look;
         app.look_path = look_path;
         app.look_stamp = stamp;
@@ -172,23 +213,39 @@ impl TaskflowApp {
             workspace,
             selected_entorno,
             entorno_name_draft: String::new(),
+            entorno_color_draft: AccentColor::Default,
+            entorno_icon_draft: None,
             entorno_error: None,
             entorno_menu_open: false,
             creating_entorno: false,
             entorno_item_menu: None,
             editing_entorno: None,
             entorno_rename_draft: String::new(),
+            entorno_edit_color: AccentColor::Default,
+            entorno_edit_icon: None,
             entorno_rename_error: None,
             selected_proyecto,
             creating_proyecto: false,
             proyecto_name_draft: String::new(),
+            proyecto_color_draft: AccentColor::Default,
+            proyecto_icon_draft: None,
             proyecto_error: None,
             proyecto_item_menu: None,
             editing_proyecto: None,
             proyecto_rename_draft: String::new(),
+            proyecto_edit_color: AccentColor::Default,
+            proyecto_edit_icon: None,
             proyecto_rename_error: None,
             creating_tarea: false,
             creating_kanban_column: None,
+            adding_kanban_column: false,
+            new_column_name_draft: String::new(),
+            new_column_is_done: false,
+            kanban_column_error: None,
+            kanban_column_menu: None,
+            editing_kanban_column: None,
+            kanban_column_rename_draft: String::new(),
+            kanban_column_rename_error: None,
             tarea_title_draft: String::new(),
             tarea_error: None,
             tarea_item_menu: None,
@@ -199,12 +256,18 @@ impl TaskflowApp {
             task_editor: None,
             today: today_iso(),
             agenda: AgendaState::default(),
+            settings: crate::settings::AppSettings::default(),
+            settings_open: false,
+            settings_notice: None,
+            look_file_active: false,
+            db_path_label: default_db_path().display().to_string(),
             persist_error: persist_error.map(str::to_owned),
             confirming_delete_entorno: None,
             kanban_drag: KanbanDrag::default(),
             last_persisted,
             look: theme::current(),
             look_path: None,
+            base_look: theme::current(),
             look_stamp: None,
             cli: CliArgs::default(),
         }
@@ -236,7 +299,17 @@ impl TaskflowApp {
         crate::look::map_theme(self.look.theme)
     }
 
-    fn apply_look(&mut self, look: Look) -> Task<Message> {
+    /// Applies the startup view and the Agenda completed-tasks default from Settings.
+    pub(crate) fn apply_startup_settings(&mut self) {
+        if self.settings.startup_view.opens_agenda() {
+            self.agenda.open();
+        }
+        if self.settings.agenda_show_completed && !self.agenda.show_completed() {
+            self.agenda.toggle_show_completed();
+        }
+    }
+
+    pub(crate) fn apply_look(&mut self, look: Look) -> Task<Message> {
         theme::install(look.clone());
         self.look = look;
         apply_material(&self.look)
@@ -256,7 +329,9 @@ impl TaskflowApp {
         }
         self.look_stamp = stamp;
         let look = load_look(Some(&path), &self.cli, system_prefers_dark());
-        self.apply_look(look)
+        self.look_file_active = path.is_file();
+        self.base_look = look;
+        self.reapply_look()
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -277,11 +352,15 @@ impl TaskflowApp {
                 entornos: self.workspace.entornos(),
                 selected: self.selected_entorno,
                 draft_name: &self.entorno_name_draft,
+                draft_color: self.entorno_color_draft,
+                draft_icon: self.entorno_icon_draft.as_deref(),
                 error: self.entorno_error.as_deref(),
                 menu_open: self.entorno_menu_open,
                 creating: self.creating_entorno,
                 editing: self.editing_entorno,
                 edit_draft: &self.entorno_rename_draft,
+                edit_color: self.entorno_edit_color,
+                edit_icon: self.entorno_edit_icon.as_deref(),
                 edit_error: self.entorno_rename_error.as_deref(),
                 rename_input_id: ENTORNO_RENAME_ID,
                 name_input_id: ENTORNO_NAME_ID,
@@ -296,22 +375,36 @@ impl TaskflowApp {
                 selected_entorno: self.selected_entorno,
                 selected: self.selected_proyecto,
                 draft_name: &self.proyecto_name_draft,
+                draft_color: self.proyecto_color_draft,
+                draft_icon: self.proyecto_icon_draft.as_deref(),
                 error: self.proyecto_error.as_deref(),
                 creating: self.creating_proyecto,
                 name_input_id: PROYECTO_NAME_ID,
                 editing: self.editing_proyecto,
                 edit_draft: &self.proyecto_rename_draft,
+                edit_color: self.proyecto_edit_color,
+                edit_icon: self.proyecto_edit_icon.as_deref(),
                 edit_error: self.proyecto_rename_error.as_deref(),
                 rename_input_id: PROYECTO_RENAME_ID,
             },
             view::layout::TaskPanel {
                 tareas: self.workspace.tareas(),
+                kanban_columns: self.workspace.kanban_columns(),
                 selected_proyecto: self.selected_proyecto,
                 board: self.selected_board(),
                 draft_title: &self.tarea_title_draft,
                 error: self.tarea_error.as_deref(),
                 creating: self.creating_tarea,
                 creating_column: self.creating_kanban_column,
+                adding_column: self.adding_kanban_column,
+                new_column_name: &self.new_column_name_draft,
+                new_column_is_done: self.new_column_is_done,
+                column_error: self.kanban_column_error.as_deref(),
+                new_column_input_id: NEW_KANBAN_COLUMN_ID,
+                editing_column: self.editing_kanban_column,
+                column_rename_draft: &self.kanban_column_rename_draft,
+                column_rename_error: self.kanban_column_rename_error.as_deref(),
+                column_rename_input_id: KANBAN_COLUMN_RENAME_ID,
                 title_input_id: TAREA_TITLE_ID,
                 editing: self.editing_tarea,
                 edit_draft: &self.tarea_rename_draft,
@@ -326,6 +419,14 @@ impl TaskflowApp {
                 task_editor: self.task_editor.as_ref(),
                 editor_title_input_id: TASK_EDITOR_TITLE_ID,
                 editor_tag_input_id: TASK_EDITOR_TAG_ID,
+                settings_open: self.settings_open,
+                settings: view::settings::SettingsPanel {
+                    settings: &self.settings,
+                    look_active: self.look_file_active,
+                    stats: crate::settings::workspace_stats(&self.workspace),
+                    db_path: &self.db_path_label,
+                    notice: self.settings_notice.as_ref(),
+                },
                 agenda: view::agenda::AgendaPanel {
                     workspace: &self.workspace,
                     state: &self.agenda,
@@ -377,7 +478,16 @@ impl TaskflowApp {
                 tarea_kanban_column: self.tarea_item_menu.and_then(|menu| {
                     self.workspace
                         .tarea(menu.id)
-                        .and_then(|tarea| tarea.column())
+                        .and_then(|tarea| tarea.column_id())
+                }),
+                kanban_column_menu: self.kanban_column_menu.map(|menu| {
+                    let (x, y) = kanban_item_menu_origin(
+                        menu.x,
+                        menu.y,
+                        self.sidebar.window_width,
+                        self.sidebar.window_height,
+                    );
+                    (menu.id, x, y)
                 }),
             },
             self.persist_error.as_deref(),
@@ -439,7 +549,103 @@ fn on_runtime_event(event: Event, _status: event::Status, _window: window::Id) -
             Shortcut::CloseMenu => Some(Message::CloseOverlays),
             Shortcut::FocusSearch => Some(Message::FocusSearch),
             Shortcut::OpenAgenda => Some(Message::OpenAgenda),
+            Shortcut::OpenSettings => Some(Message::OpenSettings),
         },
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message::Message;
+    use crate::settings::{AppSettings, StartupView};
+
+    fn test_app() -> TaskflowApp {
+        TaskflowApp::from_loaded(Workspace::new(), UiPrefs::default(), None)
+    }
+
+    #[test]
+    fn startup_view_setting_opens_agenda_or_keeps_last_project() {
+        let mut app = test_app();
+        app.apply_startup_settings();
+        assert!(!app.agenda.is_open());
+
+        let mut app = test_app();
+        app.settings = AppSettings {
+            startup_view: StartupView::Agenda,
+            ..AppSettings::default()
+        };
+        app.apply_startup_settings();
+        assert!(app.agenda.is_open());
+        assert!(!app.settings_open);
+    }
+
+    #[test]
+    fn agenda_completed_default_is_applied_on_startup() {
+        let mut app = test_app();
+        app.apply_startup_settings();
+        assert!(!app.agenda.show_completed());
+
+        let mut app = test_app();
+        app.settings.agenda_show_completed = true;
+        app.apply_startup_settings();
+        assert!(app.agenda.show_completed());
+    }
+
+    #[test]
+    fn default_priority_is_applied_to_new_tasks() {
+        let mut app = test_app();
+        let entorno = app.workspace.create_entorno("Personal").unwrap();
+        let proyecto = app.workspace.create_proyecto(entorno, "Obriva").unwrap();
+
+        let plain = app.workspace.create_tarea(proyecto, "Plain").unwrap();
+        app.apply_default_priority(plain);
+        assert_eq!(
+            app.workspace.tarea(plain).unwrap().priority(),
+            Priority::None
+        );
+
+        app.settings.default_priority = Priority::Urgent;
+        let urgent = app.workspace.create_tarea(proyecto, "Urgent").unwrap();
+        app.apply_default_priority(urgent);
+        assert_eq!(
+            app.workspace.tarea(urgent).unwrap().priority(),
+            Priority::Urgent
+        );
+    }
+
+    #[test]
+    fn default_board_is_applied_to_new_projects() {
+        let mut app = test_app();
+        let entorno = app.workspace.create_entorno("Personal").unwrap();
+        app.selected_entorno = Some(entorno);
+        app.settings.default_board = taskflow_core::TaskBoard::Kanban;
+        app.settings_open = true;
+        app.proyecto_name_draft = "Board".to_owned();
+        let _ = app.update(Message::CreateProyecto);
+        let proyecto = app
+            .workspace
+            .proyectos()
+            .iter()
+            .find(|proyecto| proyecto.entorno_id() == entorno && proyecto.name() == "Board")
+            .expect("project created");
+        assert_eq!(proyecto.board(), taskflow_core::TaskBoard::Kanban);
+        assert!(!app.settings_open);
+    }
+
+    #[test]
+    fn settings_open_and_close_cleanly() {
+        let mut app = test_app();
+        let _ = app.update(Message::OpenSettings);
+        assert!(app.settings_open);
+
+        let _ = app.update(Message::CloseOverlays);
+        assert!(!app.settings_open);
+
+        let _ = app.update(Message::OpenSettings);
+        let _ = app.update(Message::OpenAgenda);
+        assert!(!app.settings_open);
+        assert!(app.agenda.is_open());
     }
 }

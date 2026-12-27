@@ -310,15 +310,20 @@ fn agenda_row<'a>(item: taskflow_core::AgendaItem<'a>, today: &'a str) -> Elemen
     .interaction(iced::mouse::Interaction::Pointer);
 
     let mut badges: Vec<Element<'a, Message>> = Vec::new();
+    let project_tint = accent_swatch(item.project_color);
+    let project_label = match item.project_icon {
+        Some(icon) => format!("{icon} {}", item.project_name),
+        None => item.project_name.to_owned(),
+    };
     badges.push(
         button(
-            text(item.project_name)
+            text(project_label)
                 .size(scaled(11.0))
-                .color(accent_color()),
+                .color(project_tint),
         )
         .padding([2, 6])
         .on_press(Message::OpenAgendaProject(item.project_id))
-        .style(|_, status| pill_button_style(false, Some(accent_color()), status))
+        .style(move |_, status| pill_button_style(false, Some(project_tint), status))
         .into(),
     );
     if tarea.priority() != Priority::None {

@@ -7,6 +7,7 @@ pub enum Shortcut {
     CloseMenu,
     FocusSearch,
     OpenAgenda,
+    OpenSettings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +17,7 @@ pub enum ShortcutKey {
     KeyF,
     KeyK,
     KeyT,
+    Comma,
     ArrowLeft,
     ArrowRight,
     ArrowUp,
@@ -47,6 +49,7 @@ pub fn from_key_press(
         match key {
             ShortcutKey::KeyB => return Some(Shortcut::ToggleSidebar),
             ShortcutKey::KeyF | ShortcutKey::KeyK => return Some(Shortcut::FocusSearch),
+            ShortcutKey::Comma => return Some(Shortcut::OpenSettings),
             _ => {}
         }
     }
@@ -145,6 +148,33 @@ mod tests {
         };
         assert_eq!(press(ShortcutKey::KeyT, ctrl), None);
         assert_eq!(press(ShortcutKey::KeyK, ctrl_shift), None);
+    }
+
+    #[test]
+    fn ctrl_comma_opens_settings_without_collisions() {
+        let ctrl = ShortcutModifiers {
+            control: true,
+            ..ShortcutModifiers::default()
+        };
+        assert_eq!(
+            press(ShortcutKey::Comma, ctrl),
+            Some(Shortcut::OpenSettings)
+        );
+        assert_eq!(
+            press(ShortcutKey::Comma, ShortcutModifiers::default()),
+            None
+        );
+        let ctrl_shift = ShortcutModifiers {
+            control: true,
+            shift: true,
+            alt: false,
+        };
+        assert_eq!(press(ShortcutKey::Comma, ctrl_shift), None);
+        assert_eq!(
+            press(ShortcutKey::KeyT, ctrl_shift),
+            Some(Shortcut::OpenAgenda)
+        );
+        assert_eq!(press(ShortcutKey::KeyK, ctrl), Some(Shortcut::FocusSearch));
     }
 
     #[test]

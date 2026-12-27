@@ -1,4 +1,5 @@
 use crate::date::{DueStatus, classify_due_date};
+use crate::kanban::KanbanColumnId;
 use crate::proyecto::ProyectoId;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -164,6 +165,7 @@ pub struct Tarea {
     board: TaskBoard,
     done: bool,
     column: KanbanColumn,
+    column_id: Option<KanbanColumnId>,
     priority: Priority,
     due_date: Option<String>,
     notes: String,
@@ -182,13 +184,26 @@ impl Tarea {
         )
     }
 
-    pub(crate) fn kanban(
+    pub(crate) fn kanban_in_column(
         id: TareaId,
         proyecto_id: ProyectoId,
         title: String,
         column: KanbanColumn,
+        column_id: Option<KanbanColumnId>,
     ) -> Self {
-        Self::restore(id, proyecto_id, title, TaskBoard::Kanban, false, column)
+        Self::restore_full(
+            id,
+            proyecto_id,
+            title,
+            TaskBoard::Kanban,
+            false,
+            column,
+            column_id,
+            Priority::None,
+            None,
+            String::new(),
+            Vec::new(),
+        )
     }
 
     pub fn restore(
@@ -226,6 +241,35 @@ impl Tarea {
         notes: String,
         tags: Vec<String>,
     ) -> Self {
+        Self::restore_full(
+            id,
+            proyecto_id,
+            title,
+            board,
+            done,
+            column,
+            None,
+            priority,
+            due_date,
+            notes,
+            tags,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_full(
+        id: TareaId,
+        proyecto_id: ProyectoId,
+        title: String,
+        board: TaskBoard,
+        done: bool,
+        column: KanbanColumn,
+        column_id: Option<KanbanColumnId>,
+        priority: Priority,
+        due_date: Option<String>,
+        notes: String,
+        tags: Vec<String>,
+    ) -> Self {
         Self {
             id,
             proyecto_id,
@@ -233,6 +277,10 @@ impl Tarea {
             board,
             done,
             column,
+            column_id: match board {
+                TaskBoard::Kanban => column_id,
+                TaskBoard::Checklist => None,
+            },
             priority,
             due_date,
             notes,
@@ -263,6 +311,13 @@ impl Tarea {
     pub fn column(&self) -> Option<KanbanColumn> {
         match self.board {
             TaskBoard::Kanban => Some(self.column),
+            TaskBoard::Checklist => None,
+        }
+    }
+
+    pub fn column_id(&self) -> Option<KanbanColumnId> {
+        match self.board {
+            TaskBoard::Kanban => self.column_id,
             TaskBoard::Checklist => None,
         }
     }
@@ -310,8 +365,9 @@ impl Tarea {
         self.done = !self.done;
     }
 
-    pub(crate) fn move_to(&mut self, column: KanbanColumn) {
+    pub(crate) fn move_to_column(&mut self, column: KanbanColumn, column_id: Option<KanbanColumnId>) {
         self.column = column;
+        self.column_id = column_id;
     }
 }
 

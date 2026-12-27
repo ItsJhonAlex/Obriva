@@ -3,11 +3,31 @@ use iced::widget::text_editor;
 use taskflow_core::{TareaDetails, TareaId, TaskBoard, add_days, normalize_tags, today_iso};
 
 use crate::app::{
-    SEARCH_INPUT_ID, TAREA_TITLE_ID, TASK_EDITOR_TITLE_ID, TareaItemMenu, TaskEditor, TaskflowApp,
+    KANBAN_COLUMN_RENAME_ID, KanbanColumnMenu, NEW_KANBAN_COLUMN_ID, SEARCH_INPUT_ID,
+    TAREA_TITLE_ID, TASK_EDITOR_TITLE_ID, TareaItemMenu, TaskEditor, TaskflowApp,
 };
 use crate::message::Message;
 
 impl TaskflowApp {
+    /// Applies the default priority from Settings to a newly created task.
+    pub(crate) fn apply_default_priority(&mut self, id: TareaId) {
+        let priority = self.settings.default_priority;
+        if priority == taskflow_core::Priority::None {
+            return;
+        }
+        let Some(tarea) = self.workspace.tarea(id) else {
+            return;
+        };
+        let details = TareaDetails {
+            title: tarea.title().to_owned(),
+            priority,
+            due_date: tarea.due_date().map(str::to_owned),
+            notes: tarea.notes().to_owned(),
+            tags: tarea.tags().to_vec(),
+        };
+        let _ = self.workspace.update_tarea(id, details);
+    }
+
     fn open_task_editor(&mut self, id: TareaId) -> Task<Message> {
         let in_agenda = self.agenda.is_open() && self.workspace.tarea(id).is_some();
         if !in_agenda && !self.tarea_belongs_to_selected_proyecto(id) {
@@ -88,16 +108,22 @@ impl TaskflowApp {
                     return Task::none();
                 };
 
-                let created = if let Some(column) = self.creating_kanban_column {
-                    self.workspace
-                        .create_kanban_tarea(proyecto_id, &self.tarea_title_draft, column)
+                let created = if let Some(column_id) = self.creating_kanban_column {
+                    self.workspace.create_kanban_tarea_in_column(
+                        proyecto_id,
+                        &self.tarea_title_draft,
+                        column_id,
+                    )
                 } else {
                     self.workspace
                         .create_tarea(proyecto_id, &self.tarea_title_draft)
                 };
 
                 match created {
-                    Ok(_) => self.cancel_tarea_create(),
+                    Ok(id) => {
+                        self.apply_default_priority(id);
+                        self.cancel_tarea_create();
+                    }
                     Err(error) => {
                         self.tarea_error =
                             Some(crate::theme::strings().create_tarea_error(error).to_owned());
@@ -261,11 +287,127 @@ impl TaskflowApp {
                     }
                 }
             }
-            Message::MoveKanbanTarea(column) => {
+            Message::MoveKanbanTarea(column_id) => {
                 if let Some(menu) = self.tarea_item_menu {
-                    let _ = self.workspace.move_kanban_tarea(menu.id, column);
+                    let _ = self
+                        .workspace
+                        .move_kanban_tarea_to_column(menu.id, column_id);
                     self.tarea_item_menu = None;
                 }
+            }
+            Message::MoveKanbanTareaDirect(id, column_id) => {
+                if self.tarea_belongs_to_selected_proyecto(id) {
+                    let _ = self.workspace.move_kanban_tarea_to_column(id, column_id);
+                }
+            }
+            Message::StartAddKanbanColumn => {
+                if self.selected_proyecto.is_some() {
+                    self.close_overlays();
+                    self.adding_kanban_column = true;
+                    self.kanban_column_error = None;
+                    return iced::widget::operation::focus(NEW_KANBAN_COLUMN_ID);
+                }
+            }
+            Message::CancelAddKanbanColumn => {
+                self.cancel_kanban_column_add();
+            }
+            Message::NewKanbanColumnNameChanged(name) => {
+                self.new_column_name_draft = name;
+                self.kanban_column_error = None;
+            }
+            Message::ToggleNewKanbanColumnDone => {
+                self.new_column_is_done = !self.new_column_is_done;
+            }
+            Message::CreateKanbanColumn => {
+                if let Some(proyecto_id) = self.selected_proyecto {
+                    match self.workspace.add_kanban_column(
+                        proyecto_id,
+                        &self.new_column_name_draft,
+                        self.new_column_is_done,
+                    ) {
+                        Ok(_) => self.cancel_kanban_column_add(),
+                        Err(err) => {
+                            self.kanban_column_error = Some(
+                                crate::theme::strings()
+                                    .kanban_column_error(err)
+                                    .to_owned(),
+                            );
+                        }
+                    }
+                }
+            }
+            Message::OpenKanbanColumnMenu(id) => {
+                if self
+                    .workspace
+                    .kanban_column(id)
+                    .is_some_and(|col| self.selected_proyecto == Some(col.proyecto_id()))
+                {
+                    self.close_overlays();
+                    self.kanban_column_menu = Some(KanbanColumnMenu {
+                        id,
+                        x: self.cursor.x,
+                        y: self.cursor.y,
+                    });
+                }
+            }
+            Message::CloseKanbanColumnMenu => {
+                self.kanban_column_menu = None;
+            }
+            Message::StartRenameKanbanColumn => {
+                if let Some(menu) = self.kanban_column_menu
+                    && let Some(col) = self.workspace.kanban_column(menu.id)
+                {
+                    self.editing_kanban_column = Some(menu.id);
+                    self.kanban_column_rename_draft = col.name().to_owned();
+                    self.kanban_column_rename_error = None;
+                    self.kanban_column_menu = None;
+                    return iced::widget::operation::focus(KANBAN_COLUMN_RENAME_ID);
+                }
+            }
+            Message::KanbanColumnRenameChanged(name) => {
+                self.kanban_column_rename_draft = name;
+                self.kanban_column_rename_error = None;
+            }
+            Message::SaveKanbanColumnRename => {
+                if let Some(id) = self.editing_kanban_column {
+                    match self
+                        .workspace
+                        .rename_kanban_column(id, &self.kanban_column_rename_draft)
+                    {
+                        Ok(()) => self.cancel_kanban_column_rename(),
+                        Err(err) => {
+                            self.kanban_column_rename_error = Some(
+                                crate::theme::strings()
+                                    .kanban_column_error(err)
+                                    .to_owned(),
+                            );
+                        }
+                    }
+                }
+            }
+            Message::CancelRenameKanbanColumn => {
+                self.cancel_kanban_column_rename();
+            }
+            Message::ToggleKanbanColumnDone(id) => {
+                if let Some(col) = self.workspace.kanban_column(id) {
+                    let next = !col.is_done();
+                    let _ = self.workspace.set_kanban_column_done(id, next);
+                }
+                self.kanban_column_menu = None;
+            }
+            Message::MoveKanbanColumn(id, delta) => {
+                let _ = self.workspace.move_kanban_column(id, delta);
+                self.kanban_column_menu = None;
+            }
+            Message::DeleteKanbanColumn(id) => {
+                let _ = self.workspace.delete_kanban_column(id);
+                if self.creating_kanban_column == Some(id) {
+                    self.cancel_tarea_create();
+                }
+                if self.editing_kanban_column == Some(id) {
+                    self.cancel_kanban_column_rename();
+                }
+                self.kanban_column_menu = None;
             }
             Message::DeleteTarea => {
                 if let Some(menu) = self.tarea_item_menu {

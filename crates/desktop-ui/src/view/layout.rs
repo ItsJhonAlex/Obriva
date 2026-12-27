@@ -5,13 +5,14 @@ use taskflow_ui::sidebar::{DIVIDER_THICKNESS, Sidebar, SidebarPosition};
 
 use super::checklist;
 use super::dialogs::{
-    confirm_delete_backdrop, confirm_delete_dialog, task_editor_backdrop, task_editor_dialog,
+    appearance_editor_backdrop, appearance_editor_dialog, confirm_delete_backdrop,
+    confirm_delete_dialog, task_editor_backdrop, task_editor_dialog,
 };
 use super::kanban::kanban_drag_ghost;
 use super::menus::{
-    entorno_item_menu, entorno_menu, entorno_menu_backdrop, lado_submenu, menu_backdrop,
-    menu_panel, proyecto_context_menu, proyecto_item_menu_backdrop, tarea_context_menu,
-    tarea_item_menu_backdrop,
+    entorno_item_menu, entorno_menu, entorno_menu_backdrop, kanban_column_context_menu,
+    kanban_column_menu_backdrop, lado_submenu, menu_backdrop, menu_panel, proyecto_context_menu,
+    proyecto_item_menu_backdrop, tarea_context_menu, tarea_item_menu_backdrop,
 };
 pub use super::panels::{EntornoPanel, OverlayMenus, ProjectPanel, TaskPanel};
 use super::sidebar::sidebar_panel;
@@ -76,6 +77,50 @@ pub fn main_layout<'a>(
         .width(Fill)
         .height(Fill)
         .into()
+    } else if entornos.editing.is_some() {
+        stack![
+            shell,
+            appearance_editor_backdrop(Message::CancelEditEntorno),
+            appearance_editor_dialog(
+                strings().edit_entorno_title(),
+                strings().entorno_name(),
+                entornos.rename_input_id,
+                entornos.edit_draft,
+                entornos.edit_color,
+                entornos.edit_icon,
+                entornos.edit_error,
+                Message::EntornoRenameChanged,
+                Message::EntornoEditColorChanged,
+                Message::EntornoEditIconChanged,
+                Message::SaveEntornoRename,
+                Message::CancelEditEntorno,
+            )
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into()
+    } else if proyectos.editing.is_some() {
+        stack![
+            shell,
+            appearance_editor_backdrop(Message::CancelEditProyecto),
+            appearance_editor_dialog(
+                strings().edit_proyecto_title(),
+                strings().proyecto_name(),
+                proyectos.rename_input_id,
+                proyectos.edit_draft,
+                proyectos.edit_color,
+                proyectos.edit_icon,
+                proyectos.edit_error,
+                Message::ProyectoRenameChanged,
+                Message::ProyectoEditColorChanged,
+                Message::ProyectoEditIconChanged,
+                Message::SaveProyectoRename,
+                Message::CancelEditProyecto,
+            )
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into()
     } else if let Some(editor) = tareas.task_editor {
         stack![
             shell,
@@ -115,11 +160,22 @@ pub fn main_layout<'a>(
         .width(Fill)
         .height(Fill)
         .into()
+    } else if let Some((col_id, x, y)) = menus.kanban_column_menu {
+        let project_cols = tareas.columns_of_selected_proyecto();
+        stack![
+            shell,
+            kanban_column_menu_backdrop(),
+            kanban_column_context_menu(x, y, col_id, &project_cols)
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into()
     } else if let Some((x, y)) = menus.tarea_item {
+        let project_cols = tareas.columns_of_selected_proyecto();
         stack![
             shell,
             tarea_item_menu_backdrop(),
-            tarea_context_menu(x, y, menus.tarea_kanban_column)
+            tarea_context_menu(x, y, menus.tarea_kanban_column, &project_cols)
         ]
         .width(Fill)
         .height(Fill)
@@ -201,8 +257,9 @@ pub(super) fn content_panel<'a>(
     let proyecto = proyectos.selected_proyecto();
 
     let body: Element<'_, Message> = match (entorno, proyecto) {
+        _ if tareas.settings_open => super::settings::settings_view(tareas.settings),
         _ if tareas.agenda.state.is_open() => super::agenda::agenda_view(tareas.agenda),
-        (_, Some(proyecto)) => checklist::task_board(proyecto.name(), tareas),
+        (_, Some(proyecto)) => checklist::task_board(proyecto, tareas),
         (Some(entorno), None) if proyectos.of_selected_entorno().is_empty() => column![
             text(entorno.name()).size(scaled(22.0)).color(text_color()),
             text(strings().empty_entorno_proyectos())

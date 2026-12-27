@@ -6,4 +6,5 @@ pub mod layout;
 pub mod menus;
 pub mod panels;
 pub mod search;
+pub mod settings;
 pub mod sidebar;
