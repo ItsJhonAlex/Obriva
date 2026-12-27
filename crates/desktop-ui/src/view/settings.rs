@@ -1,4 +1,6 @@
-use iced::widget::{button, column, container, row, scrollable, space, text};
+use std::path::Path;
+
+use iced::widget::{button, column, container, row, scrollable, space, text, text_input};
 use iced::{Border, Element, Fill};
 use taskflow_core::{Priority, TaskBoard};
 
@@ -15,6 +17,11 @@ pub struct SettingsPanel<'a> {
     pub stats: WorkspaceStats,
     pub db_path: &'a str,
     pub notice: Option<&'a SettingsNotice>,
+    pub backups: &'a [crate::settings::BackupEntry],
+    pub restore_confirm: Option<&'a Path>,
+    pub import_path: &'a str,
+    pub can_undo: bool,
+    pub can_redo: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +30,9 @@ pub enum SettingsNotice {
     BackupFailed,
     OpenFolderFailed,
     SettingsSaveFailed,
+    ImportRestored { file: String, safety_backup: String },
+    ImportFailed(crate::settings::BackupImportError),
+    ImportPathEmpty,
 }
 
 pub(super) fn settings_view<'a>(panel: SettingsPanel<'a>) -> Element<'a, Message> {
@@ -168,12 +178,18 @@ pub(super) fn settings_view<'a>(panel: SettingsPanel<'a>) -> Element<'a, Message
                 primary_button(s.settings_create_backup(), Message::CreateJsonBackup),
             ]
             .spacing(8),
+            backup_list(panel),
+            import_from_path(panel),
         ]
         .spacing(12)
         .into(),
     ));
 
-    let shortcuts: [(&str, &'static str); 8] = [
+    content = content.push(history_controls(panel));
+
+    let shortcuts: [(&str, &'static str); 10] = [
+        ("Ctrl+Z", s.shortcut_undo()),
+        ("Ctrl+Y / Ctrl+Shift+Z", s.shortcut_redo()),
         ("Ctrl+K / Ctrl+F", s.shortcut_search()),
         ("Ctrl+Shift+T", s.shortcut_agenda()),
         ("Ctrl+Shift+C", s.shortcut_calendar()),
@@ -319,6 +335,12 @@ fn notice_banner(notice: &SettingsNotice) -> Element<'_, Message> {
         SettingsNotice::BackupFailed => (s.settings_backup_failed().to_owned(), danger()),
         SettingsNotice::OpenFolderFailed => (s.settings_open_folder_failed().to_owned(), danger()),
         SettingsNotice::SettingsSaveFailed => (s.settings_save_failed().to_owned(), danger()),
+        SettingsNotice::ImportRestored {
+            file,
+            safety_backup,
+        } => (s.settings_import_restored(file, safety_backup), accent_color()),
+        SettingsNotice::ImportFailed(error) => (s.settings_import_failed(error), danger()),
+        SettingsNotice::ImportPathEmpty => (s.settings_import_path_empty().to_owned(), danger()),
     };
     container(
         row![
@@ -342,4 +364,157 @@ fn notice_banner(notice: &SettingsNotice) -> Element<'_, Message> {
         ..container::Style::default()
     })
     .into()
+}
+
+fn format_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+fn backup_list<'a>(panel: SettingsPanel<'a>) -> Element<'a, Message> {
+    let s = strings();
+    let mut list = column![
+        row![
+            text(s.settings_backups_found())
+                .size(scaled(12.0))
+                .color(muted())
+                .width(Fill),
+            secondary_button(s.settings_refresh_backups(), Message::RefreshBackups),
+        ]
+        .spacing(8)
+        .align_y(iced::Center),
+    ]
+    .spacing(6)
+    .width(Fill);
+
+    if panel.backups.is_empty() {
+        list = list.push(note(s.settings_no_backups()));
+        return list.into();
+    }
+
+    for entry in panel.backups {
+        let confirming = panel.restore_confirm == Some(entry.path.as_path());
+        let mut line = row![
+            column![
+                text(entry.filename.clone())
+                    .size(scaled(12.5))
+                    .color(text_color()),
+                text(format_size(entry.size)).size(scaled(11.0)).color(muted()),
+            ]
+            .spacing(2)
+            .width(Fill),
+        ]
+        .spacing(6)
+        .align_y(iced::Center);
+
+        if confirming {
+            line = line.push(
+                text(s.settings_restore_question())
+                    .size(scaled(11.5))
+                    .color(danger()),
+            );
+            line = line.push(danger_button(
+                s.settings_confirm_restore(),
+                Message::ConfirmRestoreBackup,
+            ));
+            line = line.push(secondary_button(
+                s.settings_cancel_restore(),
+                Message::CancelRestoreBackup,
+            ));
+        } else {
+            line = line.push(secondary_button(
+                s.settings_restore(),
+                Message::RequestRestoreBackup(entry.path.clone()),
+            ));
+        }
+
+        list = list.push(
+            container(line)
+                .width(Fill)
+                .padding([6, 10])
+                .style(move |_| container::Style {
+                    background: Some(content_bg().into()),
+                    border: Border {
+                        color: if confirming { danger() } else { menu_border() },
+                        width: 1.0,
+                        radius: 6.0.into(),
+                    },
+                    ..container::Style::default()
+                }),
+        );
+    }
+    list.into()
+}
+
+fn import_from_path<'a>(panel: SettingsPanel<'a>) -> Element<'a, Message> {
+    let s = strings();
+    column![
+        text(s.settings_import_path_label())
+            .size(scaled(12.0))
+            .color(muted()),
+        row![
+            text_input(s.settings_import_path_placeholder(), panel.import_path)
+                .id(crate::app::IMPORT_PATH_ID)
+                .on_input(Message::ImportPathChanged)
+                .on_submit(Message::ImportBackupFromPath)
+                .size(scaled(12.5))
+                .padding([6, 10])
+                .width(Fill),
+            primary_button(s.settings_import_from_path(), Message::ImportBackupFromPath),
+        ]
+        .spacing(8)
+        .align_y(iced::Center),
+        note(s.settings_import_hint()),
+    ]
+    .spacing(6)
+    .width(Fill)
+    .into()
+}
+
+fn history_controls<'a>(panel: SettingsPanel<'a>) -> Element<'a, Message> {
+    let s = strings();
+    section(
+        s.settings_history(),
+        column![
+            row![
+                history_button(s.undo(), panel.can_undo, Message::Undo),
+                history_button(s.redo(), panel.can_redo, Message::Redo),
+            ]
+            .spacing(8),
+            note(s.settings_history_hint()),
+        ]
+        .spacing(8)
+        .into(),
+    )
+}
+
+fn history_button(
+    label: &'static str,
+    enabled: bool,
+    message: Message,
+) -> Element<'static, Message> {
+    let mut control = button(text(label).size(scaled(12.5)).color(if enabled {
+        text_color()
+    } else {
+        muted()
+    }))
+    .padding([6, 12])
+    .style(|_, status| menu_button_style(content_bg(), status));
+    if enabled {
+        control = control.on_press(message);
+    }
+    control.into()
+}
+
+fn danger_button(label: &'static str, message: Message) -> Element<'static, Message> {
+    button(text(label).size(scaled(12.5)).color(danger()))
+        .padding([6, 12])
+        .on_press(message)
+        .style(|_, status| menu_button_style(content_bg(), status))
+        .into()
 }

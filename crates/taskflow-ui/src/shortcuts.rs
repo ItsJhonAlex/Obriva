@@ -9,6 +9,8 @@ pub enum Shortcut {
     OpenAgenda,
     OpenSettings,
     OpenCalendar,
+    Undo,
+    Redo,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +21,8 @@ pub enum ShortcutKey {
     KeyK,
     KeyT,
     KeyC,
+    KeyZ,
+    KeyY,
     Comma,
     ArrowLeft,
     ArrowRight,
@@ -54,6 +58,19 @@ pub fn from_key_press(
             ShortcutKey::Comma => return Some(Shortcut::OpenSettings),
             _ => {}
         }
+    }
+
+    // Ctrl+Z undoes the last workspace change.
+    if modifiers.control && !modifiers.shift && !modifiers.alt && key == ShortcutKey::KeyZ {
+        return Some(Shortcut::Undo);
+    }
+
+    // Ctrl+Y or Ctrl+Shift+Z redoes the last undone change.
+    if modifiers.control && !modifiers.alt && key == ShortcutKey::KeyY && !modifiers.shift {
+        return Some(Shortcut::Redo);
+    }
+    if modifiers.control && modifiers.shift && !modifiers.alt && key == ShortcutKey::KeyZ {
+        return Some(Shortcut::Redo);
     }
 
     // Ctrl+Shift+C opens or toggles the monthly Calendar view.
@@ -220,6 +237,68 @@ mod tests {
         assert_eq!(press(ShortcutKey::KeyB, ctrl), Some(Shortcut::ToggleSidebar));
         assert_eq!(press(ShortcutKey::KeyK, ctrl), Some(Shortcut::FocusSearch));
         assert_eq!(press(ShortcutKey::KeyF, ctrl), Some(Shortcut::FocusSearch));
+    }
+
+    #[test]
+    fn ctrl_z_undoes_and_ctrl_y_or_ctrl_shift_z_redoes() {
+        let ctrl = ShortcutModifiers {
+            control: true,
+            ..ShortcutModifiers::default()
+        };
+        let ctrl_shift = ShortcutModifiers {
+            control: true,
+            shift: true,
+            alt: false,
+        };
+        assert_eq!(press(ShortcutKey::KeyZ, ctrl), Some(Shortcut::Undo));
+        assert_eq!(press(ShortcutKey::KeyY, ctrl), Some(Shortcut::Redo));
+        assert_eq!(press(ShortcutKey::KeyZ, ctrl_shift), Some(Shortcut::Redo));
+
+        // No collisions with plain keys, Shift alone, or Ctrl+Alt combinations.
+        assert_eq!(press(ShortcutKey::KeyZ, ShortcutModifiers::default()), None);
+        assert_eq!(press(ShortcutKey::KeyY, ShortcutModifiers::default()), None);
+        assert_eq!(
+            press(
+                ShortcutKey::KeyZ,
+                ShortcutModifiers {
+                    shift: true,
+                    ..ShortcutModifiers::default()
+                }
+            ),
+            None
+        );
+        let ctrl_alt = ShortcutModifiers {
+            control: true,
+            alt: true,
+            shift: false,
+        };
+        assert_eq!(press(ShortcutKey::KeyZ, ctrl_alt), None);
+        assert_eq!(press(ShortcutKey::KeyY, ctrl_alt), None);
+        assert_eq!(press(ShortcutKey::KeyY, ctrl_shift), None);
+        assert_eq!(
+            press(
+                ShortcutKey::KeyZ,
+                ShortcutModifiers {
+                    control: true,
+                    shift: true,
+                    alt: true,
+                }
+            ),
+            None
+        );
+
+        // Existing shortcuts keep working.
+        assert_eq!(press(ShortcutKey::KeyB, ctrl), Some(Shortcut::ToggleSidebar));
+        assert_eq!(press(ShortcutKey::KeyK, ctrl), Some(Shortcut::FocusSearch));
+        assert_eq!(press(ShortcutKey::Comma, ctrl), Some(Shortcut::OpenSettings));
+        assert_eq!(
+            press(ShortcutKey::KeyT, ctrl_shift),
+            Some(Shortcut::OpenAgenda)
+        );
+        assert_eq!(
+            press(ShortcutKey::KeyC, ctrl_shift),
+            Some(Shortcut::OpenCalendar)
+        );
     }
 
     #[test]

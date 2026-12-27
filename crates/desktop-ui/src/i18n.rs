@@ -685,6 +685,148 @@ impl Strings {
         self.pick("Confirm the current input", "Confirmar la entrada actual")
     }
 
+    pub fn settings_backups_found(self) -> &'static str {
+        self.pick("Saved backups", "Copias guardadas")
+    }
+
+    pub fn settings_refresh_backups(self) -> &'static str {
+        self.pick("Refresh", "Actualizar")
+    }
+
+    pub fn settings_no_backups(self) -> &'static str {
+        self.pick(
+            "No backups in the backups folder yet.",
+            "Todavía no hay copias en la carpeta de respaldos.",
+        )
+    }
+
+    pub fn settings_restore(self) -> &'static str {
+        self.pick("Restore", "Restaurar")
+    }
+
+    pub fn settings_restore_question(self) -> &'static str {
+        self.pick(
+            "Replace current data with this backup?",
+            "¿Reemplazar los datos actuales con esta copia?",
+        )
+    }
+
+    pub fn settings_confirm_restore(self) -> &'static str {
+        self.pick("Confirm restore", "Confirmar restauración")
+    }
+
+    pub fn settings_cancel_restore(self) -> &'static str {
+        self.pick("Cancel", "Cancelar")
+    }
+
+    pub fn settings_import_path_label(self) -> &'static str {
+        self.pick(
+            "Import a backup from any folder",
+            "Importar una copia desde cualquier carpeta",
+        )
+    }
+
+    pub fn settings_import_path_placeholder(self) -> &'static str {
+        self.pick(
+            "Full path to a .json backup",
+            "Ruta completa a una copia .json",
+        )
+    }
+
+    pub fn settings_import_from_path(self) -> &'static str {
+        self.pick("Import from path", "Importar desde ruta")
+    }
+
+    pub fn settings_import_hint(self) -> &'static str {
+        self.pick(
+            "Before restoring, Obriva saves the current data as a safety backup. You can also undo the restore with Ctrl+Z.",
+            "Antes de restaurar, Obriva guarda los datos actuales como copia de seguridad. También puedes deshacer la restauración con Ctrl+Z.",
+        )
+    }
+
+    pub fn settings_import_restored(self, file: &str, safety_backup: &str) -> String {
+        match self.language {
+            Language::En => format!(
+                "Restored {file}. Previous data saved as {safety_backup}. Press Ctrl+Z to undo."
+            ),
+            Language::Es => format!(
+                "Se restauró {file}. Los datos anteriores se guardaron como {safety_backup}. Presiona Ctrl+Z para deshacer."
+            ),
+        }
+    }
+
+    pub fn settings_import_failed(self, error: &crate::settings::BackupImportError) -> String {
+        use crate::settings::BackupImportError as E;
+        let detail = match (self.language, error) {
+            (Language::En, E::ReadFailed(_)) => "the file could not be read".to_owned(),
+            (Language::Es, E::ReadFailed(_)) => "no se pudo leer el archivo".to_owned(),
+            (Language::En, E::InvalidJson(_)) => "the file is not valid JSON".to_owned(),
+            (Language::Es, E::InvalidJson(_)) => "el archivo no es JSON válido".to_owned(),
+            (Language::En, E::NotABackup) => "the file is not an Obriva backup".to_owned(),
+            (Language::Es, E::NotABackup) => "el archivo no es una copia de Obriva".to_owned(),
+            (Language::En, E::MissingArray(name)) => format!("the \"{name}\" list is missing"),
+            (Language::Es, E::MissingArray(name)) => format!("falta la lista \"{name}\""),
+            (Language::En, E::InvalidField(detail)) => format!("invalid data ({detail})"),
+            (Language::Es, E::InvalidField(detail)) => format!("datos inválidos ({detail})"),
+            (Language::En, E::DuplicateId { kind, id }) => {
+                format!("duplicate {kind} id {id}")
+            }
+            (Language::Es, E::DuplicateId { kind, id }) => {
+                format!("id {id} duplicado ({kind})")
+            }
+            (Language::En, E::DanglingReference { kind, id, parent }) => {
+                format!("{kind} {id} references missing item {parent}")
+            }
+            (Language::Es, E::DanglingReference { kind, id, parent }) => {
+                format!("{kind} {id} hace referencia al elemento inexistente {parent}")
+            }
+            (Language::En, E::SafetyBackupFailed(_)) => {
+                "the safety backup could not be created, so nothing was changed".to_owned()
+            }
+            (Language::Es, E::SafetyBackupFailed(_)) => {
+                "no se pudo crear la copia de seguridad previa, así que no se cambió nada".to_owned()
+            }
+        };
+        match self.language {
+            Language::En => format!("The backup could not be imported: {detail}."),
+            Language::Es => format!("No se pudo importar la copia: {detail}."),
+        }
+    }
+
+    pub fn settings_import_path_empty(self) -> &'static str {
+        self.pick(
+            "Enter the path of a .json backup first.",
+            "Primero escribe la ruta de una copia .json.",
+        )
+    }
+
+    pub fn settings_history(self) -> &'static str {
+        self.pick("Undo & redo", "Deshacer y rehacer")
+    }
+
+    pub fn settings_history_hint(self) -> &'static str {
+        self.pick(
+            "Undo or redo changes to spaces, projects, tasks and restored backups. While typing in a text field, Ctrl+Z is left to the text field.",
+            "Deshaz o rehaz cambios en entornos, proyectos, tareas y copias restauradas. Mientras escribes en un campo de texto, Ctrl+Z se deja al campo.",
+        )
+    }
+
+    pub fn undo(self) -> &'static str {
+        self.pick("Undo", "Deshacer")
+    }
+
+    pub fn redo(self) -> &'static str {
+        self.pick("Redo", "Rehacer")
+    }
+
+    pub fn shortcut_undo(self) -> &'static str {
+        self.pick("Undo the last change", "Deshacer el último cambio")
+    }
+
+    pub fn shortcut_redo(self) -> &'static str {
+        self.pick("Redo the last undone change", "Rehacer el último cambio deshecho")
+    }
+
     pub fn settings_about(self) -> &'static str {
         self.pick("About", "Acerca de")
     }

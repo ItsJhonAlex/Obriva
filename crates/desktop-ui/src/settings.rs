@@ -401,6 +401,463 @@ pub fn write_backup(
     Ok(path)
 }
 
+
+/// A JSON backup file found in \`<data_dir>/backups/\`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupEntry {
+    pub filename: String,
+    pub path: PathBuf,
+    pub size: u64,
+}
+
+/// Why a JSON backup could not be imported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackupImportError {
+    /// The file could not be read.
+    ReadFailed(String),
+    /// The contents are not valid JSON.
+    InvalidJson(String),
+    /// The JSON is valid but not an Obriva backup object.
+    NotABackup,
+    /// A required top-level array is missing.
+    MissingArray(&'static str),
+    /// An entry is missing a required field or has the wrong type.
+    InvalidField(String),
+    /// Two entries share the same id.
+    DuplicateId { kind: &'static str, id: u64 },
+    /// An entry references a parent that is not in the backup.
+    DanglingReference {
+        kind: &'static str,
+        id: u64,
+        parent: u64,
+    },
+    /// The safety backup of the current data could not be written.
+    SafetyBackupFailed(String),
+}
+
+impl std::fmt::Display for BackupImportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ReadFailed(detail) => write!(f, "could not read the file: {detail}"),
+            Self::InvalidJson(detail) => write!(f, "invalid JSON: {detail}"),
+            Self::NotABackup => write!(f, "not an Obriva backup"),
+            Self::MissingArray(name) => write!(f, "missing \"{name}\" array"),
+            Self::InvalidField(detail) => write!(f, "invalid field: {detail}"),
+            Self::DuplicateId { kind, id } => write!(f, "duplicate {kind} id {id}"),
+            Self::DanglingReference { kind, id, parent } => {
+                write!(f, "{kind} {id} references missing parent {parent}")
+            }
+            Self::SafetyBackupFailed(detail) => {
+                write!(f, "could not create the safety backup: {detail}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for BackupImportError {}
+
+/// Result of a successful import: the restored workspace and the file name of
+/// the safety backup written before replacing the current data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedBackup {
+    pub workspace: Workspace,
+    pub safety_backup: String,
+}
+
+fn field_error(detail: impl Into<String>) -> BackupImportError {
+    BackupImportError::InvalidField(detail.into())
+}
+
+fn required_u64(
+    value: &serde_json::Value,
+    key: &str,
+    context: &str,
+) -> Result<u64, BackupImportError> {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| field_error(format!("{context}: missing or invalid \"{key}\"")))
+}
+
+fn required_str<'a>(
+    value: &'a serde_json::Value,
+    key: &str,
+    context: &str,
+) -> Result<&'a str, BackupImportError> {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| field_error(format!("{context}: missing or invalid \"{key}\"")))
+}
+
+fn optional_str<'a>(
+    value: &'a serde_json::Value,
+    key: &str,
+    context: &str,
+) -> Result<Option<&'a str>, BackupImportError> {
+    match value.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(text)) => Ok(Some(text.as_str())),
+        Some(_) => Err(field_error(format!("{context}: \"{key}\" must be text"))),
+    }
+}
+
+fn optional_bool(
+    value: &serde_json::Value,
+    key: &str,
+    context: &str,
+    default: bool,
+) -> Result<bool, BackupImportError> {
+    match value.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(default),
+        Some(serde_json::Value::Bool(flag)) => Ok(*flag),
+        Some(_) => Err(field_error(format!(
+            "{context}: \"{key}\" must be true or false"
+        ))),
+    }
+}
+
+fn required_array<'a>(
+    document: &'a serde_json::Value,
+    key: &'static str,
+) -> Result<&'a Vec<serde_json::Value>, BackupImportError> {
+    match document.get(key) {
+        None | Some(serde_json::Value::Null) => Err(BackupImportError::MissingArray(key)),
+        Some(serde_json::Value::Array(items)) => Ok(items),
+        Some(_) => Err(field_error(format!("\"{key}\" must be an array"))),
+    }
+}
+
+fn object_entry<'a>(
+    value: &'a serde_json::Value,
+    context: &str,
+) -> Result<&'a serde_json::Value, BackupImportError> {
+    if value.is_object() {
+        Ok(value)
+    } else {
+        Err(field_error(format!("{context}: expected an object")))
+    }
+}
+
+fn check_unique(
+    seen: &mut std::collections::HashSet<u64>,
+    kind: &'static str,
+    id: u64,
+) -> Result<(), BackupImportError> {
+    if seen.insert(id) {
+        Ok(())
+    } else {
+        Err(BackupImportError::DuplicateId { kind, id })
+    }
+}
+
+/// Parses and validates an Obriva JSON backup.
+///
+/// Older backups without \`kanban_columns\`, colors, icons, rich task fields or
+/// \`subtareas\` import cleanly with defaults. Invalid JSON, missing required
+/// arrays, duplicate ids and dangling references are rejected.
+pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
+    use std::collections::HashSet;
+    use taskflow_core::{
+        AccentColor, Entorno, EntornoId, KanbanColumn, KanbanColumnDef, KanbanColumnId, Priority,
+        Proyecto, ProyectoId, Subtarea, SubtareaId, Tarea, TareaId, TaskBoard, is_valid_iso_date,
+    };
+
+    let raw = json.trim_start_matches('\u{feff}');
+    let document: serde_json::Value = serde_json::from_str(raw)
+        .map_err(|error| BackupImportError::InvalidJson(error.to_string()))?;
+    if !document.is_object() {
+        return Err(BackupImportError::NotABackup);
+    }
+
+    // Spaces.
+    let mut entorno_ids = HashSet::new();
+    let mut entornos = Vec::new();
+    for (index, entry) in required_array(&document, "entornos")?.iter().enumerate() {
+        let context = format!("entornos[{index}]");
+        let entry = object_entry(entry, &context)?;
+        let id = required_u64(entry, "id", &context)?;
+        check_unique(&mut entorno_ids, "space", id)?;
+        let name = required_str(entry, "name", &context)?.to_owned();
+        let color = optional_str(entry, "color", &context)?
+            .map(AccentColor::from_key)
+            .unwrap_or_default();
+        let icon = optional_str(entry, "icon", &context)?.map(str::to_owned);
+        entornos.push(Entorno::restore(EntornoId::new(id), name, color, icon));
+    }
+
+    // Projects.
+    let mut proyecto_ids = HashSet::new();
+    let mut proyectos = Vec::new();
+    for (index, entry) in required_array(&document, "proyectos")?.iter().enumerate() {
+        let context = format!("proyectos[{index}]");
+        let entry = object_entry(entry, &context)?;
+        let id = required_u64(entry, "id", &context)?;
+        check_unique(&mut proyecto_ids, "project", id)?;
+        let entorno_id = required_u64(entry, "entorno_id", &context)?;
+        if !entorno_ids.contains(&entorno_id) {
+            return Err(BackupImportError::DanglingReference {
+                kind: "project",
+                id,
+                parent: entorno_id,
+            });
+        }
+        let name = required_str(entry, "name", &context)?.to_owned();
+        let board = optional_str(entry, "board", &context)?
+            .map(TaskBoard::from_key)
+            .unwrap_or(TaskBoard::Checklist);
+        let color = optional_str(entry, "color", &context)?
+            .map(AccentColor::from_key)
+            .unwrap_or_default();
+        let icon = optional_str(entry, "icon", &context)?.map(str::to_owned);
+        proyectos.push(Proyecto::restore_with_style(
+            ProyectoId::new(id),
+            EntornoId::new(entorno_id),
+            name,
+            board,
+            color,
+            icon,
+        ));
+    }
+
+    // Kanban columns (optional: older backups get the default three columns).
+    let mut column_ids = HashSet::new();
+    let mut kanban_columns = Vec::new();
+    let column_entries: &[serde_json::Value] = match document.get("kanban_columns") {
+        None | Some(serde_json::Value::Null) => &[],
+        Some(serde_json::Value::Array(items)) => items,
+        Some(_) => return Err(field_error("\"kanban_columns\" must be an array")),
+    };
+    for (index, entry) in column_entries.iter().enumerate() {
+        let context = format!("kanban_columns[{index}]");
+        let entry = object_entry(entry, &context)?;
+        let id = required_u64(entry, "id", &context)?;
+        check_unique(&mut column_ids, "column", id)?;
+        let proyecto_id = required_u64(entry, "proyecto_id", &context)?;
+        if !proyecto_ids.contains(&proyecto_id) {
+            return Err(BackupImportError::DanglingReference {
+                kind: "column",
+                id,
+                parent: proyecto_id,
+            });
+        }
+        let name = required_str(entry, "name", &context)?.to_owned();
+        let position = match entry.get("position") {
+            None | Some(serde_json::Value::Null) => index,
+            Some(value) => value
+                .as_u64()
+                .map(|position| position as usize)
+                .ok_or_else(|| field_error(format!("{context}: \"position\" must be a number")))?,
+        };
+        let is_done = optional_bool(entry, "is_done", &context, false)?;
+        kanban_columns.push(KanbanColumnDef::restore(
+            KanbanColumnId::new(id),
+            ProyectoId::new(proyecto_id),
+            name,
+            position,
+            is_done,
+        ));
+    }
+
+    // Tasks.
+    let mut tarea_ids = HashSet::new();
+    let mut subtarea_ids = HashSet::new();
+    let mut tareas = Vec::new();
+    for (index, entry) in required_array(&document, "tareas")?.iter().enumerate() {
+        let context = format!("tareas[{index}]");
+        let entry = object_entry(entry, &context)?;
+        let id = required_u64(entry, "id", &context)?;
+        check_unique(&mut tarea_ids, "task", id)?;
+        let proyecto_id = required_u64(entry, "proyecto_id", &context)?;
+        if !proyecto_ids.contains(&proyecto_id) {
+            return Err(BackupImportError::DanglingReference {
+                kind: "task",
+                id,
+                parent: proyecto_id,
+            });
+        }
+        let title = required_str(entry, "title", &context)?.to_owned();
+        let board = optional_str(entry, "board", &context)?
+            .map(TaskBoard::from_key)
+            .unwrap_or(TaskBoard::Checklist);
+        let done = optional_bool(entry, "done", &context, false)?;
+        let column = match optional_str(entry, "column", &context)? {
+            Some(key) => KanbanColumn::from_key(key),
+            None if done && board == TaskBoard::Kanban => KanbanColumn::Done,
+            None => KanbanColumn::Todo,
+        };
+        let column_id = match entry.get("column_id") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(value) => Some(KanbanColumnId::new(value.as_u64().ok_or_else(|| {
+                field_error(format!("{context}: \"column_id\" must be a number"))
+            })?)),
+        };
+        let priority = optional_str(entry, "priority", &context)?
+            .map(Priority::from_key)
+            .unwrap_or_default();
+        let due_date = match optional_str(entry, "due_date", &context)? {
+            Some(date) if !date.trim().is_empty() => {
+                let date = date.trim();
+                if !is_valid_iso_date(date) {
+                    return Err(field_error(format!(
+                        "{context}: \"due_date\" must be YYYY-MM-DD"
+                    )));
+                }
+                Some(date.to_owned())
+            }
+            _ => None,
+        };
+        let notes = optional_str(entry, "notes", &context)?
+            .unwrap_or_default()
+            .to_owned();
+        let tags = match entry.get("tags") {
+            None | Some(serde_json::Value::Null) => Vec::new(),
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .map(|tag| {
+                    tag.as_str().map(str::to_owned).ok_or_else(|| {
+                        field_error(format!("{context}: \"tags\" must be a list of text"))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            Some(_) => return Err(field_error(format!("{context}: \"tags\" must be a list"))),
+        };
+        let mut subtareas = Vec::new();
+        match entry.get("subtareas") {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::Array(items)) => {
+                for (sub_index, sub) in items.iter().enumerate() {
+                    let sub_context = format!("{context}.subtareas[{sub_index}]");
+                    let sub = object_entry(sub, &sub_context)?;
+                    let sub_id = required_u64(sub, "id", &sub_context)?;
+                    check_unique(&mut subtarea_ids, "subtask", sub_id)?;
+                    let sub_title = required_str(sub, "title", &sub_context)?.to_owned();
+                    let sub_done = optional_bool(sub, "done", &sub_context, false)?;
+                    subtareas.push(Subtarea::restore(
+                        SubtareaId::new(sub_id),
+                        sub_title,
+                        sub_done,
+                    ));
+                }
+            }
+            Some(_) => {
+                return Err(field_error(format!(
+                    "{context}: \"subtareas\" must be a list"
+                )));
+            }
+        }
+
+        tareas.push(Tarea::restore_with_subtareas(
+            TareaId::new(id),
+            ProyectoId::new(proyecto_id),
+            title,
+            board,
+            done,
+            column,
+            column_id,
+            priority,
+            due_date,
+            notes,
+            tags,
+            subtareas,
+        ));
+    }
+
+    Ok(Workspace::restore_with_columns(
+        entornos,
+        proyectos,
+        kanban_columns,
+        tareas,
+    ))
+}
+
+/// Lists \`*.json\` backups in \`<data_dir>/backups/\`, newest first.
+pub fn list_json_backups(data_dir: &Path) -> Vec<BackupEntry> {
+    let dir = data_dir.join(BACKUPS_DIR);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut backups: Vec<(std::time::SystemTime, BackupEntry)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let path = entry.path();
+            let is_json = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+            if !is_json {
+                return None;
+            }
+            let metadata = entry.metadata().ok()?;
+            if !metadata.is_file() {
+                return None;
+            }
+            let modified = metadata
+                .modified()
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            Some((
+                modified,
+                BackupEntry {
+                    filename: entry.file_name().to_string_lossy().into_owned(),
+                    path,
+                    size: metadata.len(),
+                },
+            ))
+        })
+        .collect();
+    backups.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.filename.cmp(&a.1.filename)));
+    backups.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// Reads and validates \`path\`, then writes a safety backup of
+/// \`current_workspace\` as \`obriva-pre-import-<timestamp>.json\`.
+///
+/// The target file is validated first, so a bad backup never touches current
+/// data and never creates a safety file.
+pub fn import_json_backup(
+    path: &Path,
+    current_workspace: &Workspace,
+    data_dir: &Path,
+) -> Result<ImportedBackup, BackupImportError> {
+    let raw = fs::read_to_string(path)
+        .map_err(|error| BackupImportError::ReadFailed(error.to_string()))?;
+    let workspace = parse_json_backup(&raw)?;
+    let safety = write_named_backup(
+        data_dir,
+        current_workspace,
+        "obriva-pre-import",
+        &local_timestamp(),
+    )
+    .map_err(|error| BackupImportError::SafetyBackupFailed(error.to_string()))?;
+    Ok(ImportedBackup {
+        workspace,
+        safety_backup: safety
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    })
+}
+
+fn write_named_backup(
+    data_dir: &Path,
+    workspace: &Workspace,
+    prefix: &str,
+    timestamp: &str,
+) -> std::io::Result<PathBuf> {
+    let dir = data_dir.join(BACKUPS_DIR);
+    fs::create_dir_all(&dir)?;
+    let mut path = dir.join(format!("{prefix}-{timestamp}.json"));
+    let mut suffix = 2;
+    while path.exists() {
+        path = dir.join(format!("{prefix}-{timestamp}-{suffix}.json"));
+        suffix += 1;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, backup_json(workspace, timestamp))?;
+    fs::rename(&tmp, &path)?;
+    Ok(path)
+}
+
 /// Opens a folder in the system file manager.
 pub fn open_folder(path: &Path) -> std::io::Result<()> {
     fs::create_dir_all(path)?;
@@ -674,5 +1131,180 @@ mod tests {
         assert_eq!(subs[0]["done"], true);
         assert_eq!(subs[1]["id"], s2.get());
         assert_eq!(subs[1]["done"], false);
+    }
+
+    fn rich_workspace() -> Workspace {
+        use taskflow_core::{AccentColor, Priority, TareaDetails};
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        ws.set_entorno_appearance(e, AccentColor::Blue, Some("★".into()))
+            .unwrap();
+        let work = ws.create_entorno("Trabajo").unwrap();
+        let home = ws.create_proyecto(e, "Home").unwrap();
+        let obriva = ws.create_proyecto(work, "Obriva").unwrap();
+        ws.set_proyecto_appearance(obriva, AccentColor::Teal, Some("⚡".into()))
+            .unwrap();
+        ws.set_proyecto_board(obriva, TaskBoard::Kanban).unwrap();
+        let review = ws.add_kanban_column(obriva, "Review", false).unwrap();
+        ws.add_kanban_column(obriva, "Shipped", true).unwrap();
+        let card = ws
+            .create_kanban_tarea_in_column(obriva, "Audit", review)
+            .unwrap();
+        ws.update_tarea(
+            card,
+            TareaDetails {
+                title: "Audit".into(),
+                priority: Priority::High,
+                due_date: Some("2026-12-31".into()),
+                notes: "Check the release".into(),
+                tags: vec!["release".into(), "qa".into()],
+            },
+        )
+        .unwrap();
+        let sub = ws.create_subtarea(card, "Checksums").unwrap();
+        ws.create_subtarea(card, "VirusTotal").unwrap();
+        ws.toggle_subtarea(card, sub).unwrap();
+        let task = ws.create_tarea(home, "Buy milk").unwrap();
+        ws.create_subtarea(task, "Whole milk").unwrap();
+        ws
+    }
+
+    #[test]
+    fn backup_export_import_round_trip_preserves_everything() {
+        let ws = rich_workspace();
+        let raw = backup_json(&ws, "20261227-120000");
+        let restored = parse_json_backup(&raw).expect("exported backup imports");
+        assert_eq!(restored, ws);
+        assert_eq!(restored.kanban_columns().len(), ws.kanban_columns().len());
+        let card = restored
+            .tareas()
+            .iter()
+            .find(|t| t.title() == "Audit")
+            .unwrap();
+        assert_eq!(card.subtareas().len(), 2);
+        assert_eq!(card.tags(), ["release".to_owned(), "qa".to_owned()]);
+    }
+
+    #[test]
+    fn older_backups_without_optional_fields_import_with_defaults() {
+        let old = r#"{
+            "app": "Obriva",
+            "entornos": [{ "id": 1, "name": "Personal" }],
+            "proyectos": [
+                { "id": 1, "entorno_id": 1, "name": "Home" },
+                { "id": 2, "entorno_id": 1, "name": "Board", "board": "kanban" }
+            ],
+            "tareas": [
+                { "id": 1, "proyecto_id": 1, "title": "Old task", "done": true },
+                { "id": 2, "proyecto_id": 2, "title": "Old card", "board": "kanban", "column": "doing" },
+                { "id": 3, "proyecto_id": 2, "title": "Finished card", "board": "kanban", "done": true }
+            ]
+        }"#;
+        let ws = parse_json_backup(old).expect("older backup imports");
+        assert_eq!(ws.entornos().len(), 1);
+        assert_eq!(ws.entornos()[0].color(), taskflow_core::AccentColor::Default);
+        assert_eq!(ws.entornos()[0].icon(), None);
+        assert_eq!(ws.proyectos().len(), 2);
+        // Default three columns seeded for each project.
+        assert_eq!(ws.kanban_columns().len(), 6);
+        let card = ws.tareas().iter().find(|t| t.title() == "Old card").unwrap();
+        assert_eq!(card.column(), Some(taskflow_core::KanbanColumn::Doing));
+        assert!(card.column_id().is_some());
+        assert!(card.subtareas().is_empty());
+        assert_eq!(card.priority(), Priority::None);
+        let finished = ws
+            .tareas()
+            .iter()
+            .find(|t| t.title() == "Finished card")
+            .unwrap();
+        let column = ws.kanban_column(finished.column_id().unwrap()).unwrap();
+        assert!(column.is_done());
+        let old_task = ws.tareas().iter().find(|t| t.title() == "Old task").unwrap();
+        assert!(old_task.done());
+        assert_eq!(old_task.board(), TaskBoard::Checklist);
+    }
+
+    #[test]
+    fn corrupt_or_incomplete_backups_are_rejected() {
+        assert!(matches!(
+            parse_json_backup("{not json"),
+            Err(BackupImportError::InvalidJson(_))
+        ));
+        assert_eq!(parse_json_backup("[1, 2]"), Err(BackupImportError::NotABackup));
+        assert_eq!(
+            parse_json_backup(r#"{ "entornos": [], "proyectos": [] }"#),
+            Err(BackupImportError::MissingArray("tareas"))
+        );
+        assert_eq!(
+            parse_json_backup(r#"{ "settings": true }"#),
+            Err(BackupImportError::MissingArray("entornos"))
+        );
+        assert!(matches!(
+            parse_json_backup(
+                r#"{ "entornos": [], "proyectos": [{ "id": 1, "entorno_id": 9, "name": "X" }], "tareas": [] }"#
+            ),
+            Err(BackupImportError::DanglingReference { kind: "project", .. })
+        ));
+        assert!(matches!(
+            parse_json_backup(
+                r#"{ "entornos": [{ "id": 1, "name": "A" }], "proyectos": [{ "id": 1, "entorno_id": 1, "name": "X" }], "tareas": [{ "id": 1, "proyecto_id": 7, "title": "T" }] }"#
+            ),
+            Err(BackupImportError::DanglingReference { kind: "task", .. })
+        ));
+        assert!(matches!(
+            parse_json_backup(
+                r#"{ "entornos": [{ "id": 1, "name": "A" }, { "id": 1, "name": "B" }], "proyectos": [], "tareas": [] }"#
+            ),
+            Err(BackupImportError::DuplicateId { kind: "space", .. })
+        ));
+        assert!(matches!(
+            parse_json_backup(
+                r#"{ "entornos": [{ "id": 1, "name": "A" }], "proyectos": [{ "id": 1, "entorno_id": 1, "name": "X" }], "tareas": [{ "id": 1, "proyecto_id": 1, "title": "T", "due_date": "31/12/2026" }] }"#
+            ),
+            Err(BackupImportError::InvalidField(_))
+        ));
+    }
+
+    #[test]
+    fn import_creates_safety_backup_and_bad_files_change_nothing() {
+        let dir = temp_dir("import");
+        let source = rich_workspace();
+        let backup = write_backup(&dir, &source, "20261227-090000").unwrap();
+
+        let mut current = Workspace::new();
+        current.create_entorno("Current").unwrap();
+
+        let imported = import_json_backup(&backup, &current, &dir).unwrap();
+        assert_eq!(imported.workspace, source);
+        assert!(imported.safety_backup.starts_with("obriva-pre-import-"));
+        let safety_path = dir.join(BACKUPS_DIR).join(&imported.safety_backup);
+        let safety = parse_json_backup(&fs::read_to_string(&safety_path).unwrap()).unwrap();
+        assert_eq!(safety, current);
+
+        let listed = list_json_backups(&dir);
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().any(|entry| entry.filename == imported.safety_backup));
+        assert!(listed.iter().all(|entry| entry.size > 0));
+
+        // A corrupt file is rejected before any safety backup is written.
+        let bad = dir.join("bad.json");
+        fs::write(&bad, "{ broken").unwrap();
+        assert!(matches!(
+            import_json_backup(&bad, &current, &dir),
+            Err(BackupImportError::InvalidJson(_))
+        ));
+        assert!(matches!(
+            import_json_backup(&dir.join("missing.json"), &current, &dir),
+            Err(BackupImportError::ReadFailed(_))
+        ));
+        assert_eq!(list_json_backups(&dir).len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn listing_backups_is_empty_without_a_backups_folder() {
+        let dir = temp_dir("list-empty");
+        assert!(list_json_backups(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

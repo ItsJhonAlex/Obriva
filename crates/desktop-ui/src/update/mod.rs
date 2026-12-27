@@ -1,6 +1,7 @@
 mod agenda;
 mod calendar;
 mod entorno;
+mod history;
 mod overlays;
 mod proyecto;
 mod settings;
@@ -144,7 +145,18 @@ impl TaskflowApp {
             | Message::SetAgendaShowCompletedDefault(_)
             | Message::OpenDataFolder
             | Message::CreateJsonBackup
-            | Message::DismissSettingsNotice => self.handle_settings_message(message),
+            | Message::DismissSettingsNotice
+            | Message::RefreshBackups
+            | Message::RequestRestoreBackup(_)
+            | Message::ConfirmRestoreBackup
+            | Message::CancelRestoreBackup
+            | Message::ImportPathChanged(_)
+            | Message::ImportBackupFromPath => self.handle_settings_message(message),
+            Message::Undo
+            | Message::Redo
+            | Message::UndoShortcut
+            | Message::RedoShortcut
+            | Message::HistoryFocusChecked { .. } => self.handle_history_message(message),
             Message::LookTick => self.reload_look_if_changed(),
             Message::WindowReady => crate::app::apply_material(&self.look),
         }

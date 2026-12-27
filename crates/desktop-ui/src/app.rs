@@ -38,6 +38,7 @@ pub const AGENDA_QUICK_ADD_ID: &str = "agenda-quick-add";
 pub const CALENDAR_QUICK_ADD_ID: &str = "calendar-quick-add";
 pub const NEW_KANBAN_COLUMN_ID: &str = "new-kanban-column";
 pub const KANBAN_COLUMN_RENAME_ID: &str = "kanban-column-rename";
+pub const IMPORT_PATH_ID: &str = "settings-import-path";
 
 pub struct TaskEditor {
     pub id: TareaId,
@@ -133,6 +134,10 @@ pub struct TaskflowApp {
     pub(crate) settings: crate::settings::AppSettings,
     pub(crate) settings_open: bool,
     pub(crate) settings_notice: Option<crate::view::settings::SettingsNotice>,
+    pub(crate) history: taskflow_ui::history::History<Workspace>,
+    pub(crate) backups: Vec<crate::settings::BackupEntry>,
+    pub(crate) backup_restore_confirm: Option<std::path::PathBuf>,
+    pub(crate) import_path_draft: String,
     pub(crate) look_file_active: bool,
     pub(crate) db_path_label: String,
     pub(crate) persist_error: Option<String>,
@@ -265,6 +270,10 @@ impl TaskflowApp {
             settings: crate::settings::AppSettings::default(),
             settings_open: false,
             settings_notice: None,
+            history: taskflow_ui::history::History::new(),
+            backups: Vec::new(),
+            backup_restore_confirm: None,
+            import_path_draft: String::new(),
             look_file_active: false,
             db_path_label: default_db_path().display().to_string(),
             persist_error: persist_error.map(str::to_owned),
@@ -346,7 +355,20 @@ impl TaskflowApp {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let live_cursor_move = matches!(message, Message::CursorMoved { .. });
+        // Snapshot before dispatching so every mutation (spaces, projects,
+        // tasks, subtasks, Kanban columns, Agenda, Calendar, imports) lands in
+        // the undo history. Undo / redo themselves move between snapshots.
+        let history_navigation = matches!(
+            message,
+            Message::Undo | Message::Redo | Message::HistoryFocusChecked { .. }
+        );
+        let before = (!history_navigation).then(|| self.workspace.clone());
         let task = self.handle_message(message);
+        if let Some(before) = before
+            && self.workspace != before
+        {
+            self.history.record(before);
+        }
         let current = self.persist_snapshot();
         if should_write(live_cursor_move, &current, &self.last_persisted) {
             self.persist();
@@ -436,6 +458,11 @@ impl TaskflowApp {
                     stats: crate::settings::workspace_stats(&self.workspace),
                     db_path: &self.db_path_label,
                     notice: self.settings_notice.as_ref(),
+                    backups: &self.backups,
+                    restore_confirm: self.backup_restore_confirm.as_deref(),
+                    import_path: &self.import_path_draft,
+                    can_undo: self.history.can_undo(),
+                    can_redo: self.history.can_redo(),
                 },
                 calendar: view::calendar::CalendarPanel {
                     workspace: &self.workspace,
@@ -570,6 +597,8 @@ fn on_runtime_event(event: Event, _status: event::Status, _window: window::Id) -
             Shortcut::OpenAgenda => Some(Message::OpenAgenda),
             Shortcut::OpenSettings => Some(Message::OpenSettings),
             Shortcut::OpenCalendar => Some(Message::OpenCalendar),
+            Shortcut::Undo => Some(Message::UndoShortcut),
+            Shortcut::Redo => Some(Message::RedoShortcut),
         },
         _ => None,
     }
@@ -667,5 +696,179 @@ mod tests {
         let _ = app.update(Message::OpenAgenda);
         assert!(!app.settings_open);
         assert!(app.agenda.is_open());
+    }
+
+    /// Dispatches like `update`, including history recording, but never writes
+    /// to the real database.
+    fn dispatch(app: &mut TaskflowApp, message: Message) {
+        let navigation = matches!(
+            message,
+            Message::Undo | Message::Redo | Message::HistoryFocusChecked { .. }
+        );
+        let before = (!navigation).then(|| app.workspace.clone());
+        let _ = app.handle_message(message);
+        if let Some(before) = before
+            && app.workspace != before
+        {
+            app.history.record(before);
+        }
+    }
+
+    #[test]
+    fn undo_and_redo_restore_workspace_changes() {
+        let mut app = test_app();
+        let entorno = app.workspace.create_entorno("Personal").unwrap();
+        app.selected_entorno = Some(entorno);
+        let proyecto = app.workspace.create_proyecto(entorno, "Obriva").unwrap();
+        app.selected_proyecto = Some(proyecto);
+        let base = app.workspace.clone();
+
+        app.tarea_title_draft = "Write docs".to_owned();
+        dispatch(&mut app, Message::CreateTarea);
+        assert_eq!(app.workspace.tareas().len(), 1);
+        assert!(app.history.can_undo());
+
+        let task = app.workspace.tareas()[0].id();
+        dispatch(&mut app, Message::ToggleTarea(task));
+        let toggled = app.workspace.clone();
+        assert_ne!(toggled, base);
+
+        dispatch(&mut app, Message::Undo);
+        dispatch(&mut app, Message::Undo);
+        assert_eq!(app.workspace, base);
+        assert!(!app.history.can_undo());
+        assert_eq!(app.history.redo_len(), 2);
+
+        dispatch(&mut app, Message::Redo);
+        assert_eq!(app.workspace.tareas().len(), 1);
+        dispatch(&mut app, Message::Redo);
+        assert_eq!(app.workspace, toggled);
+        assert!(!app.history.can_redo());
+    }
+
+    #[test]
+    fn undo_does_not_record_itself_and_new_edit_clears_redo() {
+        let mut app = test_app();
+        let entorno = app.workspace.create_entorno("Personal").unwrap();
+        app.selected_entorno = Some(entorno);
+        dispatch(&mut app, Message::OpenSettings);
+        assert!(!app.history.can_undo(), "navigation is not an edit");
+
+        let proyecto = app.workspace.create_proyecto(entorno, "One").unwrap();
+        app.history.record(Workspace::new());
+        let _ = proyecto;
+        dispatch(&mut app, Message::Undo);
+        assert!(app.history.can_redo());
+        assert_eq!(app.history.undo_len(), 0);
+
+        app.workspace.create_entorno("Other").unwrap();
+        // Simulate a recorded edit after undo.
+        app.history.record(Workspace::new());
+        assert!(!app.history.can_redo());
+    }
+
+    #[test]
+    fn undo_reconciles_selection_and_closes_stale_editors() {
+        let mut app = test_app();
+        let entorno = app.workspace.create_entorno("Personal").unwrap();
+        let proyecto = app.workspace.create_proyecto(entorno, "Obriva").unwrap();
+        let task = app.workspace.create_tarea(proyecto, "Task").unwrap();
+        let before = app.workspace.clone();
+
+        let extra = app.workspace.create_entorno("Temp").unwrap();
+        let extra_project = app.workspace.create_proyecto(extra, "Temp project").unwrap();
+        app.history.record(before.clone());
+        app.selected_entorno = Some(extra);
+        app.selected_proyecto = Some(extra_project);
+        app.editing_tarea = Some(task);
+        app.task_editor = None;
+
+        dispatch(&mut app, Message::Undo);
+        assert_eq!(app.workspace, before);
+        assert_eq!(app.selected_entorno, None);
+        assert_eq!(app.selected_proyecto, None);
+        // Clearing the selection also closes task overlays, including the inline editor.
+        assert_eq!(app.editing_tarea, None);
+
+        // Deleting a task and undoing brings it back; redo removes it and
+        // closes the editor that pointed at it.
+        app.selected_entorno = Some(entorno);
+        app.selected_proyecto = Some(proyecto);
+        app.tarea_item_menu = Some(TareaItemMenu { id: task, x: 0.0, y: 0.0 });
+        dispatch(&mut app, Message::DeleteTarea);
+        assert!(app.workspace.tarea(task).is_none());
+        dispatch(&mut app, Message::Undo);
+        assert!(app.workspace.tarea(task).is_some());
+        app.editing_tarea = Some(task);
+        dispatch(&mut app, Message::Redo);
+        assert!(app.workspace.tarea(task).is_none());
+        assert_eq!(app.editing_tarea, None);
+        assert!(app.tarea_item_menu.is_none());
+    }
+
+    #[test]
+    fn keyboard_undo_is_ignored_while_editing_text() {
+        let mut app = test_app();
+        let entorno = app.workspace.create_entorno("Personal").unwrap();
+        app.history.record(Workspace::new());
+        app.editing_entorno = Some(entorno);
+        assert!(app.text_editing_active());
+        dispatch(&mut app, Message::UndoShortcut);
+        assert_eq!(app.workspace.entornos().len(), 1);
+        assert!(app.history.can_undo());
+
+        dispatch(
+            &mut app,
+            Message::HistoryFocusChecked {
+                redo: false,
+                text_focused: true,
+            },
+        );
+        assert_eq!(app.workspace.entornos().len(), 1);
+
+        app.editing_entorno = None;
+        dispatch(
+            &mut app,
+            Message::HistoryFocusChecked {
+                redo: false,
+                text_focused: false,
+            },
+        );
+        assert!(app.workspace.entornos().is_empty());
+        assert!(app.history.can_redo());
+    }
+
+    #[test]
+    fn restoring_a_backup_can_be_undone() {
+        let dir = std::env::temp_dir().join(format!("obriva-app-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut backup_source = Workspace::new();
+        backup_source.create_entorno("From backup").unwrap();
+        let path = crate::settings::write_backup(&dir, &backup_source, "20261227-120000").unwrap();
+
+        let mut app = test_app();
+        app.workspace.create_entorno("Current").unwrap();
+        let current = app.workspace.clone();
+
+        // Import through the settings helper writes the safety backup next to
+        // the real database, so exercise the parse + replace path directly and
+        // record history the same way `update` does.
+        let imported = crate::settings::import_json_backup(&path, &app.workspace, &dir).unwrap();
+        let before = app.workspace.clone();
+        app.workspace = imported.workspace;
+        app.reconcile_after_workspace_restore();
+        if app.workspace != before {
+            app.history.record(before);
+        }
+        assert_eq!(app.workspace, backup_source);
+        assert!(dir.join("backups").join(&imported.safety_backup).is_file());
+
+        dispatch(&mut app, Message::Undo);
+        assert_eq!(app.workspace, current);
+        dispatch(&mut app, Message::Redo);
+        assert_eq!(app.workspace, backup_source);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

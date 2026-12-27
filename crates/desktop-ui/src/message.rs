@@ -138,6 +138,18 @@ pub enum Message {
     OpenDataFolder,
     CreateJsonBackup,
     DismissSettingsNotice,
+    RefreshBackups,
+    RequestRestoreBackup(std::path::PathBuf),
+    ConfirmRestoreBackup,
+    CancelRestoreBackup,
+    ImportPathChanged(String),
+    ImportBackupFromPath,
+    Undo,
+    Redo,
+    /// Keyboard undo/redo, applied only when no text input has focus.
+    UndoShortcut,
+    RedoShortcut,
+    HistoryFocusChecked { redo: bool, text_focused: bool },
     LookTick,
     WindowReady,
 }
