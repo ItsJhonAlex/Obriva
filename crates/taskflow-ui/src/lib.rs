@@ -1,4 +1,5 @@
 pub mod agenda;
+pub mod calendar;
 pub mod kanban_drag;
 pub mod menu;
 pub mod shortcuts;

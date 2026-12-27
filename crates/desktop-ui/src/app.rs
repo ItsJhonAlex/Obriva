@@ -10,6 +10,7 @@ use taskflow_core::{
 };
 use taskflow_store::{UiPrefs, default_db_path, load, save};
 use taskflow_ui::agenda::AgendaState;
+use taskflow_ui::calendar::CalendarState;
 use taskflow_ui::kanban_drag::KanbanDrag;
 use taskflow_ui::menu::{ContextMenu, entorno_item_menu_origin, kanban_item_menu_origin};
 use taskflow_ui::shortcuts::Shortcut;
@@ -34,6 +35,7 @@ pub const TASK_EDITOR_TITLE_ID: &str = "task-editor-title";
 pub const TASK_EDITOR_TAG_ID: &str = "task-editor-tag";
 pub const TASK_EDITOR_SUBTASK_ID: &str = "task-editor-subtask";
 pub const AGENDA_QUICK_ADD_ID: &str = "agenda-quick-add";
+pub const CALENDAR_QUICK_ADD_ID: &str = "calendar-quick-add";
 pub const NEW_KANBAN_COLUMN_ID: &str = "new-kanban-column";
 pub const KANBAN_COLUMN_RENAME_ID: &str = "kanban-column-rename";
 
@@ -127,6 +129,7 @@ pub struct TaskflowApp {
     pub(crate) task_editor: Option<TaskEditor>,
     pub(crate) today: String,
     pub(crate) agenda: AgendaState,
+    pub(crate) calendar: CalendarState,
     pub(crate) settings: crate::settings::AppSettings,
     pub(crate) settings_open: bool,
     pub(crate) settings_notice: Option<crate::view::settings::SettingsNotice>,
@@ -258,6 +261,7 @@ impl TaskflowApp {
             task_editor: None,
             today: today_iso(),
             agenda: AgendaState::default(),
+            calendar: CalendarState::default(),
             settings: crate::settings::AppSettings::default(),
             settings_open: false,
             settings_notice: None,
@@ -305,6 +309,10 @@ impl TaskflowApp {
     pub(crate) fn apply_startup_settings(&mut self) {
         if self.settings.startup_view.opens_agenda() {
             self.agenda.open();
+        }
+        if self.settings.startup_view.opens_calendar() {
+            let today = self.today.clone();
+            self.calendar.open(&today);
         }
         if self.settings.agenda_show_completed && !self.agenda.show_completed() {
             self.agenda.toggle_show_completed();
@@ -429,6 +437,15 @@ impl TaskflowApp {
                     db_path: &self.db_path_label,
                     notice: self.settings_notice.as_ref(),
                 },
+                calendar: view::calendar::CalendarPanel {
+                    workspace: &self.workspace,
+                    state: &self.calendar,
+                    filter: &self.task_filter,
+                    search_input_id: SEARCH_INPUT_ID,
+                    quick_input_id: CALENDAR_QUICK_ADD_ID,
+                    today: &self.today,
+                    active_project: self.selected_proyecto,
+                },
                 agenda: view::agenda::AgendaPanel {
                     workspace: &self.workspace,
                     state: &self.agenda,
@@ -552,6 +569,7 @@ fn on_runtime_event(event: Event, _status: event::Status, _window: window::Id) -
             Shortcut::FocusSearch => Some(Message::FocusSearch),
             Shortcut::OpenAgenda => Some(Message::OpenAgenda),
             Shortcut::OpenSettings => Some(Message::OpenSettings),
+            Shortcut::OpenCalendar => Some(Message::OpenCalendar),
         },
         _ => None,
     }

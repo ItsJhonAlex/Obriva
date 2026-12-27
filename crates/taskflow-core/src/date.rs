@@ -88,6 +88,18 @@ fn days_in_month(year: i32, month: u32) -> u32 {
     }
 }
 
+pub(crate) fn month_length(year: i32, month: u32) -> u32 {
+    days_in_month(year, month)
+}
+
+pub(crate) fn days_since_epoch(year: i32, month: u32, day: u32) -> i64 {
+    days_from_civil(year, month, day)
+}
+
+pub(crate) fn date_from_epoch(days: i64) -> (i32, u32, u32) {
+    civil_from_days(days)
+}
+
 // Howard Hinnant's civil calendar algorithms (exact proleptic Gregorian calendar).
 fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
     let y = i64::from(year) - if month <= 2 { 1 } else { 0 };

@@ -336,6 +336,88 @@ impl Strings {
         self.pick("Notes", "Notas")
     }
 
+    pub fn calendar_nav(self) -> &'static str {
+        self.pick("Calendar", "Calendario")
+    }
+
+    /// Localized "Month Year" title, e.g. "December 2026" / "Diciembre 2026".
+    pub fn calendar_month_title(self, year: i32, month: u8) -> String {
+        let name = match month {
+            1 => self.pick("January", "Enero"),
+            2 => self.pick("February", "Febrero"),
+            3 => self.pick("March", "Marzo"),
+            4 => self.pick("April", "Abril"),
+            5 => self.pick("May", "Mayo"),
+            6 => self.pick("June", "Junio"),
+            7 => self.pick("July", "Julio"),
+            8 => self.pick("August", "Agosto"),
+            9 => self.pick("September", "Septiembre"),
+            10 => self.pick("October", "Octubre"),
+            11 => self.pick("November", "Noviembre"),
+            _ => self.pick("December", "Diciembre"),
+        };
+        format!("{name} {year}")
+    }
+
+    /// Weekday headers, Monday first.
+    pub fn calendar_weekdays(self) -> [&'static str; 7] {
+        match self.language {
+            Language::En => ["M", "T", "W", "T", "F", "S", "S"],
+            Language::Es => ["L", "M", "X", "J", "V", "S", "D"],
+        }
+    }
+
+    /// Long selected-day heading, e.g. "Sunday, December 27, 2026".
+    pub fn calendar_day_heading(self, iso_date: &str) -> String {
+        let Some((year, month, day)) = taskflow_core::parse_iso_date(iso_date) else {
+            return iso_date.to_owned();
+        };
+        let title = self.calendar_month_title(year, month as u8);
+        let month_name = title.rsplit_once(' ').map(|(name, _)| name).unwrap_or("");
+        let weekday = taskflow_core::CalendarMonth::weekday(year, month as u8, day as u8);
+        let weekday_name = match weekday {
+            0 => self.pick("Monday", "Lunes"),
+            1 => self.pick("Tuesday", "Martes"),
+            2 => self.pick("Wednesday", "Miércoles"),
+            3 => self.pick("Thursday", "Jueves"),
+            4 => self.pick("Friday", "Viernes"),
+            5 => self.pick("Saturday", "Sábado"),
+            _ => self.pick("Sunday", "Domingo"),
+        };
+        match self.language {
+            Language::En => format!("{weekday_name}, {month_name} {day}, {year}"),
+            Language::Es => format!("{weekday_name}, {day} de {} de {year}", month_name.to_lowercase()),
+        }
+    }
+
+    pub fn calendar_task_count(self, count: usize) -> String {
+        match (self.language, count) {
+            (Language::En, 1) => "1 task".to_owned(),
+            (Language::En, n) => format!("{n} tasks"),
+            (Language::Es, 1) => "1 tarea".to_owned(),
+            (Language::Es, n) => format!("{n} tareas"),
+        }
+    }
+
+    pub fn calendar_empty_day(self) -> &'static str {
+        self.pick("No tasks due on this day.", "No hay tareas para este día.")
+    }
+
+    pub fn calendar_quick_add_placeholder(self) -> &'static str {
+        self.pick(
+            "Add a task for the selected day and press Enter",
+            "Agrega una tarea para el día seleccionado y presiona Enter",
+        )
+    }
+
+    pub fn calendar_quick_add(self) -> &'static str {
+        self.pick("Add", "Agregar")
+    }
+
+    pub fn shortcut_calendar(self) -> &'static str {
+        self.pick("Open or close the Calendar", "Abrir o cerrar el Calendario")
+    }
+
     pub fn agenda_nav(self) -> &'static str {
         self.pick("Today / Agenda", "Hoy / Agenda")
     }
@@ -473,6 +555,7 @@ impl Strings {
                 self.pick("Last opened project", "Último proyecto abierto")
             }
             crate::settings::StartupView::Agenda => self.pick("Today / Agenda", "Hoy / Agenda"),
+            crate::settings::StartupView::Calendar => self.pick("Calendar", "Calendario"),
         }
     }
 

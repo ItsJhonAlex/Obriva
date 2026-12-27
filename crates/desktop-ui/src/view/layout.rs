@@ -265,6 +265,7 @@ pub(super) fn content_panel<'a>(
 
     let body: Element<'_, Message> = match (entorno, proyecto) {
         _ if tareas.settings_open => super::settings::settings_view(tareas.settings),
+        _ if tareas.calendar.state.is_open() => super::calendar::calendar_view(tareas.calendar),
         _ if tareas.agenda.state.is_open() => super::agenda::agenda_view(tareas.agenda),
         (_, Some(proyecto)) => checklist::task_board(proyecto, tareas),
         (Some(entorno), None) if proyectos.of_selected_entorno().is_empty() => column![

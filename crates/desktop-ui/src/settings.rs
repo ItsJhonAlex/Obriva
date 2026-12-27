@@ -83,25 +83,32 @@ pub enum StartupView {
     #[default]
     LastProject,
     Agenda,
+    Calendar,
 }
 
 impl StartupView {
-    pub const ALL: [Self; 2] = [Self::LastProject, Self::Agenda];
+    pub const ALL: [Self; 3] = [Self::LastProject, Self::Agenda, Self::Calendar];
 
     pub fn opens_agenda(self) -> bool {
         self == Self::Agenda
+    }
+
+    pub fn opens_calendar(self) -> bool {
+        self == Self::Calendar
     }
 
     fn key(self) -> &'static str {
         match self {
             Self::LastProject => "last_project",
             Self::Agenda => "agenda",
+            Self::Calendar => "calendar",
         }
     }
 
     fn from_key(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "agenda" | "today" => Self::Agenda,
+            "calendar" => Self::Calendar,
             _ => Self::LastProject,
         }
     }

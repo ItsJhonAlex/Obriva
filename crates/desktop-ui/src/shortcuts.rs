@@ -35,6 +35,7 @@ fn shortcut_key(key: &Key, physical_key: Physical) -> ShortcutKey {
         Code::KeyF => ShortcutKey::KeyF,
         Code::KeyK => ShortcutKey::KeyK,
         Code::KeyT => ShortcutKey::KeyT,
+        Code::KeyC => ShortcutKey::KeyC,
         Code::Comma => ShortcutKey::Comma,
         Code::ArrowLeft => ShortcutKey::ArrowLeft,
         Code::ArrowRight => ShortcutKey::ArrowRight,

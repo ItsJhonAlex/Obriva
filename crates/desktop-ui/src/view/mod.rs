@@ -1,4 +1,5 @@
 pub mod agenda;
+pub mod calendar;
 pub mod checklist;
 pub mod dialogs;
 pub mod kanban;

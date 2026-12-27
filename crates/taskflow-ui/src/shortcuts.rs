@@ -8,6 +8,7 @@ pub enum Shortcut {
     FocusSearch,
     OpenAgenda,
     OpenSettings,
+    OpenCalendar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +18,7 @@ pub enum ShortcutKey {
     KeyF,
     KeyK,
     KeyT,
+    KeyC,
     Comma,
     ArrowLeft,
     ArrowRight,
@@ -52,6 +54,11 @@ pub fn from_key_press(
             ShortcutKey::Comma => return Some(Shortcut::OpenSettings),
             _ => {}
         }
+    }
+
+    // Ctrl+Shift+C opens or toggles the monthly Calendar view.
+    if modifiers.control && modifiers.shift && !modifiers.alt && key == ShortcutKey::KeyC {
+        return Some(Shortcut::OpenCalendar);
     }
 
     // Ctrl+Shift+T opens the Today / Agenda view.
@@ -175,6 +182,44 @@ mod tests {
             Some(Shortcut::OpenAgenda)
         );
         assert_eq!(press(ShortcutKey::KeyK, ctrl), Some(Shortcut::FocusSearch));
+    }
+
+    #[test]
+    fn ctrl_shift_c_opens_the_calendar_without_collisions() {
+        let ctrl_shift = ShortcutModifiers {
+            control: true,
+            shift: true,
+            alt: false,
+        };
+        let ctrl = ShortcutModifiers {
+            control: true,
+            ..ShortcutModifiers::default()
+        };
+        assert_eq!(
+            press(ShortcutKey::KeyC, ctrl_shift),
+            Some(Shortcut::OpenCalendar)
+        );
+        assert_eq!(press(ShortcutKey::KeyC, ctrl), None);
+        assert_eq!(press(ShortcutKey::KeyC, ShortcutModifiers::default()), None);
+        assert_eq!(
+            press(
+                ShortcutKey::KeyC,
+                ShortcutModifiers {
+                    control: true,
+                    shift: true,
+                    alt: true,
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            press(ShortcutKey::KeyT, ctrl_shift),
+            Some(Shortcut::OpenAgenda)
+        );
+        assert_eq!(press(ShortcutKey::Comma, ctrl), Some(Shortcut::OpenSettings));
+        assert_eq!(press(ShortcutKey::KeyB, ctrl), Some(Shortcut::ToggleSidebar));
+        assert_eq!(press(ShortcutKey::KeyK, ctrl), Some(Shortcut::FocusSearch));
+        assert_eq!(press(ShortcutKey::KeyF, ctrl), Some(Shortcut::FocusSearch));
     }
 
     #[test]

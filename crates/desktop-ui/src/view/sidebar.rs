@@ -10,6 +10,16 @@ use super::panels::{EntornoPanel, ProjectPanel};
 use crate::message::Message;
 use crate::theme::*;
 
+/// Which sidebar navigation entries are highlighted.
+#[derive(Clone, Copy)]
+pub(super) struct NavSelection {
+    /// Agenda, Calendar or Settings is showing (project rows are not highlighted).
+    agenda_open: bool,
+    agenda_selected: bool,
+    calendar_selected: bool,
+    settings_open: bool,
+}
+
 pub(super) fn sidebar_panel<'a>(
     sidebar: &'a Sidebar,
     entornos: EntornoPanel<'a>,
@@ -17,8 +27,16 @@ pub(super) fn sidebar_panel<'a>(
     tareas: super::panels::TaskPanel<'a>,
 ) -> Element<'a, Message> {
     let settings_open = tareas.settings_open;
-    let agenda_selected = !settings_open && tareas.agenda.state.is_open();
-    let agenda_open = settings_open || tareas.agenda.state.is_open();
+    let calendar_open = tareas.calendar.state.is_open();
+    let calendar_selected = !settings_open && calendar_open;
+    let agenda_selected = !settings_open && !calendar_open && tareas.agenda.state.is_open();
+    let agenda_open = settings_open || calendar_open || tareas.agenda.state.is_open();
+    let nav = NavSelection {
+        agenda_open,
+        agenda_selected,
+        calendar_selected,
+        settings_open,
+    };
     let agenda_badge = tareas
         .agenda
         .workspace
@@ -36,19 +54,15 @@ pub(super) fn sidebar_panel<'a>(
             sidebar,
             entornos,
             proyectos,
-            agenda_open,
+            nav,
             agenda_badge,
-            settings_open,
-            agenda_selected,
         )
     } else {
         collapsed_sidebar(
             sidebar,
             entornos,
-            agenda_open,
+            nav,
             agenda_badge,
-            settings_open,
-            agenda_selected,
         )
     };
 
@@ -71,11 +85,15 @@ pub(super) fn expanded_sidebar<'a>(
     sidebar: &'a Sidebar,
     entornos: EntornoPanel<'a>,
     proyectos: ProjectPanel<'a>,
-    agenda_open: bool,
+    nav: NavSelection,
     agenda_badge: usize,
-    settings_open: bool,
-    agenda_selected: bool,
 ) -> Element<'a, Message> {
+    let NavSelection {
+        agenda_open,
+        agenda_selected,
+        calendar_selected,
+        settings_open,
+    } = nav;
     let switcher = entorno_switcher(entornos, true);
     let settings = settings_entry(settings_open, true);
     let body = column![
@@ -83,6 +101,7 @@ pub(super) fn expanded_sidebar<'a>(
             .size(scaled(18.0))
             .color(text_color()),
         agenda_entry(agenda_selected, agenda_badge, true),
+        calendar_entry(calendar_selected, true),
         project_section(proyectos, agenda_open),
     ]
     .spacing(10)
@@ -108,11 +127,15 @@ pub(super) fn expanded_sidebar<'a>(
 pub(super) fn collapsed_sidebar<'a>(
     sidebar: &Sidebar,
     entornos: EntornoPanel<'a>,
-    _agenda_open: bool,
+    nav: NavSelection,
     agenda_badge: usize,
-    settings_open: bool,
-    agenda_selected: bool,
 ) -> Element<'a, Message> {
+    let NavSelection {
+        agenda_selected,
+        calendar_selected,
+        settings_open,
+        ..
+    } = nav;
     let name = entornos.current_name();
     let (badge, color) = entornos
         .selected_entorno()
@@ -120,11 +143,13 @@ pub(super) fn collapsed_sidebar<'a>(
         .unwrap_or_else(|| (entorno_badge_label(&name, None), AccentColor::Default));
     let avatar = entorno_avatar(badge, color);
     let agenda = agenda_entry(agenda_selected, agenda_badge, false);
+    let calendar = calendar_entry(calendar_selected, false);
 
     if sidebar.position.is_vertical_bar() {
         container(
             column![
                 agenda,
+                calendar,
                 space().height(Fill),
                 settings_entry(settings_open, false),
                 avatar
@@ -141,6 +166,7 @@ pub(super) fn collapsed_sidebar<'a>(
         container(
             row![
                 agenda,
+                calendar,
                 space().width(Fill),
                 settings_entry(settings_open, false),
                 avatar
@@ -219,6 +245,42 @@ fn agenda_badge_chip(count: usize) -> Element<'static, Message> {
                 radius: 9.0.into(),
             },
             ..container::Style::default()
+        })
+        .into()
+}
+
+/// "Calendar / Calendario" entry shown right below Today / Agenda.
+pub(super) fn calendar_entry(calendar_open: bool, expanded: bool) -> Element<'static, Message> {
+    let label: Element<'static, Message> = if expanded {
+        row![
+            text("▦").size(scaled(13.0)).color(accent_color()),
+            text(strings().calendar_nav())
+                .size(scaled(13.0))
+                .color(text_color()),
+            space().width(Fill),
+            text("Ctrl+Shift+C").size(scaled(11.0)).color(muted()),
+        ]
+        .spacing(8)
+        .align_y(iced::Center)
+        .width(Fill)
+        .into()
+    } else {
+        text("▦").size(scaled(13.0)).color(accent_color()).into()
+    };
+
+    button(label)
+        .width(if expanded { Fill } else { Length::Shrink })
+        .padding(if expanded { [6, 8] } else { [4, 6] })
+        .on_press(Message::OpenCalendar)
+        .style(move |_, status| {
+            menu_button_style(
+                if calendar_open {
+                    selected_bg()
+                } else {
+                    Color::TRANSPARENT
+                },
+                status,
+            )
         })
         .into()
 }

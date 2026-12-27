@@ -13,6 +13,7 @@ impl TaskflowApp {
             Message::OpenAgenda => {
                 self.close_overlays();
                 self.settings_open = false;
+                self.calendar.close();
                 if !self.agenda.is_open() {
                     self.task_filter.clear();
                     self.agenda.open();
@@ -153,6 +154,7 @@ impl TaskflowApp {
             return Task::none();
         };
         self.agenda.close();
+        self.calendar.close();
         self.selected_entorno = Some(entorno);
         self.selected_proyecto = Some(project);
         self.task_filter.clear();

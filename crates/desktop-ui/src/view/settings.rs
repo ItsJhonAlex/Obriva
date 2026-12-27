@@ -173,9 +173,10 @@ pub(super) fn settings_view<'a>(panel: SettingsPanel<'a>) -> Element<'a, Message
         .into(),
     ));
 
-    let shortcuts: [(&str, &'static str); 7] = [
+    let shortcuts: [(&str, &'static str); 8] = [
         ("Ctrl+K / Ctrl+F", s.shortcut_search()),
         ("Ctrl+Shift+T", s.shortcut_agenda()),
+        ("Ctrl+Shift+C", s.shortcut_calendar()),
         ("Ctrl+,", s.shortcut_settings()),
         ("Ctrl+B", s.shortcut_sidebar()),
         ("Ctrl+Alt+← ↑ → ↓", s.shortcut_sidebar_position()),

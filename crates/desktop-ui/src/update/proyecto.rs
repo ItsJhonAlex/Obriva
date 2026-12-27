@@ -54,6 +54,7 @@ impl TaskflowApp {
                         self.selected_proyecto = Some(id);
                         self.settings_open = false;
                         self.agenda.close();
+                        self.calendar.close();
                         self.cancel_proyecto_create();
                         self.close_tarea_overlays();
                     }
@@ -78,6 +79,7 @@ impl TaskflowApp {
                         self.task_filter.clear();
                     }
                     self.agenda.close();
+                    self.calendar.close();
                     self.settings_open = false;
                     self.selected_proyecto = Some(id);
                     self.cancel_proyecto_create();

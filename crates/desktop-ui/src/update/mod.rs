@@ -1,4 +1,5 @@
 mod agenda;
+mod calendar;
 mod entorno;
 mod overlays;
 mod proyecto;
@@ -123,6 +124,17 @@ impl TaskflowApp {
             | Message::ToggleAgendaTask(_)
             | Message::RescheduleAgendaTask(_, _)
             | Message::OpenAgendaProject(_) => self.handle_agenda_message(message),
+            Message::OpenCalendar
+            | Message::CalendarPrevMonth
+            | Message::CalendarNextMonth
+            | Message::CalendarGoToday
+            | Message::SelectCalendarDate(_)
+            | Message::ToggleCalendarCompleted
+            | Message::CalendarQuickTitleChanged(_)
+            | Message::SetCalendarQuickProject(_)
+            | Message::CalendarQuickAdd
+            | Message::ToggleCalendarTask(_)
+            | Message::OpenCalendarProject(_) => self.handle_calendar_message(message),
             Message::OpenSettings
             | Message::SetLanguageSetting(_)
             | Message::SetThemeSetting(_)

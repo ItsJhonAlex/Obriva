@@ -1,4 +1,5 @@
 mod agenda;
+mod calendar;
 mod date;
 mod entorno;
 mod filter;
@@ -12,6 +13,7 @@ pub use agenda::{
     AgendaBucket, AgendaCounts, AgendaGroup, AgendaItem, AgendaScope, agenda_bucket,
     tarea_is_completed,
 };
+pub use calendar::{CalendarCell, CalendarMonth, CalendarTask};
 pub use date::{
     DueStatus, add_days, classify_due_date, format_iso_date, is_valid_iso_date, parse_iso_date,
     today_iso,

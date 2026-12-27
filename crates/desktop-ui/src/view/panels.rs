@@ -88,6 +88,7 @@ pub struct TaskPanel<'a> {
     pub editor_title_input_id: &'static str,
     pub editor_tag_input_id: &'static str,
     pub agenda: super::agenda::AgendaPanel<'a>,
+    pub calendar: super::calendar::CalendarPanel<'a>,
     pub settings_open: bool,
     pub settings: super::settings::SettingsPanel<'a>,
 }

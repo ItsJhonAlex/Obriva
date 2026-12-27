@@ -58,6 +58,7 @@ impl TaskflowApp {
                         self.task_filter.clear();
                     }
                     self.agenda.close();
+                    self.calendar.close();
                     self.settings_open = false;
                     self.sync_selected_proyecto();
                     self.cancel_proyecto_create();
