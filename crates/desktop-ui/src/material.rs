@@ -33,12 +33,55 @@ pub fn fallback_material(requested: AppliedMaterial) -> AppliedMaterial {
     }
 }
 
+/// True only when `window_pid` is a live process id that matches this process.
+#[cfg(any(test, target_os = "windows"))]
+pub fn process_owns_window(window_pid: u32, current_pid: u32) -> bool {
+    window_pid != 0 && current_pid != 0 && window_pid == current_pid
+}
+
+/// Keep a native handle only when it is non-null and owned by this process.
+#[cfg(any(test, target_os = "windows"))]
+pub fn accept_owned_hwnd(hwnd: isize, window_pid: u32, current_pid: u32) -> Option<isize> {
+    if hwnd == 0 || !process_owns_window(window_pid, current_pid) {
+        None
+    } else {
+        Some(hwnd)
+    }
+}
+
+/// Read Obriva's Win32 `HWND` from the iced window handle.
+pub fn hwnd_from_iced_window(window: &dyn iced::window::Window) -> Option<isize> {
+    use iced::window::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
+/// Apply look material to a native handle after confirming this process owns it.
+pub fn apply_to_native_hwnd(look: &Look, hwnd: isize) {
+    let requested = resolve_material(look);
+    let _fallback = fallback_material(requested);
+
+    #[cfg(target_os = "windows")]
+    windows_impl::apply_native(look, hwnd);
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (look, hwnd);
+    }
+}
+
+/// Fallback when iced has not given a handle yet: find a top-level window
+/// titled Obriva that belongs to this process.
 pub fn apply_to_window(look: &Look) {
     let requested = resolve_material(look);
     let _fallback = fallback_material(requested);
 
     #[cfg(target_os = "windows")]
-    windows_impl::apply(look);
+    windows_impl::apply_own_window(look);
 
     #[cfg(not(target_os = "windows"))]
     {
@@ -63,7 +106,7 @@ pub fn system_prefers_dark() -> bool {
 
 #[cfg(target_os = "windows")]
 mod windows_impl {
-    use super::{AppliedMaterial, fallback_material, resolve_material};
+    use super::{AppliedMaterial, accept_owned_hwnd, fallback_material, resolve_material};
     use crate::look::{Look, LookTheme};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
@@ -71,12 +114,27 @@ mod windows_impl {
         DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
         DwmSetWindowAttribute,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetForegroundWindow};
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId};
 
-    pub fn apply(look: &Look) {
-        let Some(hwnd) = find_hwnd() else {
+    pub fn apply_native(look: &Look, raw_hwnd: isize) {
+        let Some(hwnd) = owned_hwnd(raw_hwnd) else {
             return;
         };
+        apply(look, hwnd);
+    }
+
+    pub fn apply_own_window(look: &Look) {
+        let Some(hwnd) = find_own_hwnd() else {
+            return;
+        };
+        apply(look, hwnd);
+    }
+
+    fn apply(look: &Look, hwnd: HWND) {
+        if owned_hwnd(hwnd.0 as isize).is_none() {
+            return;
+        }
 
         let dark = look.theme != LookTheme::Light;
         let dark_flag: i32 = i32::from(dark);
@@ -124,14 +182,23 @@ mod windows_impl {
         }
     }
 
-    fn find_hwnd() -> Option<HWND> {
-        unsafe {
-            let foreground = GetForegroundWindow();
-            if !foreground.0.is_null() {
-                return Some(foreground);
-            }
-            FindWindowW(None, windows::core::w!("Obriva")).ok()
+    fn find_own_hwnd() -> Option<HWND> {
+        let hwnd = unsafe { FindWindowW(None, windows::core::w!("Obriva")).ok()? };
+        owned_hwnd(hwnd.0 as isize)
+    }
+
+    fn owned_hwnd(raw_hwnd: isize) -> Option<HWND> {
+        if raw_hwnd == 0 {
+            return None;
         }
+
+        let hwnd = HWND(raw_hwnd as *mut core::ffi::c_void);
+        let mut window_pid = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut window_pid));
+        }
+        accept_owned_hwnd(raw_hwnd, window_pid, unsafe { GetCurrentProcessId() })?;
+        Some(hwnd)
     }
 
     pub fn system_prefers_dark() -> bool {
@@ -180,6 +247,32 @@ mod tests {
         assert_eq!(
             fallback_material(AppliedMaterial::Acrylic),
             AppliedMaterial::Solid
+        );
+    }
+
+    #[test]
+    fn owned_window_requires_matching_nonzero_process_id() {
+        assert!(process_owns_window(42, 42));
+        assert!(!process_owns_window(7, 42));
+        assert!(!process_owns_window(0, 42));
+        assert!(!process_owns_window(42, 0));
+    }
+
+    #[test]
+    fn accepts_hwnd_only_when_this_process_owns_it() {
+        assert_eq!(accept_owned_hwnd(0x1234, 10, 10), Some(0x1234));
+        assert_eq!(accept_owned_hwnd(0x1234, 11, 10), None);
+        assert_eq!(accept_owned_hwnd(0, 10, 10), None);
+        assert_eq!(accept_owned_hwnd(0x1234, 0, 10), None);
+    }
+
+    #[test]
+    fn material_targeting_does_not_query_the_foreground_window() {
+        let source = include_str!("material.rs");
+        let forbidden = concat!("Get", "Foreground", "Window");
+        assert!(
+            !source.contains(forbidden),
+            "dark mode and backdrop must target Obriva's own HWND"
         );
     }
 }
