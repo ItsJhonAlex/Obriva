@@ -5,7 +5,7 @@ use crate::tarea::{
     ToggleTareaError,
 };
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Workspace {
     entornos: Vec<Entorno>,
     proyectos: Vec<Proyecto>,
@@ -322,7 +322,7 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn restore(
+    pub fn restore(
         entornos: Vec<Entorno>,
         proyectos: Vec<Proyecto>,
         tareas: Vec<Tarea>,

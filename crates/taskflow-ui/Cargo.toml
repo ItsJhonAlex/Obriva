@@ -1,0 +1,7 @@
+[package]
+name = "taskflow-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+taskflow-core = { workspace = true }

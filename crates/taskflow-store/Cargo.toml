@@ -1,0 +1,8 @@
+[package]
+name = "taskflow-store"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rusqlite = { workspace = true }
+taskflow-core = { workspace = true }

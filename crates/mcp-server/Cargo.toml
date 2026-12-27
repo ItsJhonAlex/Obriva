@@ -4,4 +4,5 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-taskflow-core = { path = "../taskflow-core"}
+taskflow-core = { workspace = true }
+taskflow-store = { workspace = true }
