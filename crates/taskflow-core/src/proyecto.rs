@@ -23,6 +23,7 @@ pub struct Proyecto {
     board: TaskBoard,
     color: AccentColor,
     icon: Option<String>,
+    archived: bool,
 }
 
 impl Proyecto {
@@ -49,7 +50,25 @@ impl Proyecto {
             board,
             color,
             icon: normalize_icon(icon.as_deref()),
+            archived: false,
         }
+    }
+
+    /// Restores a project including its archived flag (used by persistence and
+    /// backup import). Older data without the flag restores as not archived.
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_with_archived(
+        id: ProyectoId,
+        entorno_id: EntornoId,
+        name: String,
+        board: TaskBoard,
+        color: AccentColor,
+        icon: Option<String>,
+        archived: bool,
+    ) -> Self {
+        let mut proyecto = Self::restore_with_style(id, entorno_id, name, board, color, icon);
+        proyecto.archived = archived;
+        proyecto
     }
 
     pub fn id(&self) -> ProyectoId {
@@ -76,6 +95,10 @@ impl Proyecto {
         self.icon.as_deref()
     }
 
+    pub fn is_archived(&self) -> bool {
+        self.archived
+    }
+
     pub(crate) fn rename(&mut self, name: String) {
         self.name = name;
     }
@@ -87,6 +110,10 @@ impl Proyecto {
     pub(crate) fn set_appearance(&mut self, color: AccentColor, icon: Option<String>) {
         self.color = color;
         self.icon = normalize_icon(icon.as_deref());
+    }
+
+    pub(crate) fn set_archived(&mut self, archived: bool) {
+        self.archived = archived;
     }
 }
 

@@ -43,14 +43,19 @@ pub struct ProjectPanel<'a> {
     pub edit_icon: Option<&'a str>,
     pub edit_error: Option<&'a str>,
     pub rename_input_id: &'static str,
+    pub archived_expanded: bool,
 }
 
 #[derive(Clone, Copy)]
 pub struct OverlayMenus {
     pub entorno_item: Option<(f32, f32)>,
     pub proyecto_item: Option<(f32, f32)>,
+    pub proyecto_archived: bool,
+    pub proyecto_menu_id: Option<taskflow_core::ProyectoId>,
     pub tarea_item: Option<(f32, f32)>,
     pub tarea_kanban_column: Option<KanbanColumnId>,
+    /// Whether the task in the context menu can move up / down among siblings.
+    pub tarea_order_bounds: (bool, bool),
     pub kanban_column_menu: Option<(KanbanColumnId, f32, f32)>,
 }
 

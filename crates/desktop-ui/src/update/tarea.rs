@@ -338,6 +338,17 @@ impl TaskflowApp {
                     let _ = self.workspace.move_kanban_tarea_to_column(id, column_id);
                 }
             }
+            Message::MoveTareaOrder(id, delta) => {
+                if self.tarea_belongs_to_selected_proyecto(id) {
+                    let _ = self.workspace.move_tarea_order(id, delta);
+                }
+            }
+            Message::MoveMenuTareaOrder(delta) => {
+                if let Some(menu) = self.tarea_item_menu {
+                    let _ = self.workspace.move_tarea_order(menu.id, delta);
+                }
+                self.tarea_item_menu = None;
+            }
             Message::StartAddKanbanColumn => {
                 if self.selected_proyecto.is_some() {
                     self.close_overlays();

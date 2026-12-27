@@ -4,7 +4,7 @@ use iced::widget::{
 use iced::{Border, Color, Element, Fill, Length, mouse};
 use taskflow_core::{KanbanColumnDef, KanbanColumnId, Proyecto, Tarea, TareaId};
 
-use super::checklist::{board_tabs, project_title_header, task_item};
+use super::checklist::{archived_banner, board_tabs, project_title_header, reorder_button, task_item};
 use super::dialogs::create_tarea_form;
 use super::panels::TaskPanel;
 use super::search::{progress_bar, search_filter_bar, task_badges};
@@ -52,6 +52,7 @@ pub(super) fn kanban_board<'a>(
         Fill
     };
 
+    let reorder = !tareas.filter.is_active();
     let mut columns_row = row([]).spacing(10).height(Fill);
     if !use_horizontal_scroll {
         columns_row = columns_row.width(Fill);
@@ -67,6 +68,7 @@ pub(super) fn kanban_board<'a>(
             &items,
             tareas,
             col_width,
+            reorder,
         ));
     }
 
@@ -98,14 +100,19 @@ pub(super) fn kanban_board<'a>(
     .align_y(iced::Center)
     .width(Fill);
 
-    let mut board = column![
-        project_title_header(proyecto),
-        tabs_row,
-        search_filter_bar(tareas),
-    ]
-    .spacing(10)
-    .width(Fill)
-    .height(Fill);
+    let mut board = column![project_title_header(proyecto)]
+        .spacing(10)
+        .width(Fill)
+        .height(Fill);
+    if proyecto.is_archived() {
+        board = board.push(archived_banner());
+    }
+    let mut board = board
+        .push(tabs_row)
+        .push(search_filter_bar(tareas))
+        .spacing(10)
+        .width(Fill)
+        .height(Fill);
 
     if no_matches {
         board = board.push(
@@ -181,6 +188,7 @@ pub(super) fn kanban_column<'a>(
     items: &[&'a Tarea],
     tareas: TaskPanel<'a>,
     width: Length,
+    reorder: bool,
 ) -> Element<'a, Message> {
     let col_id = col.id();
     let cards: Vec<&'a Tarea> = items
@@ -197,8 +205,10 @@ pub(super) fn kanban_column<'a>(
             .into()
     } else {
         let mut list = column([]).spacing(6).width(Fill);
-        for tarea in cards {
-            list = list.push(kanban_card(tarea, prev_col, next_col, tareas));
+        let count = cards.len();
+        for (card_index, tarea) in cards.into_iter().enumerate() {
+            let bounds = reorder.then_some((card_index > 0, card_index + 1 < count));
+            list = list.push(kanban_card(tarea, prev_col, next_col, tareas, bounds));
             if tareas.editing == Some(tarea.id())
                 && let Some(error) = tareas.edit_error
             {
@@ -311,6 +321,7 @@ pub(super) fn kanban_card<'a>(
     prev_col: Option<KanbanColumnId>,
     next_col: Option<KanbanColumnId>,
     tareas: TaskPanel<'a>,
+    order_bounds: Option<(bool, bool)>,
 ) -> Element<'a, Message> {
     if tareas.editing == Some(tarea.id()) {
         return task_item(tarea, tareas);
@@ -328,6 +339,12 @@ pub(super) fn kanban_card<'a>(
     .spacing(2)
     .align_y(iced::Center)
     .width(Fill);
+
+    if let Some((can_up, can_down)) = order_bounds {
+        title_row = title_row
+            .push(reorder_button("↑", id, -1, can_up))
+            .push(reorder_button("↓", id, 1, can_down));
+    }
 
     if let Some(prev) = prev_col {
         title_row = title_row.push(

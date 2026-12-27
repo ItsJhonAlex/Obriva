@@ -113,6 +113,33 @@ impl Strings {
         self.pick("Edit", "Editar")
     }
 
+    pub fn archive_proyecto(self) -> &'static str {
+        self.pick("Archive", "Archivar")
+    }
+
+    pub fn unarchive_proyecto(self) -> &'static str {
+        self.pick("Unarchive", "Restaurar")
+    }
+
+    pub fn archived_proyecto(self) -> &'static str {
+        self.pick("Archived project", "Proyecto archivado")
+    }
+
+    pub fn archived_section(self, count: usize) -> String {
+        match self.language {
+            Language::En => format!("Archived ({count})"),
+            Language::Es => format!("Archivados ({count})"),
+        }
+    }
+
+    pub fn move_task_up(self) -> &'static str {
+        self.pick("Move up", "Subir")
+    }
+
+    pub fn move_task_down(self) -> &'static str {
+        self.pick("Move down", "Bajar")
+    }
+
     pub fn delete(self) -> &'static str {
         self.pick("Delete", "Eliminar")
     }

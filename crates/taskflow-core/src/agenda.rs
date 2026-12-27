@@ -171,7 +171,7 @@ impl Workspace {
     /// current board), with its agenda bucket.
     pub fn agenda_items(&self, today: &str) -> Vec<AgendaItem<'_>> {
         let mut items = Vec::new();
-        for proyecto in self.proyectos() {
+        for proyecto in self.proyectos().iter().filter(|proyecto| !proyecto.is_archived()) {
             for tarea in self.tareas_of_board(proyecto.id(), proyecto.board()) {
                 items.push(AgendaItem {
                     tarea,

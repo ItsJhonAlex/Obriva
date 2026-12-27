@@ -2,7 +2,7 @@ use iced::widget::{
     button, checkbox, column, container, mouse_area, rich_text, row, scrollable, space, span, text,
     text_input,
 };
-use iced::{Border, Color, Element, Fill};
+use iced::{Border, Color, Element, Fill, Length};
 use taskflow_core::{Proyecto, Tarea, TaskBoard};
 
 use super::dialogs::create_tarea_form;
@@ -32,7 +32,75 @@ pub(super) fn project_title_header<'a>(proyecto: &'a Proyecto) -> Element<'a, Me
             .on_press(Message::StartEditActiveProyecto)
             .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
     );
+    let archived = proyecto.is_archived();
+    header = header.push(
+        button(
+            text(if archived {
+                strings().unarchive_proyecto()
+            } else {
+                strings().archive_proyecto()
+            })
+            .size(scaled(11.5))
+            .color(muted()),
+        )
+        .padding([3, 7])
+        .on_press(Message::SetActiveProyectoArchived(!archived))
+        .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+    );
     header.into()
+}
+
+/// Subtle banner shown above an archived project's board, with a one-click
+/// restore action.
+pub(super) fn archived_banner<'a>() -> Element<'a, Message> {
+    container(
+        row![
+            text(strings().archived_proyecto())
+                .size(scaled(12.5))
+                .color(muted()),
+            space().width(Fill),
+            button(
+                text(strings().unarchive_proyecto())
+                    .size(scaled(12.0))
+                    .color(text_color())
+            )
+            .padding([3, 9])
+            .on_press(Message::SetActiveProyectoArchived(false))
+            .style(|_, status| menu_button_style(selected_bg(), status)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center),
+    )
+    .width(Fill)
+    .padding([6, 10])
+    .style(|_| container::Style {
+        background: Some(menu_bg().into()),
+        border: Border {
+            color: menu_border(),
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..container::Style::default()
+    })
+    .into()
+}
+
+/// Compact muted reorder button. Renders an empty placeholder of the same
+/// size when the move is not available so rows stay aligned.
+pub(super) fn reorder_button<'a>(
+    label: &'static str,
+    id: taskflow_core::TareaId,
+    delta: isize,
+    enabled: bool,
+) -> Element<'a, Message> {
+    if !enabled {
+        return space().width(Length::Fixed(20.0)).into();
+    }
+    button(text(label).size(scaled(11.0)).color(muted()))
+        .padding([1, 4])
+        .on_press(Message::MoveTareaOrder(id, delta))
+        .style(|_, status| menu_button_style(Color::TRANSPARENT, status))
+        .into()
 }
 
 pub(super) fn task_board<'a>(
@@ -94,9 +162,17 @@ pub(super) fn checklist_board<'a>(
             .color(muted())
             .into()
     } else {
+        let reorder = !tareas.filter.is_active();
+        let siblings = tareas.of_selected_proyecto();
         let mut list_col = column([]).spacing(4).width(Fill);
         for tarea in items {
-            list_col = list_col.push(task_item(tarea, tareas));
+            let pos = siblings.iter().position(|t| t.id() == tarea.id());
+            let bounds = if reorder {
+                pos.map(|pos| (pos > 0, pos + 1 < siblings.len()))
+            } else {
+                None
+            };
+            list_col = list_col.push(task_item_with_order(tarea, tareas, bounds));
             if tareas.editing == Some(tarea.id())
                 && let Some(error) = tareas.edit_error
             {
@@ -106,16 +182,18 @@ pub(super) fn checklist_board<'a>(
         list_col.into()
     };
 
-    let mut board = column![
-        project_title_header(proyecto),
-        board_tabs(tareas.board),
-        search_filter_bar(tareas),
-        task_header(),
-        scrollable(list).height(Fill).width(Fill),
-    ]
-    .spacing(10)
-    .width(Fill)
-    .height(Fill);
+    let mut board = column![project_title_header(proyecto)]
+        .spacing(10)
+        .width(Fill)
+        .height(Fill);
+    if proyecto.is_archived() {
+        board = board.push(archived_banner());
+    }
+    let mut board = board
+        .push(board_tabs(tareas.board))
+        .push(search_filter_bar(tareas))
+        .push(task_header())
+        .push(scrollable(list).height(Fill).width(Fill));
 
     if tareas.creating {
         board = board.push(create_tarea_form(tareas));
@@ -140,6 +218,15 @@ pub(super) fn task_header<'a>() -> Element<'a, Message> {
 }
 
 pub(super) fn task_item<'a>(tarea: &'a Tarea, tareas: TaskPanel<'a>) -> Element<'a, Message> {
+    task_item_with_order(tarea, tareas, None)
+}
+
+/// Checklist row. When order bounds are given, shows compact up/down buttons.
+pub(super) fn task_item_with_order<'a>(
+    tarea: &'a Tarea,
+    tareas: TaskPanel<'a>,
+    order_bounds: Option<(bool, bool)>,
+) -> Element<'a, Message> {
     if tareas.editing == Some(tarea.id()) {
         return mouse_area(
             container(
@@ -194,13 +281,22 @@ pub(super) fn task_item<'a>(tarea: &'a Tarea, tareas: TaskPanel<'a>) -> Element<
         .on_press(Message::OpenTaskEditor(id))
         .style(|_, status| menu_button_style(Color::TRANSPARENT, status));
 
+    let mut row_content = row![
+        checkbox(tarea.done()).on_toggle(move |_| Message::ToggleTarea(id)),
+        content_col,
+    ]
+    .spacing(10)
+    .align_y(iced::Center);
+    if let Some((can_up, can_down)) = order_bounds {
+        row_content = row_content
+            .push(reorder_button("↑", id, -1, can_up))
+            .push(reorder_button("↓", id, 1, can_down));
+    }
+    let row_content = row_content.push(edit_button);
+
     mouse_area(
         container(
-            row![
-                checkbox(tarea.done()).on_toggle(move |_| Message::ToggleTarea(id)),
-                content_col,
-                edit_button,
-            ]
+            row_content
             .spacing(10)
             .align_y(iced::Center),
         )

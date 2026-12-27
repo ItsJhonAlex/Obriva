@@ -220,6 +220,40 @@ impl Workspace {
         Ok(())
     }
 
+    /// Archives or restores a project. Archived projects keep all their tasks
+    /// but are hidden from the Agenda and Calendar.
+    pub fn set_proyecto_archived(
+        &mut self,
+        id: ProyectoId,
+        archived: bool,
+    ) -> Result<(), DeleteProyectoError> {
+        let Some(proyecto) = self
+            .proyectos
+            .iter_mut()
+            .find(|proyecto| proyecto.id() == id)
+        else {
+            return Err(DeleteProyectoError::NotFound);
+        };
+        proyecto.set_archived(archived);
+        Ok(())
+    }
+
+    /// Projects of a space that are not archived, in creation order.
+    pub fn active_proyectos_of(&self, entorno_id: EntornoId) -> Vec<&Proyecto> {
+        self.proyectos
+            .iter()
+            .filter(|proyecto| proyecto.entorno_id() == entorno_id && !proyecto.is_archived())
+            .collect()
+    }
+
+    /// Archived projects of a space, in creation order.
+    pub fn archived_proyectos_of(&self, entorno_id: EntornoId) -> Vec<&Proyecto> {
+        self.proyectos
+            .iter()
+            .filter(|proyecto| proyecto.entorno_id() == entorno_id && proyecto.is_archived())
+            .collect()
+    }
+
     pub fn delete_proyecto(&mut self, id: ProyectoId) -> Result<(), DeleteProyectoError> {
         let index = self
             .proyectos
@@ -397,10 +431,17 @@ impl Workspace {
             .map(KanbanColumnDef::legacy_column)
             .unwrap_or(KanbanColumn::Todo);
 
-        for tarea in &mut self.tareas {
-            if tarea.board() == TaskBoard::Kanban && tarea.column_id() == Some(id) {
+        let moved: Vec<TareaId> = self
+            .tareas
+            .iter()
+            .filter(|tarea| tarea.board() == TaskBoard::Kanban && tarea.column_id() == Some(id))
+            .map(Tarea::id)
+            .collect();
+        for tarea_id in moved {
+            if let Some(tarea) = self.tareas.iter_mut().find(|t| t.id() == tarea_id) {
                 tarea.move_to_column(fallback_legacy, Some(fallback_id));
             }
+            self.place_tarea_at_column_end(tarea_id);
         }
 
         self.kanban_columns.retain(|col| col.id() != id);
@@ -628,8 +669,12 @@ impl Workspace {
                     } else {
                         KanbanColumn::Done
                     };
+                    let changed = self.column_key(id) != Some(col_id);
                     if let Some(tarea) = self.tareas.iter_mut().find(|t| t.id() == id) {
                         tarea.move_to_column(legacy, Some(col_id));
+                    }
+                    if changed {
+                        self.place_tarea_at_column_end(id);
                     }
                 } else {
                     let legacy = if completed {
@@ -662,12 +707,16 @@ impl Workspace {
         };
 
         let column_id = self.resolve_legacy_column_id(proyecto_id, column);
+        let changed = self.column_key(id) != column_id;
         let tarea = self
             .tareas
             .iter_mut()
             .find(|tarea| tarea.id() == id)
             .ok_or(MoveTareaError::NotFound)?;
         tarea.move_to_column(column, column_id);
+        if changed {
+            self.place_tarea_at_column_end(id);
+        }
         Ok(())
     }
 
@@ -693,6 +742,7 @@ impl Workspace {
             return Err(MoveTareaError::NotFound);
         }
         let legacy = col.legacy_column();
+        let changed = self.column_key(id) != Some(column_id);
 
         let tarea = self
             .tareas
@@ -700,7 +750,53 @@ impl Workspace {
             .find(|tarea| tarea.id() == id)
             .ok_or(MoveTareaError::NotFound)?;
         tarea.move_to_column(legacy, Some(column_id));
+        if changed {
+            self.place_tarea_at_column_end(id);
+        }
         Ok(())
+    }
+
+    /// Moves a task up (negative delta) or down (positive delta) among its
+    /// siblings: the tasks of the same project and board and, for Kanban
+    /// cards, the same column. Tasks of other columns, boards or projects keep
+    /// their order. Moving past the first or last sibling is a no-op.
+    pub fn move_tarea_order(
+        &mut self,
+        id: TareaId,
+        delta: isize,
+    ) -> Result<(), MoveTareaError> {
+        let Some(index) = self.tareas.iter().position(|tarea| tarea.id() == id) else {
+            return Err(MoveTareaError::NotFound);
+        };
+        if delta == 0 {
+            return Ok(());
+        }
+        let siblings = self.sibling_indices(index);
+        let Some(pos) = siblings.iter().position(|&i| i == index) else {
+            return Ok(());
+        };
+        let target = pos as isize + delta;
+        if target < 0 || target >= siblings.len() as isize {
+            return Ok(());
+        }
+        let mut ordered: Vec<Tarea> = siblings
+            .iter()
+            .map(|&i| self.tareas[i].clone())
+            .collect();
+        let item = ordered.remove(pos);
+        ordered.insert(target as usize, item);
+        for (&slot, tarea) in siblings.iter().zip(ordered) {
+            self.tareas[slot] = tarea;
+        }
+        Ok(())
+    }
+
+    /// Whether a task can move up and down among its siblings.
+    pub fn tarea_order_bounds(&self, id: TareaId) -> Option<(bool, bool)> {
+        let index = self.tareas.iter().position(|tarea| tarea.id() == id)?;
+        let siblings = self.sibling_indices(index);
+        let pos = siblings.iter().position(|&i| i == index)?;
+        Some((pos > 0, pos + 1 < siblings.len()))
     }
 
     pub fn delete_tarea(&mut self, id: TareaId) -> Result<(), DeleteTareaError> {
@@ -909,6 +1005,44 @@ impl Workspace {
         workspace
     }
 
+    fn column_key(&self, id: TareaId) -> Option<KanbanColumnId> {
+        self.tarea(id).and_then(Tarea::column_id)
+    }
+
+    fn same_siblings(&self, a: &Tarea, b: &Tarea) -> bool {
+        if a.proyecto_id() != b.proyecto_id() || a.board() != b.board() {
+            return false;
+        }
+        a.board() != TaskBoard::Kanban || a.column_id() == b.column_id()
+    }
+
+    fn sibling_indices(&self, index: usize) -> Vec<usize> {
+        let tarea = &self.tareas[index];
+        self.tareas
+            .iter()
+            .enumerate()
+            .filter(|(_, other)| self.same_siblings(tarea, other))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Moves a task so it becomes the last of its siblings (used when a Kanban
+    /// card lands in another column).
+    fn place_tarea_at_column_end(&mut self, id: TareaId) {
+        let Some(index) = self.tareas.iter().position(|tarea| tarea.id() == id) else {
+            return;
+        };
+        let tarea = self.tareas.remove(index);
+        let last = self
+            .tareas
+            .iter()
+            .rposition(|other| self.same_siblings(&tarea, other));
+        match last {
+            Some(last) => self.tareas.insert(last + 1, tarea),
+            None => self.tareas.push(tarea),
+        }
+    }
+
     fn seed_default_columns(&mut self, proyecto_id: ProyectoId) {
         for (position, (name, is_done, _)) in DEFAULT_KANBAN_COLUMNS.into_iter().enumerate() {
             let id = KanbanColumnId::new(self.next_column_id);
@@ -964,4 +1098,195 @@ impl Workspace {
 
 fn names_match(left: &str, right: &str) -> bool {
     left.to_lowercase() == right.to_lowercase()
+}
+
+#[cfg(test)]
+mod ordering_and_archive_tests {
+    use super::*;
+    use crate::agenda::AgendaScope;
+    use crate::calendar::CalendarMonth;
+    use crate::tarea::TareaDetails;
+
+    fn titles(items: Vec<&Tarea>) -> Vec<&str> {
+        items.into_iter().map(Tarea::title).collect()
+    }
+
+    fn set_due(ws: &mut Workspace, id: TareaId, due: &str) {
+        let title = ws.tarea(id).unwrap().title().to_owned();
+        ws.update_tarea(
+            id,
+            TareaDetails {
+                title,
+                priority: crate::tarea::Priority::None,
+                due_date: Some(due.to_owned()),
+                notes: String::new(),
+                tags: Vec::new(),
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn archives_and_restores_projects_keeping_their_tasks() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let a = ws.create_proyecto(e, "Alpha").unwrap();
+        let b = ws.create_proyecto(e, "Beta").unwrap();
+        ws.create_tarea(a, "One").unwrap();
+        assert!(!ws.proyecto(a).unwrap().is_archived());
+
+        ws.set_proyecto_archived(a, true).unwrap();
+        assert!(ws.proyecto(a).unwrap().is_archived());
+        assert_eq!(ws.tareas_of(a).len(), 1);
+        assert_eq!(
+            ws.active_proyectos_of(e)
+                .iter()
+                .map(|p| p.id())
+                .collect::<Vec<_>>(),
+            vec![b]
+        );
+        assert_eq!(
+            ws.archived_proyectos_of(e)
+                .iter()
+                .map(|p| p.id())
+                .collect::<Vec<_>>(),
+            vec![a]
+        );
+
+        ws.set_proyecto_archived(a, false).unwrap();
+        assert!(!ws.proyecto(a).unwrap().is_archived());
+        assert_eq!(ws.active_proyectos_of(e).len(), 2);
+        assert!(ws.archived_proyectos_of(e).is_empty());
+
+        assert_eq!(
+            ws.set_proyecto_archived(ProyectoId::new(999), true),
+            Err(DeleteProyectoError::NotFound)
+        );
+    }
+
+    #[test]
+    fn archived_projects_are_excluded_from_agenda_and_calendar() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let a = ws.create_proyecto(e, "Alpha").unwrap();
+        let b = ws.create_proyecto(e, "Beta").unwrap();
+        let t1 = ws.create_tarea(a, "Alpha task").unwrap();
+        let t2 = ws.create_tarea(b, "Beta task").unwrap();
+        set_due(&mut ws, t1, "2026-12-10");
+        set_due(&mut ws, t2, "2026-12-10");
+        let month = CalendarMonth::new(2026, 12).unwrap();
+
+        assert_eq!(ws.agenda_counts("2026-12-01").upcoming, 2);
+        assert_eq!(
+            ws.calendar_tasks_for_date("2026-12-10", true, |_| true).len(),
+            2
+        );
+
+        ws.set_proyecto_archived(a, true).unwrap();
+        assert_eq!(ws.agenda_counts("2026-12-01").upcoming, 1);
+        let groups = ws.agenda_groups("2026-12-01", AgendaScope::AllUpcoming, true, |_| true);
+        let agenda_titles: Vec<&str> = groups
+            .iter()
+            .flat_map(|g| g.items.iter().map(|item| item.tarea.title()))
+            .collect();
+        assert_eq!(agenda_titles, vec!["Beta task"]);
+        let day = ws.calendar_tasks_for_date("2026-12-10", true, |_| true);
+        assert_eq!(day.len(), 1);
+        assert_eq!(day[0].tarea.title(), "Beta task");
+        let grouped = ws.calendar_tasks_for_month(month, true, |_| true);
+        assert_eq!(grouped.get("2026-12-10").map(Vec::len), Some(1));
+        // Tasks stay intact inside the archived project.
+        assert_eq!(titles(ws.tareas_of(a)), vec!["Alpha task"]);
+
+        ws.set_proyecto_archived(a, false).unwrap();
+        assert_eq!(ws.agenda_counts("2026-12-01").upcoming, 2);
+        assert_eq!(
+            ws.calendar_tasks_for_month(month, true, |_| true)
+                .get("2026-12-10")
+                .map(Vec::len),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn reorders_checklist_tasks_within_their_project() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let a = ws.create_proyecto(e, "Alpha").unwrap();
+        let b = ws.create_proyecto(e, "Beta").unwrap();
+        let t1 = ws.create_tarea(a, "A1").unwrap();
+        let other = ws.create_tarea(b, "B1").unwrap();
+        let t2 = ws.create_tarea(a, "A2").unwrap();
+        let t3 = ws.create_tarea(a, "A3").unwrap();
+
+        assert_eq!(ws.tarea_order_bounds(t1), Some((false, true)));
+        assert_eq!(ws.tarea_order_bounds(t3), Some((true, false)));
+
+        // Top boundary is a no-op.
+        ws.move_tarea_order(t1, -1).unwrap();
+        assert_eq!(titles(ws.tareas_of_board(a, TaskBoard::Checklist)), vec!["A1", "A2", "A3"]);
+
+        ws.move_tarea_order(t3, -1).unwrap();
+        assert_eq!(titles(ws.tareas_of_board(a, TaskBoard::Checklist)), vec!["A1", "A3", "A2"]);
+        ws.move_tarea_order(t1, 1).unwrap();
+        assert_eq!(titles(ws.tareas_of_board(a, TaskBoard::Checklist)), vec!["A3", "A1", "A2"]);
+
+        // Bottom boundary is a no-op.
+        ws.move_tarea_order(t2, 1).unwrap();
+        assert_eq!(titles(ws.tareas_of_board(a, TaskBoard::Checklist)), vec!["A3", "A1", "A2"]);
+
+        // Other projects are untouched.
+        assert_eq!(titles(ws.tareas_of(b)), vec!["B1"]);
+        assert_eq!(ws.tarea(other).unwrap().title(), "B1");
+        let _ = t1;
+
+        assert_eq!(
+            ws.move_tarea_order(TareaId::new(999), 1),
+            Err(MoveTareaError::NotFound)
+        );
+    }
+
+    #[test]
+    fn reorders_kanban_cards_within_their_column_only() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Board").unwrap();
+        ws.set_proyecto_board(p, TaskBoard::Kanban).unwrap();
+        let cols = ws.kanban_columns_of(p);
+        let todo = cols[0].id();
+        let doing = cols[1].id();
+        let a = ws.create_kanban_tarea_in_column(p, "T1", todo).unwrap();
+        let d1 = ws.create_kanban_tarea_in_column(p, "D1", doing).unwrap();
+        let b = ws.create_kanban_tarea_in_column(p, "T2", todo).unwrap();
+        let c = ws.create_kanban_tarea_in_column(p, "T3", todo).unwrap();
+
+        let column_titles = |ws: &Workspace, col: KanbanColumnId| -> Vec<String> {
+            ws.tareas_of_board(p, TaskBoard::Kanban)
+                .into_iter()
+                .filter(|t| t.column_id() == Some(col))
+                .map(|t| t.title().to_owned())
+                .collect()
+        };
+
+        ws.move_tarea_order(c, -1).unwrap();
+        assert_eq!(column_titles(&ws, todo), vec!["T1", "T3", "T2"]);
+        ws.move_tarea_order(a, 1).unwrap();
+        assert_eq!(column_titles(&ws, todo), vec!["T3", "T1", "T2"]);
+        // Boundaries.
+        ws.move_tarea_order(c, -1).unwrap();
+        ws.move_tarea_order(b, 1).unwrap();
+        assert_eq!(column_titles(&ws, todo), vec!["T3", "T1", "T2"]);
+        // Single card in Doing cannot move.
+        assert_eq!(ws.tarea_order_bounds(d1), Some((false, false)));
+        ws.move_tarea_order(d1, -1).unwrap();
+        assert_eq!(column_titles(&ws, doing), vec!["D1"]);
+
+        // Moving a card to another column places it at the end of that column.
+        ws.move_kanban_tarea_to_column(d1, todo).unwrap();
+        assert_eq!(column_titles(&ws, todo), vec!["T3", "T1", "T2", "D1"]);
+        assert!(column_titles(&ws, doing).is_empty());
+        // Moving to the same column keeps its place.
+        ws.move_kanban_tarea_to_column(c, todo).unwrap();
+        assert_eq!(column_titles(&ws, todo), vec!["T3", "T1", "T2", "D1"]);
+    }
 }

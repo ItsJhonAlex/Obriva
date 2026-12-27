@@ -162,7 +162,12 @@ pub fn main_layout<'a>(
         stack![
             shell,
             proyecto_item_menu_backdrop(),
-            proyecto_context_menu(x, y)
+            proyecto_context_menu(
+                x,
+                y,
+                menus.proyecto_menu_id,
+                menus.proyecto_archived,
+            )
         ]
         .width(Fill)
         .height(Fill)
@@ -182,7 +187,13 @@ pub fn main_layout<'a>(
         stack![
             shell,
             tarea_item_menu_backdrop(),
-            tarea_context_menu(x, y, menus.tarea_kanban_column, &project_cols)
+            tarea_context_menu(
+                x,
+                y,
+                menus.tarea_kanban_column,
+                &project_cols,
+                menus.tarea_order_bounds,
+            )
         ]
         .width(Fill)
         .height(Fill)

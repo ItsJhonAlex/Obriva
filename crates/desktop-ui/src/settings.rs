@@ -324,6 +324,7 @@ fn backup_json(workspace: &Workspace, exported_at: &str) -> String {
                 "board": proyecto.board().as_key(),
                 "color": proyecto.color().as_key(),
                 "icon": proyecto.icon(),
+                "archived": proyecto.is_archived(),
             })
         })
         .collect();
@@ -343,8 +344,10 @@ fn backup_json(workspace: &Workspace, exported_at: &str) -> String {
     let tareas: Vec<serde_json::Value> = workspace
         .tareas()
         .iter()
-        .map(|tarea| {
+        .enumerate()
+        .map(|(position, tarea)| {
             serde_json::json!({
+                "position": position,
                 "id": tarea.id().get(),
                 "proyecto_id": tarea.proyecto_id().get(),
                 "title": tarea.title(),
@@ -610,13 +613,15 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
             .map(AccentColor::from_key)
             .unwrap_or_default();
         let icon = optional_str(entry, "icon", &context)?.map(str::to_owned);
-        proyectos.push(Proyecto::restore_with_style(
+        let archived = optional_bool(entry, "archived", &context, false)?;
+        proyectos.push(Proyecto::restore_with_archived(
             ProyectoId::new(id),
             EntornoId::new(entorno_id),
             name,
             board,
             color,
             icon,
+            archived,
         ));
     }
 
@@ -663,6 +668,7 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
     let mut tarea_ids = HashSet::new();
     let mut subtarea_ids = HashSet::new();
     let mut tareas = Vec::new();
+    let mut tarea_positions: Vec<(usize, usize)> = Vec::new();
     for (index, entry) in required_array(&document, "tareas")?.iter().enumerate() {
         let context = format!("tareas[{index}]");
         let entry = object_entry(entry, &context)?;
@@ -747,6 +753,15 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
             }
         }
 
+        let position = match entry.get("position") {
+            None | Some(serde_json::Value::Null) => index,
+            Some(value) => value
+                .as_u64()
+                .map(|position| position as usize)
+                .ok_or_else(|| field_error(format!("{context}: \"position\" must be a number")))?,
+        };
+        tarea_positions.push((position, index));
+
         tareas.push(Tarea::restore_with_subtareas(
             TareaId::new(id),
             ProyectoId::new(proyecto_id),
@@ -762,6 +777,15 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
             subtareas,
         ));
     }
+
+    // Preserve the saved task order (stable for equal or missing positions).
+    let mut order: Vec<usize> = (0..tareas.len()).collect();
+    order.sort_by_key(|&i| tarea_positions[i]);
+    let mut slots: Vec<Option<Tarea>> = tareas.into_iter().map(Some).collect();
+    let tareas: Vec<Tarea> = order
+        .into_iter()
+        .map(|i| slots[i].take().expect("each task is placed once"))
+        .collect();
 
     Ok(Workspace::restore_with_columns(
         entornos,

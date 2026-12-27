@@ -153,18 +153,19 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
     let mut proyectos = Vec::new();
     {
         let mut statement = connection.prepare(
-            "SELECT id, entorno_id, name, board, color, icon FROM proyectos ORDER BY id",
+            "SELECT id, entorno_id, name, board, color, icon, archived FROM proyectos ORDER BY id",
         )?;
         let rows = statement.query_map([], |row| {
             let color = AccentColor::from_key(&row.get::<_, String>(4)?);
             let icon: Option<String> = row.get(5)?;
-            Ok(Proyecto::restore_with_style(
+            Ok(Proyecto::restore_with_archived(
                 ProyectoId::new(row.get::<_, i64>(0)? as u64),
                 EntornoId::new(row.get::<_, i64>(1)? as u64),
                 row.get(2)?,
                 TaskBoard::from_key(&row.get::<_, String>(3)?),
                 color,
                 icon,
+                row.get::<_, i64>(6)? != 0,
             ))
         })?;
         for row in rows {
@@ -218,7 +219,7 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
     {
         let mut statement = connection.prepare(
             "SELECT id, proyecto_id, title, done, board, kanban_column, column_id, priority, due_date, notes, tags
-             FROM tareas ORDER BY id",
+             FROM tareas ORDER BY position, id",
         )?;
         let rows = statement.query_map([], |row| {
             let tarea_id_raw = row.get::<_, i64>(0)? as u64;
@@ -313,7 +314,7 @@ fn write_app(
     }
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO proyectos (id, entorno_id, name, board, color, icon) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO proyectos (id, entorno_id, name, board, color, icon, archived) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )?;
         for proyecto in workspace.proyectos() {
             insert.execute((
@@ -323,6 +324,7 @@ fn write_app(
                 proyecto.board().as_key(),
                 proyecto.color().as_key(),
                 proyecto.icon(),
+                i64::from(proyecto.is_archived()),
             ))?;
         }
     }
@@ -344,10 +346,10 @@ fn write_app(
     {
         let mut insert = transaction.prepare(
             "INSERT INTO tareas (
-                id, proyecto_id, title, done, board, kanban_column, column_id, priority, due_date, notes, tags
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                id, proyecto_id, title, done, board, kanban_column, column_id, priority, due_date, notes, tags, position
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         )?;
-        for tarea in workspace.tareas() {
+        for (position, tarea) in workspace.tareas().iter().enumerate() {
             let tags_json = serde_json::to_string(tarea.tags()).unwrap_or_else(|_| "[]".to_owned());
             insert.execute((
                 tarea.id().get() as i64,
@@ -361,6 +363,7 @@ fn write_app(
                 tarea.due_date(),
                 tarea.notes(),
                 tags_json,
+                position as i64,
             ))?;
         }
     }
@@ -403,7 +406,7 @@ fn write_app(
     transaction.commit()
 }
 
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 
 fn schema_version(connection: &Connection) -> rusqlite::Result<i32> {
     connection.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -503,6 +506,21 @@ fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
     ensure_column(connection, "tareas", "due_date", "TEXT")?;
     ensure_column(connection, "tareas", "notes", "TEXT NOT NULL DEFAULT ''")?;
     ensure_column(connection, "tareas", "tags", "TEXT NOT NULL DEFAULT '[]'")?;
+    ensure_column(
+        connection,
+        "proyectos",
+        "archived",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    let added_position = ensure_column(
+        connection,
+        "tareas",
+        "position",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    if added_position && current > 0 {
+        backfill_tarea_positions(connection)?;
+    }
 
     if current < 3 {
         migrate_v2_to_v3_columns(connection)?;
@@ -584,12 +602,29 @@ fn migrate_v2_to_v3_columns(connection: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Gives existing tasks a position that preserves their previous order (by id).
+fn backfill_tarea_positions(connection: &Connection) -> rusqlite::Result<()> {
+    let ids: Vec<i64> = {
+        let mut stmt = connection.prepare("SELECT id FROM tareas ORDER BY id")?;
+        stmt.query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    for (position, id) in ids.into_iter().enumerate() {
+        connection.execute(
+            "UPDATE tareas SET position = ?1 WHERE id = ?2",
+            (position as i64, id),
+        )?;
+    }
+    Ok(())
+}
+
+/// Adds a column when missing. Returns whether the column was added.
 fn ensure_column(
     connection: &Connection,
     table: &str,
     column: &str,
     declaration: &str,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<bool> {
     let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
     let exists = statement
         .query_map([], |row| row.get::<_, String>(1))?
@@ -602,7 +637,7 @@ fn ensure_column(
             [],
         )?;
     }
-    Ok(())
+    Ok(!exists)
 }
 
 #[cfg(test)]
@@ -1118,7 +1153,7 @@ mod rich_migration_tests {
         let version: i32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, SCHEMA_VERSION);
 
         let tid = TareaId::new(100);
         assert!(loaded.workspace.tarea(tid).unwrap().subtareas().is_empty());
@@ -1147,6 +1182,90 @@ mod rich_migration_tests {
             .query_row("SELECT COUNT(*) FROM subtareas", [], |row| row.get(0))
             .unwrap();
         assert_eq!(remaining_subs, 0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrates_v4_database_to_v5_and_persists_archive_and_task_order() {
+        let dir = std::env::temp_dir().join(format!(
+            "obriva-v4-to-v5-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("obriva.db");
+
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE entornos (id INTEGER PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL DEFAULT 'default', icon TEXT);
+                 CREATE TABLE proyectos (id INTEGER PRIMARY KEY, entorno_id INTEGER NOT NULL, name TEXT NOT NULL, board TEXT NOT NULL DEFAULT 'checklist', color TEXT NOT NULL DEFAULT 'default', icon TEXT);
+                 CREATE TABLE kanban_columns (id INTEGER PRIMARY KEY, proyecto_id INTEGER NOT NULL, name TEXT NOT NULL, position INTEGER NOT NULL, is_done INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE tareas (
+                    id INTEGER PRIMARY KEY,
+                    proyecto_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    done INTEGER NOT NULL,
+                    board TEXT NOT NULL DEFAULT 'checklist',
+                    kanban_column TEXT,
+                    column_id INTEGER,
+                    priority INTEGER NOT NULL DEFAULT 0,
+                    due_date TEXT,
+                    notes TEXT NOT NULL DEFAULT '',
+                    tags TEXT NOT NULL DEFAULT '[]'
+                 );
+                 CREATE TABLE subtareas (
+                    id INTEGER PRIMARY KEY,
+                    tarea_id INTEGER NOT NULL REFERENCES tareas(id) ON DELETE CASCADE,
+                    title TEXT NOT NULL,
+                    done INTEGER NOT NULL DEFAULT 0,
+                    position INTEGER NOT NULL DEFAULT 0
+                 );
+                 CREATE TABLE app_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    selected_entorno INTEGER,
+                    selected_proyecto INTEGER,
+                    sidebar_position TEXT NOT NULL,
+                    sidebar_expanded INTEGER NOT NULL,
+                    sidebar_size REAL NOT NULL
+                 );
+                 INSERT INTO entornos (id, name) VALUES (1, 'Trabajo');
+                 INSERT INTO proyectos (id, entorno_id, name, board) VALUES (10, 1, 'Obriva', 'checklist'), (11, 1, 'Otro', 'checklist');
+                 INSERT INTO kanban_columns (id, proyecto_id, name, position, is_done) VALUES (1, 10, 'To do', 0, 0), (2, 10, 'Doing', 1, 0), (3, 10, 'Done', 2, 1);
+                 INSERT INTO tareas (id, proyecto_id, title, done) VALUES (5, 10, 'First', 0), (2, 10, 'Second', 0), (9, 10, 'Third', 0);
+                 PRAGMA user_version = 4;",
+            )
+            .unwrap();
+        }
+
+        let loaded = load(&db).expect("v4 database should migrate cleanly to v5");
+        let conn = Connection::open(&db).unwrap();
+        let version: i32 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 5);
+
+        let mut ws = loaded.workspace;
+        let p = ProyectoId::new(10);
+        // Existing order (by id) is preserved by the backfill.
+        let order: Vec<&str> = ws.tareas_of(p).iter().map(|t| t.title()).collect();
+        assert_eq!(order, vec!["Second", "First", "Third"]);
+        assert!(!ws.proyecto(p).unwrap().is_archived());
+
+        // Custom order + archived state survive a save/reload.
+        ws.move_tarea_order(TareaId::new(9), -1).unwrap();
+        ws.move_tarea_order(TareaId::new(9), -1).unwrap();
+        ws.set_proyecto_archived(ProyectoId::new(11), true).unwrap();
+        save(&db, &ws, &loaded.prefs).unwrap();
+
+        let reloaded = load(&db).unwrap().workspace;
+        let order: Vec<&str> = reloaded.tareas_of(p).iter().map(|t| t.title()).collect();
+        assert_eq!(order, vec!["Third", "Second", "First"]);
+        assert!(reloaded.proyecto(ProyectoId::new(11)).unwrap().is_archived());
+        assert!(!reloaded.proyecto(p).unwrap().is_archived());
 
         let _ = fs::remove_dir_all(&dir);
     }

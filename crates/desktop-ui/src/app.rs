@@ -12,7 +12,9 @@ use taskflow_store::{UiPrefs, default_db_path, load, save};
 use taskflow_ui::agenda::AgendaState;
 use taskflow_ui::calendar::CalendarState;
 use taskflow_ui::kanban_drag::KanbanDrag;
-use taskflow_ui::menu::{ContextMenu, entorno_item_menu_origin, kanban_item_menu_origin};
+use taskflow_ui::menu::{
+    ContextMenu, entorno_item_menu_origin, kanban_item_menu_origin, proyecto_item_menu_origin, task_item_menu_origin,
+};
 use taskflow_ui::shortcuts::Shortcut;
 use taskflow_ui::sidebar::Sidebar;
 
@@ -110,6 +112,7 @@ pub struct TaskflowApp {
     pub(crate) proyecto_edit_color: AccentColor,
     pub(crate) proyecto_edit_icon: Option<String>,
     pub(crate) proyecto_rename_error: Option<String>,
+    pub(crate) archived_projects_expanded: bool,
     pub(crate) creating_tarea: bool,
     pub(crate) creating_kanban_column: Option<KanbanColumnId>,
     pub(crate) adding_kanban_column: bool,
@@ -241,6 +244,7 @@ impl TaskflowApp {
             proyecto_icon_draft: None,
             proyecto_error: None,
             proyecto_item_menu: None,
+            archived_projects_expanded: false,
             editing_proyecto: None,
             proyecto_rename_draft: String::new(),
             proyecto_edit_color: AccentColor::Default,
@@ -418,6 +422,7 @@ impl TaskflowApp {
                 edit_icon: self.proyecto_edit_icon.as_deref(),
                 edit_error: self.proyecto_rename_error.as_deref(),
                 rename_input_id: PROYECTO_RENAME_ID,
+                archived_expanded: self.archived_projects_expanded,
             },
             view::layout::TaskPanel {
                 tareas: self.workspace.tareas(),
@@ -492,8 +497,13 @@ impl TaskflowApp {
                         self.sidebar.window_height,
                     )
                 }),
+                proyecto_menu_id: self.proyecto_item_menu.map(|menu| menu.id),
+                proyecto_archived: self
+                    .proyecto_item_menu
+                    .and_then(|menu| self.workspace.proyecto(menu.id))
+                    .is_some_and(|proyecto| proyecto.is_archived()),
                 proyecto_item: self.proyecto_item_menu.map(|menu| {
-                    entorno_item_menu_origin(
+                    proyecto_item_menu_origin(
                         menu.x,
                         menu.y,
                         self.sidebar.window_width,
@@ -513,7 +523,7 @@ impl TaskflowApp {
                             self.sidebar.window_height,
                         )
                     } else {
-                        entorno_item_menu_origin(
+                        task_item_menu_origin(
                             menu.x,
                             menu.y,
                             self.sidebar.window_width,
@@ -521,6 +531,10 @@ impl TaskflowApp {
                         )
                     }
                 }),
+                tarea_order_bounds: self
+                    .tarea_item_menu
+                    .and_then(|menu| self.workspace.tarea_order_bounds(menu.id))
+                    .unwrap_or((false, false)),
                 tarea_kanban_column: self.tarea_item_menu.and_then(|menu| {
                     self.workspace
                         .tarea(menu.id)

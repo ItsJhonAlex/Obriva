@@ -62,6 +62,7 @@ impl TaskflowApp {
             .workspace
             .proyectos()
             .iter()
+            .filter(|proyecto| !proyecto.is_archived())
             .map(|proyecto| proyecto.id())
             .collect();
         let Some(project) = self

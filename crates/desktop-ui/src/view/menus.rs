@@ -145,8 +145,64 @@ pub(super) fn entorno_item_menu(x: f32, y: f32) -> Element<'static, Message> {
     item_context_menu(x, y, Message::StartEditEntorno, Message::DeleteEntorno)
 }
 
-pub(super) fn proyecto_context_menu(x: f32, y: f32) -> Element<'static, Message> {
-    item_context_menu(x, y, Message::StartEditProyecto, Message::DeleteProyecto)
+pub(super) fn proyecto_context_menu(
+    x: f32,
+    y: f32,
+    id: Option<taskflow_core::ProyectoId>,
+    archived: bool,
+) -> Element<'static, Message> {
+    let archive_action: Element<'static, Message> = match id {
+        Some(id) => menu_action(
+            if archived {
+                strings().unarchive_proyecto()
+            } else {
+                strings().archive_proyecto()
+            },
+            "",
+            Message::SetProyectoArchived(id, !archived),
+        ),
+        None => space().into(),
+    };
+    let panel = menu_surface(
+        column![
+            menu_action(strings().edit(), "", Message::StartEditProyecto),
+            archive_action,
+            button(
+                row![text(strings().delete()).size(scaled(13.0)).color(danger())]
+                    .align_y(iced::Center),
+            )
+            .width(Fill)
+            .padding([7, 10])
+            .on_press(Message::DeleteProyecto)
+            .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+        ]
+        .spacing(2),
+        ENTORNO_ITEM_MENU_WIDTH,
+    );
+
+    pin(panel).x(x).y(y).into()
+}
+
+fn reorder_actions<'a>(
+    actions: iced::widget::Column<'a, Message>,
+    (can_up, can_down): (bool, bool),
+) -> iced::widget::Column<'a, Message> {
+    let mut actions = actions;
+    if can_up {
+        actions = actions.push(menu_action(
+            strings().move_task_up(),
+            "↑",
+            Message::MoveMenuTareaOrder(-1),
+        ));
+    }
+    if can_down {
+        actions = actions.push(menu_action(
+            strings().move_task_down(),
+            "↓",
+            Message::MoveMenuTareaOrder(1),
+        ));
+    }
+    actions
 }
 
 pub(super) fn tarea_context_menu<'a>(
@@ -154,13 +210,33 @@ pub(super) fn tarea_context_menu<'a>(
     y: f32,
     kanban_column: Option<KanbanColumnId>,
     project_columns: &[&'a KanbanColumnDef],
+    order_bounds: (bool, bool),
 ) -> Element<'a, Message> {
     let Some(current) = kanban_column else {
-        return item_context_menu(x, y, Message::StartEditTarea, Message::DeleteTarea);
+        let actions = reorder_actions(
+            column![menu_action(strings().edit(), "", Message::StartEditTarea)].spacing(2),
+            order_bounds,
+        )
+        .push(
+            button(
+                row![text(strings().delete()).size(scaled(13.0)).color(danger())]
+                    .align_y(iced::Center),
+            )
+            .width(Fill)
+            .padding([7, 10])
+            .on_press(Message::DeleteTarea)
+            .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+        );
+        return pin(menu_surface(actions, ENTORNO_ITEM_MENU_WIDTH))
+            .x(x)
+            .y(y)
+            .into();
     };
 
-    let mut actions =
-        column![menu_action(strings().edit(), "", Message::StartEditTarea)].spacing(2);
+    let mut actions = reorder_actions(
+        column![menu_action(strings().edit(), "", Message::StartEditTarea)].spacing(2),
+        order_bounds,
+    );
     for col in project_columns {
         if col.id() != current {
             actions = actions.push(menu_action_owned(

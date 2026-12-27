@@ -9,6 +9,10 @@ pub const ENTORNO_ITEM_MENU_WIDTH: f32 = 168.0;
 pub const ENTORNO_ITEM_MENU_HEIGHT: f32 = 76.0;
 pub const KANBAN_ITEM_MENU_WIDTH: f32 = 196.0;
 pub const KANBAN_ITEM_MENU_HEIGHT: f32 = 188.0;
+/// Project context menu with Edit, Archive/Restore and Delete.
+pub const PROYECTO_ITEM_MENU_HEIGHT: f32 = 110.0;
+/// Task context menu with Edit, Move up, Move down and Delete.
+pub const TASK_ITEM_MENU_HEIGHT: f32 = 140.0;
 const MENU_MARGIN: f32 = 8.0;
 const SUBMENU_GAP: f32 = 4.0;
 const ENTORNO_SWITCHER_HEIGHT: f32 = 72.0;
@@ -85,6 +89,38 @@ pub fn entorno_item_menu_origin(
         y,
         ENTORNO_ITEM_MENU_WIDTH,
         ENTORNO_ITEM_MENU_HEIGHT,
+        window_width,
+        window_height,
+    )
+}
+
+pub fn proyecto_item_menu_origin(
+    x: f32,
+    y: f32,
+    window_width: f32,
+    window_height: f32,
+) -> (f32, f32) {
+    item_menu_origin(
+        x,
+        y,
+        ENTORNO_ITEM_MENU_WIDTH,
+        PROYECTO_ITEM_MENU_HEIGHT,
+        window_width,
+        window_height,
+    )
+}
+
+pub fn task_item_menu_origin(
+    x: f32,
+    y: f32,
+    window_width: f32,
+    window_height: f32,
+) -> (f32, f32) {
+    item_menu_origin(
+        x,
+        y,
+        ENTORNO_ITEM_MENU_WIDTH,
+        TASK_ITEM_MENU_HEIGHT,
         window_width,
         window_height,
     )

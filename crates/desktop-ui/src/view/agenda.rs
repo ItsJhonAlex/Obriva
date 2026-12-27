@@ -157,7 +157,12 @@ fn scope_bar(state: &AgendaState) -> Element<'static, Message> {
 }
 
 fn quick_add<'a>(panel: AgendaPanel<'a>) -> Element<'a, Message> {
-    let projects: Vec<&'a Proyecto> = panel.workspace.proyectos().iter().collect();
+    let projects: Vec<&'a Proyecto> = panel
+        .workspace
+        .proyectos()
+        .iter()
+        .filter(|project| !project.is_archived())
+        .collect();
     let ids: Vec<_> = projects.iter().map(|p| p.id()).collect();
     let target = panel.state.quick_add_target(panel.active_project, &ids);
 

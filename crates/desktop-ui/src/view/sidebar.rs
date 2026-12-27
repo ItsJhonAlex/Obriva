@@ -427,8 +427,51 @@ pub(super) fn project_section<'a>(
             .into()
     } else {
         let mut column = column([]).spacing(2).width(Fill);
-        for proyecto in items {
+        let archived: Vec<&'a Proyecto> = items
+            .iter()
+            .copied()
+            .filter(|proyecto| proyecto.is_archived())
+            .collect();
+        for proyecto in items.iter().copied().filter(|proyecto| !proyecto.is_archived()) {
             column = column.push(project_item(proyecto, proyectos, agenda_open));
+        }
+        if items.iter().all(|proyecto| proyecto.is_archived()) {
+            column = column.push(
+                text(strings().proyectos_will_appear())
+                    .size(scaled(13.0))
+                    .color(muted()),
+            );
+        }
+        if !archived.is_empty() {
+            let selected_archived = !agenda_open
+                && archived
+                    .iter()
+                    .any(|proyecto| proyectos.selected == Some(proyecto.id()));
+            let expanded = proyectos.archived_expanded || selected_archived;
+            column = column.push(space().height(Length::Fixed(6.0)));
+            column = column.push(
+                button(
+                    row![
+                        text(if expanded { "▾" } else { "▸" })
+                            .size(scaled(11.0))
+                            .color(muted()),
+                        text(strings().archived_section(archived.len()))
+                            .size(scaled(12.0))
+                            .color(muted()),
+                    ]
+                    .spacing(6)
+                    .align_y(iced::Center),
+                )
+                .width(Fill)
+                .padding([4, 8])
+                .on_press(Message::ToggleArchivedProjects)
+                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+            );
+            if expanded {
+                for proyecto in archived {
+                    column = column.push(project_item(proyecto, proyectos, agenda_open));
+                }
+            }
         }
         column.into()
     };

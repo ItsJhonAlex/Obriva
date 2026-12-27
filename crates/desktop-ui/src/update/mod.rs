@@ -58,7 +58,10 @@ impl TaskflowApp {
             | Message::ProyectoEditIconChanged(_)
             | Message::SaveProyectoRename
             | Message::CancelEditProyecto
-            | Message::DeleteProyecto => self.handle_proyecto_message(message),
+            | Message::DeleteProyecto
+            | Message::SetProyectoArchived(_, _)
+            | Message::SetActiveProyectoArchived(_)
+            | Message::ToggleArchivedProjects => self.handle_proyecto_message(message),
             Message::SelectTaskBoard(_)
             | Message::StartCreateTarea
             | Message::StartCreateKanbanTarea(_)
@@ -72,6 +75,8 @@ impl TaskflowApp {
             | Message::SaveTareaRename
             | Message::MoveKanbanTarea(_)
             | Message::MoveKanbanTareaDirect(_, _)
+            | Message::MoveTareaOrder(_, _)
+            | Message::MoveMenuTareaOrder(_)
             | Message::DeleteTarea
             | Message::StartAddKanbanColumn
             | Message::CancelAddKanbanColumn

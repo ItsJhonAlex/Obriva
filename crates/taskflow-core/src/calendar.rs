@@ -147,7 +147,7 @@ impl Workspace {
     /// project context.
     pub fn calendar_tasks(&self) -> Vec<CalendarTask<'_>> {
         let mut items = Vec::new();
-        for proyecto in self.proyectos() {
+        for proyecto in self.proyectos().iter().filter(|proyecto| !proyecto.is_archived()) {
             for tarea in self.tareas_of_board(proyecto.id(), proyecto.board()) {
                 if tarea.due_date().is_some_and(|due| parse_iso_date(due).is_some()) {
                     items.push(CalendarTask {
