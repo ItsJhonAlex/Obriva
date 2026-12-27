@@ -174,7 +174,7 @@ Obriva/
 
 ## Releases and the rustyfiles add-on list
 
-Pushing a `v*` tag such as `v0.1.1` starts the release workflow. It builds `obriva.exe` for `x86_64-pc-windows-msvc`, packages `obriva-windows-x64.zip`, prints the SHA-256 and size, and publishes a GitHub Release with the zip and `obriva.png`.
+Pushing a `v*` tag such as `v0.1.2` starts the release workflow. It builds `obriva.exe` for `x86_64-pc-windows-msvc`, packages `obriva-windows-x64.zip`, prints the SHA-256 and size, and publishes a GitHub Release with the zip and `obriva.png`.
 
 rustyfiles does not let add-ons update themselves; versions are pinned in its `addons.json`. Every new Obriva release therefore needs a pull request to [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles) that updates `version`, `url`, `sha256`, and `size` in the Obriva entry. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full process and the manifest template.
 
