@@ -1,104 +1,215 @@
+<div align="center">
+
+<img src="assets/obriva.png" alt="Obriva logo" width="128" height="128">
+
 # Obriva
 
-Obriva is a local task workspace for Windows. It keeps spaces, projects, checklists, and Kanban boards in a SQLite database, and it is packaged as a community add-on for [rustyfiles](https://github.com/gelenmedya/rustyfiles).
+**A local-first, native Rust workspace for spaces, projects, checklists, and Kanban boards.**
 
-The desktop binary is `obriva` (`obriva.exe` on Windows). The add-on id is `obriva`.
+Built with [iced](https://iced.rs) 0.14 and SQLite · Designed as a community add-on for [rustyfiles](https://github.com/gelenmedya/rustyfiles)
 
-## Features
+[![Latest release](https://img.shields.io/github/v/release/ItsJhonAlex/Obriva?style=flat-square&label=release&color=29F7FF)](https://github.com/ItsJhonAlex/Obriva/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-edition%202024-orange?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![iced 0.14](https://img.shields.io/badge/iced-0.14-7C4DFF?style=flat-square)](https://iced.rs)
+[![rustyfiles add-on](https://img.shields.io/badge/rustyfiles-community%20add--on-12343A?style=flat-square)](https://github.com/gelenmedya/rustyfiles)
 
-- Spaces, projects, checklists, and Kanban boards with drag and drop
-- Local SQLite storage under `%APPDATA%\Obriva\obriva.db`
-- Seamless reuse of existing TaskFlow data at `%APPDATA%\TaskFlow\taskflow.db`
-- Live rustyfiles look: theme, colours, accent, font, text size, language, and window material
-- English and Spanish interface strings
+[Overview](#overview) · [Highlights](#highlights) · [Installation](#installation) · [Usage](#usage) · [Data](#data--storage) · [Architecture](#architecture) · [Roadmap](#roadmap) · [Contributing](#contributing-security--license)
 
-## Build
+</div>
+
+---
+
+## Overview
+
+Obriva is a lightweight desktop task workspace for Windows, written entirely in Rust. It organizes your work into **spaces**, **projects**, **checklists**, and **Kanban boards**, and keeps everything in a single local SQLite database. There is no account, no cloud sync, and no background service.
+
+Obriva is packaged as a community add-on for [rustyfiles](https://github.com/gelenmedya/rustyfiles), the Rust file manager. When it runs inside rustyfiles it follows the host's look in real time: theme, colours, accent, font, text size, language, and window material. It also runs perfectly well on its own.
+
+The desktop binary is `obriva` (`obriva.exe` on Windows), and the add-on id is `obriva`.
+
+## Highlights
+
+- 🗂️ **Spaces and projects.** Group projects into spaces, and keep each project's tasks separate.
+- ✅ **Checklists and Kanban.** Every project can be viewed as a checklist or as a Kanban board with *To do*, *Doing*, and *Done* columns and drag-and-drop cards.
+- 💾 **Local SQLite storage.** All data lives in `%APPDATA%\Obriva\obriva.db`, outside the install folder, so removing the app never touches your data.
+- 🔁 **TaskFlow migration.** On first launch, an existing `%APPDATA%\TaskFlow\taskflow.db` is copied into the Obriva folder automatically. The original file is left untouched.
+- 🔒 **Private by design.** Obriva makes no network requests and collects no telemetry.
+- 🎨 **Live rustyfiles look.** Reads rustyfiles' `look.json` and applies theme, colours, accent, font, text size, language, and window material while the window is open.
+- 🪟 **Native Windows materials.** Supports `mica`, `mica_alt`, `acrylic`, `solid`, and `glass` backdrops, with graceful fallback when a material is unavailable.
+- 🌐 **English and Spanish UI.** Interface strings follow the rustyfiles language or the `--lang` flag.
+- ⚡ **Fast, quiet startup.** Release builds are GUI apps with no console window, an embedded icon, and a DX12-first GPU backend on Windows.
+- 🧭 **Flexible sidebar.** Collapse the sidebar or move it to any side from its context menu or with keyboard shortcuts.
+- 🧱 **Modular workspace.** Domain, storage, UI state, desktop shell, and an MCP server entry point live in separate crates.
+
+## Installation
+
+### 1. Through rustyfiles
+
+Obriva is proposed as a community add-on in [gelenmedya/rustyfiles#6509](https://github.com/gelenmedya/rustyfiles/pull/6509). Once that pull request is merged:
+
+1. Open **rustyfiles**.
+2. Go to **Settings → Add-ons**.
+3. Find **Obriva**, choose **Install**, then **Open**.
+
+Until then, you can install Obriva from a GitHub Release or build it from source, as described below.
+
+### 2. Prebuilt Windows x64 release
+
+1. Download `obriva-windows-x64.zip` from the [latest GitHub Release](https://github.com/ItsJhonAlex/Obriva/releases/latest).
+2. Extract the zip. It contains a single `obriva.exe` at its root.
+3. Run `obriva.exe`.
+
+Every release is built by GitHub Actions on `windows-latest`, and the workflow prints the archive's SHA-256 and size in bytes. To verify your download:
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\obriva-windows-x64.zip
+```
+
+### 3. Build from source
+
+You need a stable Rust toolchain that supports **edition 2024** (Rust 1.85 or newer). On Windows, use the MSVC toolchain.
 
 ```bash
-cargo test --workspace
-cargo check --workspace
-cargo clippy --workspace
-cargo run -p desktop-ui
+git clone https://github.com/ItsJhonAlex/Obriva.git
+cd Obriva
 cargo build --release -p desktop-ui
 ```
 
-The release binary is `target/release/obriva` (`obriva.exe` on Windows).
+The release binary is written to `target/release/obriva.exe` (or `target/release/obriva` on other platforms). The Cargo package is `desktop-ui`; the binary it produces is named `obriva`.
 
-## Command line
+For quicker optimized builds while iterating, use the `fast` profile, which skips LTO and keeps incremental compilation:
 
-rustyfiles starts Obriva with:
+```bash
+cargo build --profile fast -p desktop-ui
+```
+
+## Usage
+
+Start Obriva from rustyfiles, from the Start menu or Explorer, or from a terminal:
+
+```text
+obriva.exe
+```
+
+### Command-line options
+
+rustyfiles launches Obriva with its current theme and language:
 
 ```text
 obriva.exe --theme <system|light|dark|black> --lang <code>
 ```
 
-`--uninstall` exits immediately with code 0. Obriva does not write Run keys, scheduled tasks, or other OS integration, so uninstall is a no-op.
+| Option | Description |
+| --- | --- |
+| `--theme <system\|light\|dark\|black>` | Initial theme. Used as a fallback when `look.json` does not specify a theme. Also accepted as `--theme=<value>`. |
+| `--lang <code>` | Initial interface language, for example `en` or `es`. Also accepted as `--lang=<value>`. The language in `look.json` takes precedence when present. |
+| `--uninstall` | Exits immediately with code 0. Obriva writes no Run keys, scheduled tasks, or other OS integration, so uninstall needs no cleanup. |
 
-Unknown flags and leftover arguments are ignored.
+Unknown flags and leftover arguments are ignored, so future rustyfiles versions can pass extra arguments without breaking startup.
 
-## Data
+### Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+B` | Show or hide the sidebar |
+| `Ctrl+Alt+←` / `Ctrl+Alt+→` | Move the sidebar to the left / right |
+| `Ctrl+Alt+↑` / `Ctrl+Alt+↓` | Move the sidebar to the top / bottom |
+| `Esc` | Close the open menu |
+
+### rustyfiles look
+
+On startup, Obriva reads `look.json` from the path in `RUSTYFILES_LOOK` when that variable is set, otherwise from `..\..\look.json` relative to the executable directory. It watches the file and applies changes live while the window is open:
+
+- theme (`system`, `light`, `dark`, `black`)
+- colours and accent
+- font and text size
+- language (`en`, `es`)
+- window material (`mica`, `mica_alt`, `acrylic`, `solid`, `glass`)
+
+If a backdrop is unavailable, Obriva falls back to Acrylic or Solid. `glass` uses the Acrylic backdrop when HyperGlass is not available, and the `black` theme always uses a solid background.
+
+## Data & storage
 
 Settings and the database stay outside the add-on install folder:
 
-- New data: `%APPDATA%\Obriva\obriva.db`
-- Legacy data: `%APPDATA%\TaskFlow\taskflow.db`
+| Purpose | Path |
+| --- | --- |
+| Obriva database | `%APPDATA%\Obriva\obriva.db` |
+| Legacy TaskFlow database | `%APPDATA%\TaskFlow\taskflow.db` |
 
-If `obriva.db` is missing and `taskflow.db` exists, Obriva copies the legacy file into the Obriva folder and keeps the original in place.
+- If `obriva.db` does not exist and `taskflow.db` does, Obriva copies the legacy file into the Obriva folder and keeps the original in place. If the copy fails, it keeps reading the legacy file so no data is lost.
+- If `APPDATA` is not set, Obriva falls back to `./Obriva/obriva.db`.
+- Older databases without the `board` and `kanban_column` columns are migrated automatically when opened.
 
-## rustyfiles look
+To back up your data, copy `obriva.db` while Obriva is closed.
 
-On startup Obriva reads `look.json` from `RUSTYFILES_LOOK` when that variable is set, otherwise from `..\..\look.json` relative to the executable directory. It watches the file and applies theme, colours, accent, font, text size, language, and material while the window is open.
+## Architecture
 
-Supported materials on Windows: `mica`, `mica_alt`, `acrylic`, `solid`, and `glass`. If a backdrop is unavailable, Obriva falls back to Acrylic or Solid. `glass` uses the Acrylic backdrop when HyperGlass is not available.
+Obriva is a Cargo workspace. Each crate has one responsibility, and dependencies point inward toward the domain.
 
-## Local add-on testing
+| Crate | Path | Responsibility |
+| --- | --- | --- |
+| `taskflow-core` | `crates/taskflow-core` | Pure domain model: spaces (`entorno`), projects (`proyecto`), tasks (`tarea`), and the `workspace`. No SQLite, no UI. |
+| `taskflow-store` | `crates/taskflow-store` | SQLite persistence with `rusqlite` (bundled SQLite), schema migrations, UI preferences, and the TaskFlow → Obriva data migration. |
+| `taskflow-ui` | `crates/taskflow-ui` | Framework-independent UI state and geometry: sidebar, menu placement, Kanban drag-and-drop, and keyboard shortcuts. No `iced`. |
+| `desktop-ui` | `crates/desktop-ui` | The `iced` 0.14 desktop shell that builds the `obriva` binary. Handles messages, views, persistence, CLI parsing, icons, and the live `look.json` integration. |
+| `mcp-server` | `crates/mcp-server` | Entry point for a future MCP server. Today it only links `taskflow-core` and `taskflow-store`. |
+
+```text
+Obriva/
+├── assets/                 # obriva.png, obriva.svg, obriva.ico
+├── crates/
+│   ├── taskflow-core/      # domain model
+│   ├── taskflow-store/     # SQLite persistence
+│   ├── taskflow-ui/        # framework-independent UI state
+│   ├── desktop-ui/         # iced shell → obriva.exe
+│   └── mcp-server/         # MCP entry point (scaffold)
+├── .github/workflows/      # release workflow
+├── AGENTS.md
+├── CONTRIBUTING.md
+├── SECURITY.md
+└── LICENSE
+```
+
+## Releases and the rustyfiles add-on list
+
+Pushing a `v*` tag such as `v0.1.1` starts the release workflow. It builds `obriva.exe` for `x86_64-pc-windows-msvc`, packages `obriva-windows-x64.zip`, prints the SHA-256 and size, and publishes a GitHub Release with the zip and `obriva.png`.
+
+rustyfiles does not let add-ons update themselves; versions are pinned in its `addons.json`. Every new Obriva release therefore needs a pull request to [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles) that updates `version`, `url`, `sha256`, and `size` in the Obriva entry. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full process and the manifest template.
+
+### Testing the add-on locally
 
 1. Build a release zip with `obriva.exe` at the zip root.
 2. Point a rustyfiles test copy at a local manifest:
 
-```text
-RUSTYFILES_ADDONS_MANIFEST=<path to your addons.json>
-RUSTYFILES_CONFIG_DIR=<an empty folder>
-RUSTYFILES_MULTI_INSTANCE=1
-```
+   ```text
+   RUSTYFILES_ADDONS_MANIFEST=<path to your addons.json>
+   RUSTYFILES_CONFIG_DIR=<an empty folder>
+   RUSTYFILES_MULTI_INSTANCE=1
+   ```
 
-3. Install, open, and remove the add-on from Settings › Add-ons.
+3. Install, open, and remove the add-on from **Settings → Add-ons**.
 
-## Release
+## Roadmap
 
-Push a `v*` tag such as `v0.1.0`. The GitHub Actions workflow builds `obriva.exe` on `windows-latest` (`x86_64-pc-windows-msvc`), packages `obriva-windows-x64.zip`, prints the SHA-256 and size in bytes, and publishes the GitHub Release with `GITHUB_TOKEN`.
+> The items below are **planned ideas**, not shipped features. Priorities may change.
 
-After the release exists, copy the SHA-256 and size into the list entry and open a pull request against [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles) that adds the entry to `addons.json`. Suggested title: `Obriva joins the add-on list`.
+- [ ] Budgets per space and project
+- [ ] A financial ledger for projects and tasks (costs, income, and balances)
+- [ ] Teams and personnel management
+- [ ] Calendar view and appointments
+- [ ] Expanded MCP automation through `mcp-server`
+- [ ] Real-time collaboration
 
-## `addons.json` entry template
+## Contributing, Security & License
 
-Replace `sha256` and `size` with the values printed by the release workflow.
+- **Contributing:** see [CONTRIBUTING.md](CONTRIBUTING.md) for setup, crate boundaries, code style, and the release process.
+- **Security:** see [SECURITY.md](SECURITY.md) for supported versions and how to report a vulnerability privately.
+- **License:** Obriva is released under the [MIT License](LICENSE).
 
-```json
-{
-  "id": "obriva",
-  "name": "Obriva",
-  "version": "0.1.0",
-  "license": "MIT",
-  "by": "community",
-  "author": "ItsJhonAlex",
-  "experimental": true,
-  "source": "https://github.com/ItsJhonAlex/Obriva",
-  "files": {
-    "x64": {
-      "url": "https://github.com/ItsJhonAlex/Obriva/releases/download/v0.1.0/obriva-windows-x64.zip",
-      "sha256": "<64 hex digits>",
-      "size": 1234567
-    }
-  },
-  "uninstall": "--uninstall",
-  "icon": "https://github.com/ItsJhonAlex/Obriva/releases/download/v0.1.0/obriva.png",
-  "summary": "A local task workspace with spaces, projects, checklists, and Kanban boards.",
-  "description": "Obriva keeps spaces, projects, checklists, and Kanban boards in a local SQLite database. It follows the rustyfiles look while it runs: theme, colours, accent, font, text size, language, and window material. Existing TaskFlow data under %APPDATA%\\TaskFlow is copied into %APPDATA%\\Obriva on first launch. It sends nothing over the network.",
-  "usage": "Install it, then Open it. Create a space, add a project, and switch between Checklist and Kanban. Right-click the sidebar to collapse it or move it to another side. Data stays in %APPDATA%\\Obriva."
-}
-```
+<div align="center">
 
-## License
+Made with Rust by [ItsJhonAlex](https://github.com/ItsJhonAlex)
 
-MIT. See [LICENSE](LICENSE).
+</div>
