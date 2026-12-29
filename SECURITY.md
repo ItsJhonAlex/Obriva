@@ -17,7 +17,7 @@ Obriva is designed to keep your data on your own machine:
 - **No telemetry.** Obriva does not collect, transmit, or share usage data.
 - **Local SQLite database.** All spaces, projects, tasks, and UI preferences are stored in `%APPDATA%\Obriva\obriva.db`, outside the add-on install folder.
 - **Safe migration.** If `obriva.db` is missing and a legacy `%APPDATA%\TaskFlow\taskflow.db` exists, Obriva copies it into the Obriva folder and leaves the original untouched. If the copy fails, it keeps reading the legacy file.
-- **No OS integration.** Obriva does not write Run keys, scheduled tasks, or other system settings. `--uninstall` is a no-op that exits with code 0. The Windows registry is only *read*, to detect whether the system prefers a light or dark theme.
+- **No OS integration.** Obriva does not write Run keys, scheduled tasks, or other system settings. `--uninstall` only asks the running copy to quit and exits with code 0. The Windows registry is only *read*, to detect whether the system prefers a light or dark theme.
 - **Read-only look integration.** Obriva reads rustyfiles' `look.json` (from `RUSTYFILES_LOOK` or `..\..\look.json` relative to the executable) to match the host's appearance.
 
 Because the database is not encrypted, anyone with access to your Windows user profile can read it. Protect your account with a strong password and disk encryption if your data is sensitive.

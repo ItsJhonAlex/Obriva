@@ -39,6 +39,14 @@ pub fn claim(strings: Strings) -> Claim {
     Claim::AlreadyRunning
 }
 
+/// Before an uninstall: asks the Obriva running from this same executable to
+/// quit and waits for it. rustyfiles gives `--uninstall` 120 seconds and then
+/// stops whatever is left, which would lose unsaved edits.
+pub fn close_running_copy() {
+    #[cfg(windows)]
+    windows_impl::close_running_copy(Duration::from_secs(100));
+}
+
 /// The window may be hidden, so its tray icon is asked first.
 #[cfg(windows)]
 fn focus_open_window() -> bool {
@@ -76,11 +84,12 @@ mod windows_impl {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use std::path::PathBuf;
+    use std::time::Duration;
 
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{HANDLE, HWND};
     use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
+        OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowExW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE,
@@ -127,18 +136,65 @@ mod windows_impl {
         }
     }
 
+    /// Another copy, in a different folder, is not being uninstalled.
+    pub fn close_running_copy(patience: Duration) {
+        let Some(own_path) = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.canonicalize().ok())
+        else {
+            return;
+        };
+        let mut previous = None;
+        loop {
+            // SAFETY: the class is a static string and `previous` came from
+            // this same call; a stale handle only ends the search.
+            let Ok(hwnd) =
+                (unsafe { FindWindowExW(None, previous, crate::tray::WINDOW_CLASS, None) })
+            else {
+                return;
+            };
+            previous = Some(hwnd);
+            let Some(process) = open_process(
+                hwnd,
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            ) else {
+                continue;
+            };
+            let same_file = image_path(*process)
+                .and_then(|path| path.canonicalize().ok())
+                .is_some_and(|path| path == own_path);
+            if same_file {
+                if crate::tray::ask_to_quit(hwnd) {
+                    // SAFETY: the handle stays open until `process` is dropped.
+                    unsafe { WaitForSingleObject(*process, patience.as_millis() as u32) };
+                }
+                // The instance lock allows only one.
+                return;
+            }
+        }
+    }
+
     fn process_path(hwnd: HWND) -> Option<PathBuf> {
+        image_path(*open_process(hwnd, PROCESS_QUERY_LIMITED_INFORMATION)?)
+    }
+
+    fn open_process(hwnd: HWND, rights: PROCESS_ACCESS_RIGHTS) -> Option<Owned<HANDLE>> {
         let mut pid = 0u32;
-        let mut buffer = [0u16; 1024];
-        let mut length = buffer.len() as u32;
-        // SAFETY: `pid`, `buffer` and `length` outlive the calls, `length` is
-        // the capacity of `buffer`, and `Owned` closes the process handle.
+        // SAFETY: `pid` outlives the call and `Owned` closes the new handle.
         unsafe {
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            let process =
-                Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
+            Some(Owned::new(OpenProcess(rights, false, pid).ok()?))
+        }
+    }
+
+    fn image_path(process: HANDLE) -> Option<PathBuf> {
+        let mut buffer = [0u16; 1024];
+        let mut length = buffer.len() as u32;
+        // SAFETY: `buffer` and `length` outlive the call, and `length` is the
+        // capacity of `buffer`.
+        unsafe {
             QueryFullProcessImageNameW(
-                *process,
+                process,
                 PROCESS_NAME_WIN32,
                 PWSTR(buffer.as_mut_ptr()),
                 &mut length,

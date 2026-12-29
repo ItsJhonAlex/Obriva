@@ -110,7 +110,7 @@ obriva.exe --theme <system|light|dark|black> --lang <code>
 | --- | --- |
 | `--theme <system\|light\|dark\|black>` | Initial theme. Used as a fallback when `look.json` does not specify a theme. Also accepted as `--theme=<value>`. |
 | `--lang <code>` | Initial interface language, for example `en` or `es`. Also accepted as `--lang=<value>`. The language in `look.json` takes precedence when present. |
-| `--uninstall` | Exits immediately with code 0. Obriva writes no Run keys, scheduled tasks, or other OS integration, so uninstall needs no cleanup. |
+| `--uninstall` | Asks the copy running from the same executable, even in the tray, to quit, waits for it up to 100 seconds, and exits with code 0. Unsaved changes are still asked about. Your data is kept, and there is nothing else to clean up: Obriva writes no Run keys or scheduled tasks. |
 
 Unknown flags and leftover arguments are ignored, so future rustyfiles versions can pass extra arguments without breaking startup.
 

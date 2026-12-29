@@ -52,6 +52,9 @@ pub fn ask_running_instance_to_open() -> bool {
     windows_impl::ask_running_instance_to_open()
 }
 
+#[cfg(windows)]
+pub use windows_impl::{CLASS as WINDOW_CLASS, ask_to_quit};
+
 /// Copies `text` into a fixed UTF-16 buffer, cut between characters and always
 /// ending in zero.
 #[cfg(any(windows, test))]
@@ -93,12 +96,14 @@ mod windows_impl {
 
     use super::{TrayEvent, copy_utf16};
 
-    const CLASS: PCWSTR = w!("ObrivaTray");
+    pub const CLASS: PCWSTR = w!("ObrivaTray");
     const ICON_ID: u32 = 1;
     /// Sent by the shell when something happens to the icon.
     const WM_TRAY: u32 = WM_APP + 1;
     /// Sent by a second Obriva before it leaves.
     const WM_OPEN: u32 = WM_APP + 2;
+    /// Sent by `--uninstall`.
+    const WM_LEAVE: u32 = WM_APP + 3;
     const COMMAND_OPEN: usize = 1;
     const COMMAND_QUIT: usize = 2;
 
@@ -252,17 +257,28 @@ mod windows_impl {
     }
 
     pub fn ask_running_instance_to_open() -> bool {
+        // SAFETY: the class name is a static string.
+        match unsafe { FindWindowW(CLASS, None) } {
+            Ok(window) => post_to_instance(window, WM_OPEN),
+            Err(_) => false,
+        }
+    }
+
+    /// Same as choosing Quit in the menu of the icon that `window` owns, so
+    /// unsaved changes are still asked about.
+    pub fn ask_to_quit(window: HWND) -> bool {
+        post_to_instance(window, WM_LEAVE)
+    }
+
+    fn post_to_instance(window: HWND, message: u32) -> bool {
         // SAFETY: these calls accept any handle and fail if it is stale.
         unsafe {
-            let Ok(window) = FindWindowW(CLASS, None) else {
-                return false;
-            };
             let mut pid = 0u32;
             GetWindowThreadProcessId(window, Some(&mut pid));
             // This process was just started by the user, so it may hand over
             // the right to come to the front.
             let _ = AllowSetForegroundWindow(pid);
-            PostMessageW(Some(window), WM_OPEN, WPARAM(0), LPARAM(0)).is_ok()
+            PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)).is_ok()
         }
     }
 
@@ -283,6 +299,10 @@ mod windows_impl {
             }
             WM_OPEN => {
                 send(TrayEvent::Open);
+                LRESULT(0)
+            }
+            WM_LEAVE => {
+                send(TrayEvent::Quit);
                 LRESULT(0)
             }
             _ if message != 0 && message == TASKBAR_CREATED.load(Ordering::Relaxed) => {

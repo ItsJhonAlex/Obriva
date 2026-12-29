@@ -1,6 +1,7 @@
 // Release builds are a native Windows GUI app: no console window, and closing a
-// terminal cannot take Obriva down with it. `--uninstall` is a silent no-op that
-// exits 0, so it does not need a console either. Debug builds keep the console.
+// terminal cannot take Obriva down with it. `--uninstall` closes the running
+// copy without printing anything, so it does not need a console either. Debug
+// builds keep the console.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
@@ -28,6 +29,7 @@ pub fn main() -> iced::Result {
 
     let cli = parse_args(std::env::args());
     if cli.uninstall {
+        instance::close_running_copy();
         std::process::exit(0);
     }
 
