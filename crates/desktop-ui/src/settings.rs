@@ -452,7 +452,7 @@ pub enum BackupImportError {
     /// A required top-level array is missing.
     MissingArray(&'static str),
     /// An entry is missing a required field or has the wrong type.
-    InvalidField(String),
+    InvalidField(BackupFieldError),
     /// Two entries share the same id.
     DuplicateId { kind: &'static str, id: u64 },
     /// An entry references a parent that is not in the backup.
@@ -494,8 +494,65 @@ pub struct ImportedBackup {
     pub safety_backup: String,
 }
 
-fn field_error(detail: impl Into<String>) -> BackupImportError {
-    BackupImportError::InvalidField(detail.into())
+/// Structured validation detail keeps JSON field paths intact while allowing
+/// the UI to localize the reason without parsing an English diagnostic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackupFieldReason {
+    MissingOrInvalid,
+    Text,
+    Boolean,
+    Array,
+    Object,
+    Number,
+    DateFormat,
+    TextList,
+    List,
+    NonEmpty,
+    Invalid,
+    EndAfterStart,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupFieldError {
+    pub context: Option<String>,
+    pub field: Option<String>,
+    pub reason: BackupFieldReason,
+}
+
+impl std::fmt::Display for BackupFieldError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use BackupFieldReason as R;
+        if let Some(context) = &self.context {
+            write!(f, "{context}: ")?;
+        }
+        let key = self.field.as_deref().unwrap_or("");
+        match self.reason {
+            R::MissingOrInvalid => write!(f, "missing or invalid \"{key}\""),
+            R::Text => write!(f, "\"{key}\" must be text"),
+            R::Boolean => write!(f, "\"{key}\" must be true or false"),
+            R::Array => write!(f, "\"{key}\" must be an array"),
+            R::Object => write!(f, "expected an object"),
+            R::Number => write!(f, "\"{key}\" must be a number"),
+            R::DateFormat => write!(f, "\"{key}\" must be YYYY-MM-DD"),
+            R::TextList => write!(f, "\"{key}\" must be a list of text"),
+            R::List => write!(f, "\"{key}\" must be a list"),
+            R::NonEmpty => write!(f, "\"{key}\" cannot be empty"),
+            R::Invalid => write!(f, "invalid \"{key}\""),
+            R::EndAfterStart => write!(f, "\"end_time\" must be after \"start_time\""),
+        }
+    }
+}
+
+fn field_error(
+    context: Option<&str>,
+    field: Option<&str>,
+    reason: BackupFieldReason,
+) -> BackupImportError {
+    BackupImportError::InvalidField(BackupFieldError {
+        context: context.map(str::to_owned),
+        field: field.map(str::to_owned),
+        reason,
+    })
 }
 
 fn required_u64(
@@ -506,7 +563,13 @@ fn required_u64(
     value
         .get(key)
         .and_then(serde_json::Value::as_u64)
-        .ok_or_else(|| field_error(format!("{context}: missing or invalid \"{key}\"")))
+        .ok_or_else(|| {
+            field_error(
+                Some(context),
+                Some(key),
+                BackupFieldReason::MissingOrInvalid,
+            )
+        })
 }
 
 fn required_str<'a>(
@@ -517,7 +580,13 @@ fn required_str<'a>(
     value
         .get(key)
         .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| field_error(format!("{context}: missing or invalid \"{key}\"")))
+        .ok_or_else(|| {
+            field_error(
+                Some(context),
+                Some(key),
+                BackupFieldReason::MissingOrInvalid,
+            )
+        })
 }
 
 fn optional_str<'a>(
@@ -528,7 +597,11 @@ fn optional_str<'a>(
     match value.get(key) {
         None | Some(serde_json::Value::Null) => Ok(None),
         Some(serde_json::Value::String(text)) => Ok(Some(text.as_str())),
-        Some(_) => Err(field_error(format!("{context}: \"{key}\" must be text"))),
+        Some(_) => Err(field_error(
+            Some(context),
+            Some(key),
+            BackupFieldReason::Text,
+        )),
     }
 }
 
@@ -541,9 +614,11 @@ fn optional_bool(
     match value.get(key) {
         None | Some(serde_json::Value::Null) => Ok(default),
         Some(serde_json::Value::Bool(flag)) => Ok(*flag),
-        Some(_) => Err(field_error(format!(
-            "{context}: \"{key}\" must be true or false"
-        ))),
+        Some(_) => Err(field_error(
+            Some(context),
+            Some(key),
+            BackupFieldReason::Boolean,
+        )),
     }
 }
 
@@ -554,7 +629,7 @@ fn required_array<'a>(
     match document.get(key) {
         None | Some(serde_json::Value::Null) => Err(BackupImportError::MissingArray(key)),
         Some(serde_json::Value::Array(items)) => Ok(items),
-        Some(_) => Err(field_error(format!("\"{key}\" must be an array"))),
+        Some(_) => Err(field_error(None, Some(key), BackupFieldReason::Array)),
     }
 }
 
@@ -565,7 +640,7 @@ fn object_entry<'a>(
     if value.is_object() {
         Ok(value)
     } else {
-        Err(field_error(format!("{context}: expected an object")))
+        Err(field_error(Some(context), None, BackupFieldReason::Object))
     }
 }
 
@@ -659,7 +734,13 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
     let column_entries: &[serde_json::Value] = match document.get("kanban_columns") {
         None | Some(serde_json::Value::Null) => &[],
         Some(serde_json::Value::Array(items)) => items,
-        Some(_) => return Err(field_error("\"kanban_columns\" must be an array")),
+        Some(_) => {
+            return Err(field_error(
+                None,
+                Some("kanban_columns"),
+                BackupFieldReason::Array,
+            ));
+        }
     };
     for (index, entry) in column_entries.iter().enumerate() {
         let context = format!("kanban_columns[{index}]");
@@ -680,7 +761,9 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
             Some(value) => value
                 .as_u64()
                 .map(|position| position as usize)
-                .ok_or_else(|| field_error(format!("{context}: \"position\" must be a number")))?,
+                .ok_or_else(|| {
+                    field_error(Some(&context), Some("position"), BackupFieldReason::Number)
+                })?,
         };
         let is_done = optional_bool(entry, "is_done", &context, false)?;
         kanban_columns.push(KanbanColumnDef::restore(
@@ -723,7 +806,7 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
         let column_id = match entry.get("column_id") {
             None | Some(serde_json::Value::Null) => None,
             Some(value) => Some(KanbanColumnId::new(value.as_u64().ok_or_else(|| {
-                field_error(format!("{context}: \"column_id\" must be a number"))
+                field_error(Some(&context), Some("column_id"), BackupFieldReason::Number)
             })?)),
         };
         let priority = optional_str(entry, "priority", &context)?
@@ -733,9 +816,11 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
             Some(date) if !date.trim().is_empty() => {
                 let date = date.trim();
                 if !is_valid_iso_date(date) {
-                    return Err(field_error(format!(
-                        "{context}: \"due_date\" must be YYYY-MM-DD"
-                    )));
+                    return Err(field_error(
+                        Some(&context),
+                        Some("due_date"),
+                        BackupFieldReason::DateFormat,
+                    ));
                 }
                 Some(date.to_owned())
             }
@@ -757,11 +842,17 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
                 .iter()
                 .map(|tag| {
                     tag.as_str().map(str::to_owned).ok_or_else(|| {
-                        field_error(format!("{context}: \"tags\" must be a list of text"))
+                        field_error(Some(&context), Some("tags"), BackupFieldReason::TextList)
                     })
                 })
                 .collect::<Result<Vec<_>, _>>()?,
-            Some(_) => return Err(field_error(format!("{context}: \"tags\" must be a list"))),
+            Some(_) => {
+                return Err(field_error(
+                    Some(&context),
+                    Some("tags"),
+                    BackupFieldReason::List,
+                ));
+            }
         };
         let mut subtareas = Vec::new();
         match entry.get("subtareas") {
@@ -782,9 +873,11 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
                 }
             }
             Some(_) => {
-                return Err(field_error(format!(
-                    "{context}: \"subtareas\" must be a list"
-                )));
+                return Err(field_error(
+                    Some(&context),
+                    Some("subtareas"),
+                    BackupFieldReason::List,
+                ));
             }
         }
 
@@ -793,7 +886,9 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
             Some(value) => value
                 .as_u64()
                 .map(|position| position as usize)
-                .ok_or_else(|| field_error(format!("{context}: \"position\" must be a number")))?,
+                .ok_or_else(|| {
+                    field_error(Some(&context), Some("position"), BackupFieldReason::Number)
+                })?,
         };
         tarea_positions.push((position, index));
 
@@ -832,7 +927,7 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
     {
         let entries = raw_citas
             .as_array()
-            .ok_or_else(|| field_error("\"citas\" must be an array"))?;
+            .ok_or_else(|| field_error(None, Some("citas"), BackupFieldReason::Array))?;
         for (index, entry) in entries.iter().enumerate() {
             let context = format!("citas[{index}]");
             let entry = object_entry(entry, &context)?;
@@ -850,7 +945,11 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
                 None | Some(serde_json::Value::Null) => None,
                 Some(v) => {
                     let pid = v.as_u64().ok_or_else(|| {
-                        field_error(format!("{context}: \"proyecto_id\" must be a number"))
+                        field_error(
+                            Some(&context),
+                            Some("proyecto_id"),
+                            BackupFieldReason::Number,
+                        )
                     })?;
                     if !proyecto_ids.contains(&pid) {
                         return Err(BackupImportError::DanglingReference {
@@ -864,22 +963,38 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
             };
             let title = required_str(entry, "title", &context)?.trim().to_owned();
             if title.is_empty() {
-                return Err(field_error(format!("{context}: \"title\" cannot be empty")));
+                return Err(field_error(
+                    Some(&context),
+                    Some("title"),
+                    BackupFieldReason::NonEmpty,
+                ));
             }
             let date = required_str(entry, "date", &context)?.trim().to_owned();
             if !is_valid_iso_date(&date) {
-                return Err(field_error(format!("{context}: invalid \"date\"")));
+                return Err(field_error(
+                    Some(&context),
+                    Some("date"),
+                    BackupFieldReason::Invalid,
+                ));
             }
             let start_raw = required_str(entry, "start_time", &context)?;
             let end_raw = required_str(entry, "end_time", &context)?;
-            let start_time = TimeOfDay::parse(start_raw)
-                .ok_or_else(|| field_error(format!("{context}: invalid \"start_time\"")))?;
-            let end_time = TimeOfDay::parse(end_raw)
-                .ok_or_else(|| field_error(format!("{context}: invalid \"end_time\"")))?;
+            let start_time = TimeOfDay::parse(start_raw).ok_or_else(|| {
+                field_error(
+                    Some(&context),
+                    Some("start_time"),
+                    BackupFieldReason::Invalid,
+                )
+            })?;
+            let end_time = TimeOfDay::parse(end_raw).ok_or_else(|| {
+                field_error(Some(&context), Some("end_time"), BackupFieldReason::Invalid)
+            })?;
             if end_time <= start_time {
-                return Err(field_error(format!(
-                    "{context}: \"end_time\" must be after \"start_time\""
-                )));
+                return Err(field_error(
+                    Some(&context),
+                    None,
+                    BackupFieldReason::EndAfterStart,
+                ));
             }
             let location = optional_str(entry, "location", &context)?
                 .unwrap_or("")

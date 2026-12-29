@@ -961,6 +961,41 @@ impl Strings {
         }
     }
 
+    fn korean_backup_field_error(error: &crate::settings::BackupFieldError) -> String {
+        use crate::settings::BackupFieldReason as R;
+        let key = error.field.as_deref().unwrap_or("");
+        let reason = match error.reason {
+            R::MissingOrInvalid => format!("\"{key}\" 필드가 없거나 올바르지 않습니다"),
+            R::Text => format!("\"{key}\" 필드는 텍스트여야 합니다"),
+            R::Boolean => format!("\"{key}\" 필드는 true 또는 false여야 합니다"),
+            R::Array => format!("\"{key}\" 필드는 배열이어야 합니다"),
+            R::Object => "객체가 필요합니다".to_owned(),
+            R::Number => format!("\"{key}\" 필드는 숫자여야 합니다"),
+            R::DateFormat => format!("\"{key}\" 필드는 YYYY-MM-DD 형식이어야 합니다"),
+            R::TextList => format!("\"{key}\" 필드는 텍스트 목록이어야 합니다"),
+            R::List => format!("\"{key}\" 필드는 목록이어야 합니다"),
+            R::NonEmpty => format!("\"{key}\" 필드는 비워 둘 수 없습니다"),
+            R::Invalid => format!("\"{key}\" 필드가 올바르지 않습니다"),
+            R::EndAfterStart => "\"end_time\"은 \"start_time\"보다 늦어야 합니다".to_owned(),
+        };
+        match &error.context {
+            Some(context) => format!("{context}: {reason}"),
+            None => reason,
+        }
+    }
+
+    fn korean_backup_kind(kind: &str) -> &str {
+        match kind {
+            "space" => "공간",
+            "project" => "프로젝트",
+            "column" => "열",
+            "task" => "작업",
+            "subtask" => "하위 작업",
+            "appointment" => "일정",
+            _ => kind,
+        }
+    }
+
     pub fn settings_import_failed(self, error: &crate::settings::BackupImportError) -> String {
         use crate::settings::BackupImportError as E;
         let detail = match (self.language, error) {
@@ -977,13 +1012,15 @@ impl Strings {
             (Language::Ko, E::MissingArray(name)) => format!("\"{name}\" 목록이 없습니다"),
             (Language::Es, E::MissingArray(name)) => format!("falta la lista \"{name}\""),
             (Language::En, E::InvalidField(detail)) => format!("invalid data ({detail})"),
-            (Language::Ko, E::InvalidField(detail)) => format!("잘못된 데이터({detail})"),
+            (Language::Ko, E::InvalidField(detail)) => {
+                format!("잘못된 데이터({})", Self::korean_backup_field_error(detail))
+            }
             (Language::Es, E::InvalidField(detail)) => format!("datos inválidos ({detail})"),
             (Language::En, E::DuplicateId { kind, id }) => {
                 format!("duplicate {kind} id {id}")
             }
             (Language::Ko, E::DuplicateId { kind, id }) => {
-                format!("{kind} ID {id} 중복")
+                format!("{} ID {id} 중복", Self::korean_backup_kind(kind))
             }
             (Language::Es, E::DuplicateId { kind, id }) => {
                 format!("id {id} duplicado ({kind})")
@@ -992,7 +1029,10 @@ impl Strings {
                 format!("{kind} {id} references missing item {parent}")
             }
             (Language::Ko, E::DanglingReference { kind, id, parent }) => {
-                format!("{kind} {id}이(가) 존재하지 않는 항목 {parent}을(를) 참조합니다")
+                format!(
+                    "{} {id}이(가) 존재하지 않는 항목 {parent}을(를) 참조합니다",
+                    Self::korean_backup_kind(kind)
+                )
             }
             (Language::Es, E::DanglingReference { kind, id, parent }) => {
                 format!("{kind} {id} hace referencia al elemento inexistente {parent}")
@@ -1573,6 +1613,148 @@ mod tests {
         assert_eq!(Language::resolve("tr"), Language::En);
         assert_eq!(Language::resolve("de"), Language::En);
         assert_eq!(Language::resolve(""), Language::En);
+    }
+
+    #[test]
+    fn korean_backup_validation_localizes_reasons_and_preserves_paths() {
+        let ko = Strings::new(Language::Ko);
+        let en = Strings::new(Language::En);
+        let malformed = r#"{"entornos":[{"id":"wrong"}],"proyectos":[],"tareas":[]}"#;
+        let error = crate::settings::parse_json_backup(malformed).unwrap_err();
+        assert_eq!(
+            ko.settings_import_failed(&error),
+            "백업을 가져오지 못했습니다: 잘못된 데이터(entornos[0]: \"id\" 필드가 없거나 올바르지 않습니다)."
+        );
+        assert_eq!(
+            en.settings_import_failed(&error),
+            "The backup could not be imported: invalid data (entornos[0]: missing or invalid \"id\")."
+        );
+        let malformed = r#"{"entornos":[],"proyectos":[],"tareas":[],"citas":"wrong"}"#;
+        let error = crate::settings::parse_json_backup(malformed).unwrap_err();
+        assert!(
+            ko.settings_import_failed(&error)
+                .contains("\"citas\" 필드는 배열이어야 합니다")
+        );
+
+        let duplicate = crate::settings::BackupImportError::DuplicateId {
+            kind: "space",
+            id: 7,
+        };
+        assert!(
+            ko.settings_import_failed(&duplicate)
+                .contains("공간 ID 7 중복")
+        );
+        let dangling = crate::settings::BackupImportError::DanglingReference {
+            kind: "appointment",
+            id: 4,
+            parent: 9,
+        };
+        assert!(ko.settings_import_failed(&dangling).contains("일정 4"));
+    }
+
+    #[test]
+    fn every_backup_field_reason_from_real_json_has_a_korean_message() {
+        use crate::settings::{BackupFieldReason as R, BackupImportError as E};
+        use serde_json::{Value, json};
+
+        let base = json!({
+            "entornos": [{"id":1,"name":"Work"}],
+            "proyectos": [{"id":2,"entorno_id":1,"name":"Project"}],
+            "tareas": [{"id":3,"proyecto_id":2,"title":"Task"}],
+            "kanban_columns": [{"id":5,"proyecto_id":2,"name":"Column"}],
+            "citas": [{"id":4,"entorno_id":1,"title":"Meeting","date":"2026-12-29",
+                       "start_time":"09:00","end_time":"10:00"}]
+        });
+        let mut cases = Vec::new();
+        fn add(
+            cases: &mut Vec<(Value, R, &'static str)>,
+            base: &Value,
+            path: &str,
+            value: Value,
+            reason: R,
+            phrase: &'static str,
+        ) {
+            let mut malformed = base.clone();
+            *malformed.pointer_mut(path).unwrap() = value;
+            cases.push((malformed, reason, phrase));
+        }
+        add(
+            &mut cases,
+            &base,
+            "/entornos/0/id",
+            json!("wrong"),
+            R::MissingOrInvalid,
+            "필드가 없거나 올바르지 않습니다",
+        );
+        // Add optional fields first for pointer_mut to reach them.
+        let mut malformed = base.clone();
+        malformed["entornos"][0]["color"] = json!(42);
+        cases.push((malformed, R::Text, "필드는 텍스트여야 합니다"));
+        let mut malformed = base.clone();
+        malformed["proyectos"][0]["archived"] = json!("yes");
+        cases.push((malformed, R::Boolean, "필드는 true 또는 false여야 합니다"));
+        add(
+            &mut cases,
+            &base,
+            "/citas",
+            json!("wrong"),
+            R::Array,
+            "배열이어야 합니다",
+        );
+        add(
+            &mut cases,
+            &base,
+            "/entornos/0",
+            json!(42),
+            R::Object,
+            "객체가 필요합니다",
+        );
+        let mut malformed = base.clone();
+        malformed["kanban_columns"][0]["position"] = json!("wrong");
+        cases.push((malformed, R::Number, "숫자여야 합니다"));
+        let mut malformed = base.clone();
+        malformed["tareas"][0]["due_date"] = json!("not-a-date");
+        cases.push((malformed, R::DateFormat, "YYYY-MM-DD 형식이어야 합니다"));
+        let mut malformed = base.clone();
+        malformed["tareas"][0]["tags"] = json!([42]);
+        cases.push((malformed, R::TextList, "텍스트 목록이어야 합니다"));
+        let mut malformed = base.clone();
+        malformed["tareas"][0]["tags"] = json!("wrong");
+        cases.push((malformed, R::List, "목록이어야 합니다"));
+        add(
+            &mut cases,
+            &base,
+            "/citas/0/title",
+            json!(" "),
+            R::NonEmpty,
+            "비워 둘 수 없습니다",
+        );
+        add(
+            &mut cases,
+            &base,
+            "/citas/0/date",
+            json!("bad-date"),
+            R::Invalid,
+            "필드가 올바르지 않습니다",
+        );
+        add(
+            &mut cases,
+            &base,
+            "/citas/0/end_time",
+            json!("08:00"),
+            R::EndAfterStart,
+            "보다 늦어야 합니다",
+        );
+
+        let ko = Strings::new(Language::Ko);
+        for (malformed, expected, phrase) in cases {
+            let error = crate::settings::parse_json_backup(&malformed.to_string()).unwrap_err();
+            let E::InvalidField(detail) = &error else {
+                panic!("unexpected error: {error:?}")
+            };
+            assert_eq!(detail.reason, expected);
+            assert!(ko.settings_import_failed(&error).contains(phrase));
+        }
     }
 
     #[test]
