@@ -95,6 +95,7 @@ impl TaskflowApp {
             | Message::DeleteKanbanColumn(_)
             | Message::StartKanbanDrag(_)
             | Message::HoverKanbanColumn(_)
+            | Message::HoverKanbanSlot { .. }
             | Message::LeaveKanbanColumn(_)
             | Message::FocusSearch
             | Message::SearchQueryChanged(_)

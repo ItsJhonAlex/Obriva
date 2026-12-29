@@ -954,6 +954,22 @@ impl Workspace {
         }
     }
 
+    /// Moves a Kanban card into `column_id` and places it at `index` among the
+    /// other cards of that column. `index` is counted without the dragged card.
+    /// An index past the end lands at the bottom. Recurrence still fires when
+    /// the card newly enters a done column.
+    pub fn move_kanban_tarea_to_index_on(
+        &mut self,
+        id: TareaId,
+        column_id: KanbanColumnId,
+        index: usize,
+        today: &str,
+    ) -> Result<Option<TareaId>, MoveTareaError> {
+        let spawned = self.move_kanban_tarea_to_column_on(id, column_id, today)?;
+        self.place_tarea_at_column_index(id, index);
+        Ok(spawned)
+    }
+
     /// Moves a task up (negative delta) or down (positive delta) among its
     /// siblings: the tasks of the same project and board and, for Kanban
     /// cards, the same column. Tasks of other columns, boards or projects keep
@@ -1357,6 +1373,31 @@ impl Workspace {
             .collect()
     }
 
+    /// Places a Kanban card at `index` among the other cards of its column.
+    fn place_tarea_at_column_index(&mut self, id: TareaId, index: usize) {
+        let Some(from) = self.tareas.iter().position(|tarea| tarea.id() == id) else {
+            return;
+        };
+        let tarea = self.tareas.remove(from);
+        let siblings: Vec<usize> = self
+            .tareas
+            .iter()
+            .enumerate()
+            .filter(|(_, other)| self.same_siblings(&tarea, other))
+            .map(|(i, _)| i)
+            .collect();
+        let slot = index.min(siblings.len());
+        let insert_at = if slot == siblings.len() {
+            siblings
+                .last()
+                .map(|last| last + 1)
+                .unwrap_or(self.tareas.len())
+        } else {
+            siblings[slot]
+        };
+        self.tareas.insert(insert_at, tarea);
+    }
+
     /// Moves a task so it becomes the last of its siblings (used when a Kanban
     /// card lands in another column).
     fn place_tarea_at_column_end(&mut self, id: TareaId) {
@@ -1620,6 +1661,47 @@ mod ordering_and_archive_tests {
         // Moving to the same column keeps its place.
         ws.move_kanban_tarea_to_column(c, todo).unwrap();
         assert_eq!(column_titles(&ws, todo), vec!["T3", "T1", "T2", "D1"]);
+    }
+
+    #[test]
+    fn dropping_a_kanban_card_can_insert_it_at_a_chosen_slot() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Board").unwrap();
+        ws.set_proyecto_board(p, TaskBoard::Kanban).unwrap();
+        let cols = ws.kanban_columns_of(p);
+        let todo = cols[0].id();
+        let doing = cols[1].id();
+        let done = cols[2].id();
+        let t1 = ws.create_kanban_tarea_in_column(p, "T1", todo).unwrap();
+        let t2 = ws.create_kanban_tarea_in_column(p, "T2", todo).unwrap();
+        let t3 = ws.create_kanban_tarea_in_column(p, "T3", todo).unwrap();
+        let d1 = ws.create_kanban_tarea_in_column(p, "D1", doing).unwrap();
+
+        let column_titles = |ws: &Workspace, col: KanbanColumnId| -> Vec<String> {
+            ws.tareas_of_board(p, TaskBoard::Kanban)
+                .into_iter()
+                .filter(|t| t.column_id() == Some(col))
+                .map(|t| t.title().to_owned())
+                .collect()
+        };
+
+        ws.move_kanban_tarea_to_index_on(d1, todo, 1, "2026-12-28")
+            .unwrap();
+        assert_eq!(column_titles(&ws, todo), vec!["T1", "D1", "T2", "T3"]);
+        assert!(column_titles(&ws, doing).is_empty());
+
+        ws.move_kanban_tarea_to_index_on(t1, todo, 3, "2026-12-28")
+            .unwrap();
+        assert_eq!(column_titles(&ws, todo), vec!["D1", "T2", "T3", "T1"]);
+
+        ws.move_kanban_tarea_to_index_on(t3, done, 0, "2026-12-28")
+            .unwrap();
+        assert_eq!(column_titles(&ws, todo), vec!["D1", "T2", "T1"]);
+        assert_eq!(column_titles(&ws, done), vec!["T3"]);
+        assert!(ws.is_tarea_completed(ws.tarea(t3).unwrap()));
+
+        let _ = (t2,);
     }
 
     #[test]

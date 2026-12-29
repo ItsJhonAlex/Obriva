@@ -26,14 +26,28 @@ impl TaskflowApp {
             }
             Message::PointerReleased => {
                 self.sidebar.stop_drag();
-                if let Some((id, column)) = self.kanban_drag.finish() {
+                if let Some((id, column, index)) = self.kanban_drag.finish() {
                     let column_of = |workspace: &taskflow_core::Workspace| {
                         workspace.tarea(id).and_then(|tarea| tarea.column_id())
                     };
                     let origin = column_of(&self.workspace);
-                    let _ = self
-                        .workspace
-                        .move_kanban_tarea_to_column_on(id, column, &self.today);
+                    let slot = if self.task_filter.is_active() {
+                        None
+                    } else {
+                        index
+                    };
+                    let _ = match slot {
+                        Some(index) => self.workspace.move_kanban_tarea_to_index_on(
+                            id,
+                            column,
+                            index,
+                            &self.today,
+                        ),
+                        None => {
+                            self.workspace
+                                .move_kanban_tarea_to_column_on(id, column, &self.today)
+                        }
+                    };
                     // A plain click also starts and ends a drag; only a card
                     // that changed column has to settle.
                     if column_of(&self.workspace) != origin {

@@ -1,4 +1,4 @@
-use iced::widget::{button, column, container, mouse_area, pin, row, scrollable, space};
+use iced::widget::{button, column, container, mouse_area, pin, row, scrollable, space, stack};
 use iced::{Border, Element, Fill, Length, Padding, mouse};
 use taskflow_core::{KanbanColumnDef, KanbanColumnId, Proyecto, Tarea, TareaId};
 
@@ -202,15 +202,43 @@ fn kanban_column<'a>(
     };
 
     let reorder = !tareas.filter.is_active();
+    let slot_hover = tareas.dragging.is_some() && reorder;
+    let others = cards
+        .iter()
+        .filter(|tarea| Some(tarea.id()) != tareas.dragging)
+        .count();
+    let preview = (slot_hover && tareas.hover_column == Some(id))
+        .then(|| tareas.hover_index.unwrap_or(others));
     let mut list = column([]).spacing(8).width(Fill);
     if cards.is_empty() {
-        list = list.push(
-            container(label(strings().empty_kanban_column(), META, subtle()))
-                .center_x(Fill)
-                .padding([16, 0]),
-        );
+        if preview == Some(0) {
+            list = list.push(insert_gap());
+        }
+        let empty = container(label(strings().empty_kanban_column(), META, subtle()))
+            .center_x(Fill)
+            .padding([16, 0]);
+        let empty: Element<'a, Message> = if slot_hover {
+            mouse_area(empty)
+                .on_enter(Message::HoverKanbanSlot {
+                    column: id,
+                    index: 0,
+                })
+                .on_move(move |_| Message::HoverKanbanSlot {
+                    column: id,
+                    index: 0,
+                })
+                .into()
+        } else {
+            empty.into()
+        };
+        list = list.push(empty);
     }
-    for (index, tarea) in cards.into_iter().enumerate() {
+    let mut seen = 0;
+    for (index, tarea) in cards.iter().copied().enumerate() {
+        let is_dragged = tareas.dragging == Some(tarea.id());
+        if !is_dragged && preview == Some(seen) {
+            list = list.push(insert_gap());
+        }
         let bounds = if reorder {
             (index > 0, index + 1 < count)
         } else {
@@ -222,12 +250,33 @@ fn kanban_column<'a>(
             neighbours,
             tareas,
             bounds,
+            &cards,
+            id,
         ));
         if tareas.editing == Some(tarea.id())
             && let Some(error) = tareas.edit_error
         {
             list = list.push(error_text(error));
         }
+        if !is_dragged {
+            seen += 1;
+        }
+    }
+    if !cards.is_empty() && preview == Some(others) {
+        list = list.push(insert_gap());
+    }
+    if slot_hover && !cards.is_empty() {
+        list = list.push(
+            mouse_area(space().width(Fill).height(28))
+                .on_enter(Message::HoverKanbanSlot {
+                    column: id,
+                    index: others,
+                })
+                .on_move(move |_| Message::HoverKanbanSlot {
+                    column: id,
+                    index: others,
+                }),
+        );
     }
 
     // The scroll area clips shadows, so the cards keep a small inner margin
@@ -278,12 +327,45 @@ fn kanban_column<'a>(
     .into()
 }
 
+fn insert_gap<'a>() -> Element<'a, Message> {
+    container(space().width(Fill).height(2))
+        .width(Fill)
+        .style(|_| container::Style {
+            background: Some(accent_mark().into()),
+            border: Border {
+                radius: 1.0.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+fn slot_index(cards: &[&Tarea], dragged: Option<TareaId>, card: TareaId, after: bool) -> usize {
+    let others: Vec<TareaId> = cards
+        .iter()
+        .map(|tarea| tarea.id())
+        .filter(|id| Some(*id) != dragged)
+        .collect();
+    if Some(card) == dragged {
+        return cards
+            .iter()
+            .take_while(|tarea| tarea.id() != card)
+            .filter(|tarea| Some(tarea.id()) != dragged)
+            .count();
+    }
+    let pos = others.iter().position(|id| *id == card).unwrap_or(0);
+    if after { pos + 1 } else { pos }
+}
+
 fn kanban_card<'a>(
     tarea: &'a Tarea,
     in_done_column: bool,
     neighbours: Neighbours,
     tareas: TaskPanel<'a>,
     order_bounds: (bool, bool),
+    cards: &[&'a Tarea],
+    column: KanbanColumnId,
 ) -> Element<'a, Message> {
     if tareas.editing == Some(tarea.id()) {
         return rename_row(tarea, tareas);
@@ -334,13 +416,30 @@ fn kanban_card<'a>(
         actions
     };
 
-    mouse_area(with_hover_actions(base, actions, true))
+    let card = mouse_area(with_hover_actions(base, actions, true))
         .on_press(Message::StartKanbanDrag(id))
         .on_right_press(Message::OpenTareaItemMenu(id))
         .interaction(if dragging {
             mouse::Interaction::Grabbing
         } else {
             mouse::Interaction::Grab
-        })
+        });
+
+    if tareas.dragging.is_some() && !tareas.filter.is_active() {
+        let before = slot_index(cards, tareas.dragging, id, false);
+        let after = slot_index(cards, tareas.dragging, id, true);
+        let half = |index: usize| {
+            mouse_area(space().width(Fill).height(Fill))
+                .on_enter(Message::HoverKanbanSlot { column, index })
+                .on_move(move |_| Message::HoverKanbanSlot { column, index })
+        };
+        stack![
+            card,
+            column![half(before), half(after)].width(Fill).height(Fill),
+        ]
+        .width(Fill)
         .into()
+    } else {
+        card.into()
+    }
 }

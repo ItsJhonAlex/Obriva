@@ -70,6 +70,11 @@ impl TaskflowApp {
                 }
             }
             Message::HoverKanbanColumn(column) => self.kanban_drag.hover(Some(column)),
+            Message::HoverKanbanSlot { column, index } => {
+                if self.kanban_drag.dragged().is_some() {
+                    self.kanban_drag.hover_slot(column, index);
+                }
+            }
             Message::LeaveKanbanColumn(column) => self.kanban_drag.leave(column),
             Message::SelectTaskBoard(board) => {
                 if let Some(proyecto_id) = self.selected_proyecto {

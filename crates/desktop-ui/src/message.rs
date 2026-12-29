@@ -25,6 +25,10 @@ pub enum Message {
     },
     StartKanbanDrag(TareaId),
     HoverKanbanColumn(KanbanColumnId),
+    HoverKanbanSlot {
+        column: KanbanColumnId,
+        index: usize,
+    },
     LeaveKanbanColumn(KanbanColumnId),
     OpenSidebarMenu,
     OpenLadoSubmenu,

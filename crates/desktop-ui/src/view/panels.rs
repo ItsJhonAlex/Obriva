@@ -88,6 +88,7 @@ pub struct TaskPanel<'a> {
     pub rename_input_id: &'static str,
     pub dragging: Option<TareaId>,
     pub hover_column: Option<KanbanColumnId>,
+    pub hover_index: Option<usize>,
     pub cursor: Point,
     pub motion: &'a Motion,
     pub viewport: Viewport,

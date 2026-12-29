@@ -4,6 +4,7 @@ use taskflow_core::{KanbanColumnId, TareaId};
 pub struct KanbanDrag {
     tarea: Option<TareaId>,
     hover: Option<KanbanColumnId>,
+    index: Option<usize>,
 }
 
 impl KanbanDrag {
@@ -12,23 +13,46 @@ impl KanbanDrag {
     }
 
     pub fn hover(&mut self, column: Option<KanbanColumnId>) {
+        if self.hover != column {
+            self.index = None;
+        }
         self.hover = column;
+        if column.is_none() {
+            self.index = None;
+        }
     }
 
     pub fn leave(&mut self, column: KanbanColumnId) {
         if self.hover == Some(column) {
             self.hover = None;
+            self.index = None;
         }
     }
 
-    pub fn finish(&mut self) -> Option<(TareaId, KanbanColumnId)> {
-        let result = self.tarea.zip(self.hover);
+    pub fn hover_slot(&mut self, column: KanbanColumnId, index: usize) {
+        self.hover = Some(column);
+        self.index = Some(index);
+    }
+
+    pub fn insert_index(&self) -> Option<usize> {
+        self.index
+    }
+
+    pub fn finish(&mut self) -> Option<(TareaId, KanbanColumnId, Option<usize>)> {
+        let result = self
+            .tarea
+            .zip(self.hover)
+            .map(|(id, column)| (id, column, self.index));
         self.tarea = None;
+        self.hover = None;
+        self.index = None;
         result
     }
 
     pub fn cancel(&mut self) {
         self.tarea = None;
+        self.hover = None;
+        self.index = None;
     }
 
     pub fn dragged(&self) -> Option<TareaId> {
@@ -66,8 +90,21 @@ mod tests {
         drag.start(id);
         drag.hover(Some(doing));
 
-        assert_eq!(drag.finish(), Some((id, doing)));
+        assert_eq!(drag.finish(), Some((id, doing, None)));
         assert!(drag.dragged().is_none());
+    }
+
+    #[test]
+    fn dropping_on_a_slot_keeps_the_insert_index() {
+        let (id, _, doing) = sample_id();
+        let mut drag = KanbanDrag::default();
+
+        drag.start(id);
+        drag.hover_slot(doing, 0);
+
+        assert_eq!(drag.finish(), Some((id, doing, Some(0))));
+        assert!(drag.dragged().is_none());
+        assert_eq!(drag.insert_index(), None);
     }
 
     #[test]

@@ -514,8 +514,8 @@ impl TaskflowApp {
             Message::LookTick
                 | Message::LookChecked(_)
                 | Message::WindowResized { .. }
-                | Message::PointerReleased
                 | Message::HoverKanbanColumn(_)
+                | Message::HoverKanbanSlot { .. }
                 | Message::LeaveKanbanColumn(_)
                 | Message::WindowReady
                 | Message::BackupsListed(_)
@@ -530,6 +530,7 @@ impl TaskflowApp {
                 | Message::LookChecked(_)
                 | Message::WindowResized { .. }
                 | Message::HoverKanbanColumn(_)
+                | Message::HoverKanbanSlot { .. }
                 | Message::LeaveKanbanColumn(_)
                 | Message::WindowReady
                 | Message::BackupsListed(_)
@@ -627,6 +628,7 @@ impl TaskflowApp {
                 rename_input_id: TAREA_RENAME_ID,
                 dragging: self.kanban_drag.dragged(),
                 hover_column: self.kanban_drag.hovered(),
+                hover_index: self.kanban_drag.insert_index(),
                 cursor: self.cursor,
                 motion: &self.motion,
                 viewport,
@@ -1244,6 +1246,56 @@ mod tests {
         assert!(app.motion.settle_tint(id) > 0.0);
         finish_animations(&mut app);
         assert_eq!(app.motion.settle_tint(id), 0.0);
+    }
+
+    #[test]
+    fn dropping_a_card_on_a_slot_inserts_it_and_can_be_undone() {
+        let (mut app, first) = app_with_kanban_task();
+        let proyecto = app.selected_proyecto.unwrap();
+        let columns: Vec<KanbanColumnId> = app
+            .workspace
+            .kanban_columns_of(proyecto)
+            .iter()
+            .map(|column| column.id())
+            .collect();
+        let second = app
+            .workspace
+            .create_kanban_tarea_in_column(proyecto, "Second", columns[1])
+            .unwrap();
+        let third = app
+            .workspace
+            .create_kanban_tarea_in_column(proyecto, "Third", columns[1])
+            .unwrap();
+
+        let doing_titles = |app: &TaskflowApp| -> Vec<String> {
+            app.workspace
+                .tareas_of_board(proyecto, taskflow_core::TaskBoard::Kanban)
+                .into_iter()
+                .filter(|tarea| tarea.column_id() == Some(columns[1]))
+                .map(|tarea| tarea.title().to_owned())
+                .collect()
+        };
+        assert_eq!(doing_titles(&app), vec!["Second", "Third"]);
+
+        let _ = app.update(Message::StartKanbanDrag(first));
+        let _ = app.update(Message::HoverKanbanSlot {
+            column: columns[1],
+            index: 1,
+        });
+        let _ = app.update(Message::PointerReleased);
+        assert_eq!(doing_titles(&app), vec!["Second", "Card", "Third"]);
+        assert_eq!(
+            app.workspace.tarea(first).unwrap().column_id(),
+            Some(columns[1])
+        );
+
+        let _ = app.update(Message::Undo);
+        assert_eq!(
+            app.workspace.tarea(first).unwrap().column_id(),
+            Some(columns[0])
+        );
+        assert_eq!(doing_titles(&app), vec!["Second", "Third"]);
+        let _ = (second, third);
     }
 
     #[test]
