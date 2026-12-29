@@ -7,14 +7,15 @@ use taskflow_ui::sidebar::{DIVIDER_THICKNESS, Sidebar, SidebarPosition};
 use super::checklist;
 use super::components::{empty_state, error_text, hairline, page_title};
 use super::dialogs::{
-    AppearanceEditor, DialogFrame, appearance_editor_dialog, cita_editor_dialog, confirm_dialog,
-    discard_dialog, task_editor_dialog,
+    AppearanceEditor, DialogFrame, appearance_editor_dialog, capture_dialog, cita_editor_dialog,
+    confirm_dialog, delete_series_dialog, discard_dialog, save_series_dialog, task_editor_dialog,
 };
 use super::kanban::kanban_drag_ghost;
 use super::menus::{
     backdrop, entorno_item_menu, entorno_menu, kanban_column_context_menu, lado_submenu,
     menu_panel, proyecto_context_menu, tarea_context_menu,
 };
+use super::palette::palette_dialog;
 pub use super::panels::{EntornoPanel, OverlayMenus, ProjectPanel, TaskPanel};
 use super::sidebar::sidebar_panel;
 use crate::message::Message;
@@ -26,7 +27,7 @@ pub fn main_layout<'a>(
     entornos: EntornoPanel<'a>,
     proyectos: ProjectPanel<'a>,
     tareas: TaskPanel<'a>,
-    menus: OverlayMenus,
+    menus: OverlayMenus<'a>,
     persist_error: Option<&'a str>,
 ) -> Element<'a, Message> {
     let panel = sidebar_panel(sidebar, entornos, proyectos, tareas);
@@ -57,7 +58,7 @@ fn overlay<'a>(
     entornos: EntornoPanel<'a>,
     proyectos: ProjectPanel<'a>,
     tareas: TaskPanel<'a>,
-    menus: OverlayMenus,
+    menus: OverlayMenus<'a>,
 ) -> Option<Element<'a, Message>> {
     let s = strings();
     let frame = DialogFrame {
@@ -86,14 +87,27 @@ fn overlay<'a>(
             Message::CancelDeleteEntorno,
         ));
     }
-    if let Some(title) = tareas.confirm_delete_cita {
+    if let Some((cita, date)) = tareas.confirm_delete_cita {
+        if cita.schedule().recurrence.is_recurring() {
+            let date = s.short_date(date, tareas.today);
+            return Some(delete_series_dialog(frame, cita.title(), &date));
+        }
         return Some(confirm_dialog(
             frame,
             s.delete_appointment(),
-            s.delete_appointment_detail(title),
+            s.delete_appointment_detail(cita.title()),
             Message::ConfirmDeleteCita,
             Message::CancelDeleteCita,
         ));
+    }
+    if tareas.confirm_save_cita {
+        return Some(save_series_dialog(frame));
+    }
+    if let Some(palette) = menus.palette {
+        return Some(palette_dialog(frame, palette));
+    }
+    if let Some(capture) = tareas.capture {
+        return Some(capture_dialog(frame, capture, tareas));
     }
     if entornos.editing.is_some() {
         return Some(appearance_editor_dialog(
@@ -140,13 +154,7 @@ fn overlay<'a>(
             .find(|tarea| tarea.id() == editor.id)
             .map(taskflow_core::Tarea::subtareas)
             .unwrap_or(&[]);
-        return Some(task_editor_dialog(
-            frame,
-            editor,
-            subtareas,
-            tareas.editor_title_input_id,
-            tareas.editor_tag_input_id,
-        ));
+        return Some(task_editor_dialog(frame, editor, subtareas, tareas));
     }
     if let Some(editor) = tareas.cita_editor {
         return Some(cita_editor_dialog(
@@ -186,28 +194,20 @@ fn overlay<'a>(
             .into(),
         );
     }
-    if let Some((col_id, x, y)) = menus.kanban_column_menu {
-        let columns = tareas.columns_of_selected_proyecto();
+    if let Some(menu) = menus.kanban_column_menu {
         return Some(
             stack![
                 backdrop(Message::CloseKanbanColumnMenu),
-                kanban_column_context_menu(x, y, col_id, &columns)
+                kanban_column_context_menu(sidebar, menu, tareas)
             ]
             .into(),
         );
     }
-    if let Some((x, y)) = menus.tarea_item {
-        let columns = tareas.columns_of_selected_proyecto();
+    if let Some(menu) = menus.tarea_item {
         return Some(
             stack![
                 backdrop(Message::CloseTareaItemMenu),
-                tarea_context_menu(
-                    x,
-                    y,
-                    menus.tarea_kanban_column,
-                    &columns,
-                    menus.tarea_order_bounds,
-                )
+                tarea_context_menu(sidebar, menu, tareas)
             ]
             .into(),
         );

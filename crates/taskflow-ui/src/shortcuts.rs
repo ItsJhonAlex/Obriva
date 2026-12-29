@@ -1,3 +1,4 @@
+use crate::navigation::Direction;
 use crate::sidebar::SidebarPosition;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5,20 +6,34 @@ pub enum Shortcut {
     ToggleSidebar,
     SetSidebarPosition(SidebarPosition),
     CloseMenu,
+    /// Filter the tasks of the current view.
     FocusSearch,
+    /// Global search and commands.
+    OpenPalette,
+    /// Create a task from any view.
+    OpenCapture,
     OpenAgenda,
     OpenSettings,
     OpenCalendar,
     Undo,
     Redo,
+    /// Move the keyboard highlight.
+    Navigate(Direction),
+    /// Open the highlighted item.
+    ActivateItem,
+    /// Complete or reopen the highlighted task.
+    ToggleItem,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShortcutKey {
     Escape,
+    Enter,
+    Space,
     KeyB,
     KeyF,
     KeyK,
+    KeyN,
     KeyT,
     KeyC,
     KeyZ,
@@ -38,302 +53,240 @@ pub struct ShortcutModifiers {
     pub shift: bool,
 }
 
+impl ShortcutModifiers {
+    const NONE: Self = Self {
+        control: false,
+        alt: false,
+        shift: false,
+    };
+    const CTRL: Self = Self {
+        control: true,
+        ..Self::NONE
+    };
+    const CTRL_SHIFT: Self = Self {
+        shift: true,
+        ..Self::CTRL
+    };
+    const CTRL_ALT: Self = Self {
+        alt: true,
+        ..Self::CTRL
+    };
+}
+
+/// What a key press asks for. `repeat` is true while a key is held down, and
+/// `captured` when a focused text field already used the key.
 pub fn from_key_press(
     key: ShortcutKey,
     modifiers: ShortcutModifiers,
     repeat: bool,
+    captured: bool,
 ) -> Option<Shortcut> {
+    // Keys without modifiers belong to the text field being typed in, except
+    // for the ones it has no use for.
+    if modifiers == ShortcutModifiers::NONE && !captured {
+        let direction = match key {
+            ShortcutKey::ArrowUp => Some(Direction::Up),
+            ShortcutKey::ArrowDown => Some(Direction::Down),
+            ShortcutKey::ArrowLeft => Some(Direction::Left),
+            ShortcutKey::ArrowRight => Some(Direction::Right),
+            _ => None,
+        };
+        // The only shortcut that makes sense while a key is held down.
+        if let Some(direction) = direction {
+            return Some(Shortcut::Navigate(direction));
+        }
+    }
     if repeat {
         return None;
     }
-
     if key == ShortcutKey::Escape {
         return Some(Shortcut::CloseMenu);
     }
 
-    if modifiers.control && !modifiers.alt && !modifiers.shift {
-        match key {
-            ShortcutKey::KeyB => return Some(Shortcut::ToggleSidebar),
-            ShortcutKey::KeyF | ShortcutKey::KeyK => return Some(Shortcut::FocusSearch),
-            ShortcutKey::Comma => return Some(Shortcut::OpenSettings),
-            _ => {}
-        }
-    }
-
-    // Ctrl+Z undoes the last workspace change.
-    if modifiers.control && !modifiers.shift && !modifiers.alt && key == ShortcutKey::KeyZ {
-        return Some(Shortcut::Undo);
-    }
-
-    // Ctrl+Y or Ctrl+Shift+Z redoes the last undone change.
-    if modifiers.control && !modifiers.alt && key == ShortcutKey::KeyY && !modifiers.shift {
-        return Some(Shortcut::Redo);
-    }
-    if modifiers.control && modifiers.shift && !modifiers.alt && key == ShortcutKey::KeyZ {
-        return Some(Shortcut::Redo);
-    }
-
-    // Ctrl+Shift+C opens or toggles the monthly Calendar view.
-    if modifiers.control && modifiers.shift && !modifiers.alt && key == ShortcutKey::KeyC {
-        return Some(Shortcut::OpenCalendar);
-    }
-
-    // Ctrl+Shift+T opens the Today / Agenda view.
-    if modifiers.control && modifiers.shift && !modifiers.alt && key == ShortcutKey::KeyT {
-        return Some(Shortcut::OpenAgenda);
-    }
-
-    if modifiers.control && modifiers.alt {
-        return match key {
-            ShortcutKey::ArrowLeft => Some(Shortcut::SetSidebarPosition(SidebarPosition::Left)),
-            ShortcutKey::ArrowRight => Some(Shortcut::SetSidebarPosition(SidebarPosition::Right)),
-            ShortcutKey::ArrowUp => Some(Shortcut::SetSidebarPosition(SidebarPosition::Top)),
-            ShortcutKey::ArrowDown => Some(Shortcut::SetSidebarPosition(SidebarPosition::Bottom)),
+    match modifiers {
+        ShortcutModifiers::NONE if !captured => match key {
+            ShortcutKey::Enter => Some(Shortcut::ActivateItem),
+            ShortcutKey::Space => Some(Shortcut::ToggleItem),
             _ => None,
-        };
+        },
+        ShortcutModifiers::CTRL => match key {
+            ShortcutKey::KeyB => Some(Shortcut::ToggleSidebar),
+            ShortcutKey::KeyF => Some(Shortcut::FocusSearch),
+            ShortcutKey::KeyK => Some(Shortcut::OpenPalette),
+            ShortcutKey::KeyN => Some(Shortcut::OpenCapture),
+            ShortcutKey::Comma => Some(Shortcut::OpenSettings),
+            ShortcutKey::KeyZ => Some(Shortcut::Undo),
+            ShortcutKey::KeyY => Some(Shortcut::Redo),
+            _ => None,
+        },
+        ShortcutModifiers::CTRL_SHIFT => match key {
+            ShortcutKey::KeyC => Some(Shortcut::OpenCalendar),
+            ShortcutKey::KeyT => Some(Shortcut::OpenAgenda),
+            ShortcutKey::KeyZ => Some(Shortcut::Redo),
+            _ => None,
+        },
+        ShortcutModifiers::CTRL_ALT => {
+            let position = match key {
+                ShortcutKey::ArrowLeft => SidebarPosition::Left,
+                ShortcutKey::ArrowRight => SidebarPosition::Right,
+                ShortcutKey::ArrowUp => SidebarPosition::Top,
+                ShortcutKey::ArrowDown => SidebarPosition::Bottom,
+                _ => return None,
+            };
+            Some(Shortcut::SetSidebarPosition(position))
+        }
+        _ => None,
     }
-
-    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const NONE: ShortcutModifiers = ShortcutModifiers::NONE;
+    const CTRL: ShortcutModifiers = ShortcutModifiers::CTRL;
+    const CTRL_SHIFT: ShortcutModifiers = ShortcutModifiers::CTRL_SHIFT;
+    const CTRL_ALT: ShortcutModifiers = ShortcutModifiers::CTRL_ALT;
+    const ALL: ShortcutModifiers = ShortcutModifiers {
+        control: true,
+        alt: true,
+        shift: true,
+    };
+    const SHIFT: ShortcutModifiers = ShortcutModifiers {
+        control: false,
+        alt: false,
+        shift: true,
+    };
+
+    const KEYS: [ShortcutKey; 16] = [
+        ShortcutKey::Enter,
+        ShortcutKey::Space,
+        ShortcutKey::KeyB,
+        ShortcutKey::KeyF,
+        ShortcutKey::KeyK,
+        ShortcutKey::KeyN,
+        ShortcutKey::KeyT,
+        ShortcutKey::KeyC,
+        ShortcutKey::KeyZ,
+        ShortcutKey::KeyY,
+        ShortcutKey::Comma,
+        ShortcutKey::ArrowLeft,
+        ShortcutKey::ArrowRight,
+        ShortcutKey::ArrowUp,
+        ShortcutKey::ArrowDown,
+        ShortcutKey::Other,
+    ];
+
     fn press(key: ShortcutKey, modifiers: ShortcutModifiers) -> Option<Shortcut> {
-        from_key_press(key, modifiers, false)
+        from_key_press(key, modifiers, false, false)
     }
 
+    /// Every combination that does something, and nothing else does.
     #[test]
-    fn ctrl_b_toggles_the_sidebar() {
-        assert_eq!(
-            press(
-                ShortcutKey::KeyB,
-                ShortcutModifiers {
-                    control: true,
-                    ..ShortcutModifiers::default()
-                }
+    fn each_combination_has_one_meaning() {
+        let expected = [
+            (NONE, ShortcutKey::Enter, Shortcut::ActivateItem),
+            (NONE, ShortcutKey::Space, Shortcut::ToggleItem),
+            (
+                NONE,
+                ShortcutKey::ArrowLeft,
+                Shortcut::Navigate(Direction::Left),
             ),
-            Some(Shortcut::ToggleSidebar)
-        );
-    }
-
-    #[test]
-    fn ctrl_k_and_ctrl_f_focus_search() {
-        let ctrl = ShortcutModifiers {
-            control: true,
-            ..ShortcutModifiers::default()
-        };
-        assert_eq!(press(ShortcutKey::KeyK, ctrl), Some(Shortcut::FocusSearch));
-        assert_eq!(press(ShortcutKey::KeyF, ctrl), Some(Shortcut::FocusSearch));
-    }
-
-    #[test]
-    fn ctrl_alt_arrows_move_the_sidebar() {
-        let modifiers = ShortcutModifiers {
-            control: true,
-            alt: true,
-            shift: false,
-        };
-
-        assert_eq!(
-            press(ShortcutKey::ArrowLeft, modifiers),
-            Some(Shortcut::SetSidebarPosition(SidebarPosition::Left))
-        );
-        assert_eq!(
-            press(ShortcutKey::ArrowRight, modifiers),
-            Some(Shortcut::SetSidebarPosition(SidebarPosition::Right))
-        );
-        assert_eq!(
-            press(ShortcutKey::ArrowUp, modifiers),
-            Some(Shortcut::SetSidebarPosition(SidebarPosition::Top))
-        );
-        assert_eq!(
-            press(ShortcutKey::ArrowDown, modifiers),
-            Some(Shortcut::SetSidebarPosition(SidebarPosition::Bottom))
-        );
-    }
-
-    #[test]
-    fn ctrl_shift_t_opens_the_agenda() {
-        let ctrl_shift = ShortcutModifiers {
-            control: true,
-            shift: true,
-            alt: false,
-        };
-        assert_eq!(
-            press(ShortcutKey::KeyT, ctrl_shift),
-            Some(Shortcut::OpenAgenda)
-        );
-        assert_eq!(press(ShortcutKey::KeyT, ShortcutModifiers::default()), None);
-        let ctrl = ShortcutModifiers {
-            control: true,
-            ..ShortcutModifiers::default()
-        };
-        assert_eq!(press(ShortcutKey::KeyT, ctrl), None);
-        assert_eq!(press(ShortcutKey::KeyK, ctrl_shift), None);
-    }
-
-    #[test]
-    fn ctrl_comma_opens_settings_without_collisions() {
-        let ctrl = ShortcutModifiers {
-            control: true,
-            ..ShortcutModifiers::default()
-        };
-        assert_eq!(
-            press(ShortcutKey::Comma, ctrl),
-            Some(Shortcut::OpenSettings)
-        );
-        assert_eq!(
-            press(ShortcutKey::Comma, ShortcutModifiers::default()),
-            None
-        );
-        let ctrl_shift = ShortcutModifiers {
-            control: true,
-            shift: true,
-            alt: false,
-        };
-        assert_eq!(press(ShortcutKey::Comma, ctrl_shift), None);
-        assert_eq!(
-            press(ShortcutKey::KeyT, ctrl_shift),
-            Some(Shortcut::OpenAgenda)
-        );
-        assert_eq!(press(ShortcutKey::KeyK, ctrl), Some(Shortcut::FocusSearch));
-    }
-
-    #[test]
-    fn ctrl_shift_c_opens_the_calendar_without_collisions() {
-        let ctrl_shift = ShortcutModifiers {
-            control: true,
-            shift: true,
-            alt: false,
-        };
-        let ctrl = ShortcutModifiers {
-            control: true,
-            ..ShortcutModifiers::default()
-        };
-        assert_eq!(
-            press(ShortcutKey::KeyC, ctrl_shift),
-            Some(Shortcut::OpenCalendar)
-        );
-        assert_eq!(press(ShortcutKey::KeyC, ctrl), None);
-        assert_eq!(press(ShortcutKey::KeyC, ShortcutModifiers::default()), None);
-        assert_eq!(
-            press(
-                ShortcutKey::KeyC,
-                ShortcutModifiers {
-                    control: true,
-                    shift: true,
-                    alt: true,
-                }
+            (
+                NONE,
+                ShortcutKey::ArrowRight,
+                Shortcut::Navigate(Direction::Right),
             ),
-            None
-        );
-        assert_eq!(
-            press(ShortcutKey::KeyT, ctrl_shift),
-            Some(Shortcut::OpenAgenda)
-        );
-        assert_eq!(
-            press(ShortcutKey::Comma, ctrl),
-            Some(Shortcut::OpenSettings)
-        );
-        assert_eq!(
-            press(ShortcutKey::KeyB, ctrl),
-            Some(Shortcut::ToggleSidebar)
-        );
-        assert_eq!(press(ShortcutKey::KeyK, ctrl), Some(Shortcut::FocusSearch));
-        assert_eq!(press(ShortcutKey::KeyF, ctrl), Some(Shortcut::FocusSearch));
+            (
+                NONE,
+                ShortcutKey::ArrowUp,
+                Shortcut::Navigate(Direction::Up),
+            ),
+            (
+                NONE,
+                ShortcutKey::ArrowDown,
+                Shortcut::Navigate(Direction::Down),
+            ),
+            (CTRL, ShortcutKey::KeyB, Shortcut::ToggleSidebar),
+            (CTRL, ShortcutKey::KeyF, Shortcut::FocusSearch),
+            (CTRL, ShortcutKey::KeyK, Shortcut::OpenPalette),
+            (CTRL, ShortcutKey::KeyN, Shortcut::OpenCapture),
+            (CTRL, ShortcutKey::Comma, Shortcut::OpenSettings),
+            (CTRL, ShortcutKey::KeyZ, Shortcut::Undo),
+            (CTRL, ShortcutKey::KeyY, Shortcut::Redo),
+            (CTRL_SHIFT, ShortcutKey::KeyZ, Shortcut::Redo),
+            (CTRL_SHIFT, ShortcutKey::KeyC, Shortcut::OpenCalendar),
+            (CTRL_SHIFT, ShortcutKey::KeyT, Shortcut::OpenAgenda),
+            (
+                CTRL_ALT,
+                ShortcutKey::ArrowLeft,
+                Shortcut::SetSidebarPosition(SidebarPosition::Left),
+            ),
+            (
+                CTRL_ALT,
+                ShortcutKey::ArrowRight,
+                Shortcut::SetSidebarPosition(SidebarPosition::Right),
+            ),
+            (
+                CTRL_ALT,
+                ShortcutKey::ArrowUp,
+                Shortcut::SetSidebarPosition(SidebarPosition::Top),
+            ),
+            (
+                CTRL_ALT,
+                ShortcutKey::ArrowDown,
+                Shortcut::SetSidebarPosition(SidebarPosition::Bottom),
+            ),
+        ];
+        for modifiers in [NONE, SHIFT, CTRL, CTRL_SHIFT, CTRL_ALT, ALL] {
+            for key in KEYS {
+                let meaning = expected
+                    .iter()
+                    .find(|(m, k, _)| *m == modifiers && *k == key)
+                    .map(|(_, _, shortcut)| *shortcut);
+                assert_eq!(press(key, modifiers), meaning, "{modifiers:?} {key:?}");
+            }
+        }
     }
 
     #[test]
-    fn ctrl_z_undoes_and_ctrl_y_or_ctrl_shift_z_redoes() {
-        let ctrl = ShortcutModifiers {
-            control: true,
-            ..ShortcutModifiers::default()
-        };
-        let ctrl_shift = ShortcutModifiers {
-            control: true,
-            shift: true,
-            alt: false,
-        };
-        assert_eq!(press(ShortcutKey::KeyZ, ctrl), Some(Shortcut::Undo));
-        assert_eq!(press(ShortcutKey::KeyY, ctrl), Some(Shortcut::Redo));
-        assert_eq!(press(ShortcutKey::KeyZ, ctrl_shift), Some(Shortcut::Redo));
-
-        // No collisions with plain keys, Shift alone, or Ctrl+Alt combinations.
-        assert_eq!(press(ShortcutKey::KeyZ, ShortcutModifiers::default()), None);
-        assert_eq!(press(ShortcutKey::KeyY, ShortcutModifiers::default()), None);
+    fn escape_always_closes() {
+        assert_eq!(press(ShortcutKey::Escape, NONE), Some(Shortcut::CloseMenu));
         assert_eq!(
-            press(
-                ShortcutKey::KeyZ,
-                ShortcutModifiers {
-                    shift: true,
-                    ..ShortcutModifiers::default()
-                }
-            ),
-            None
-        );
-        let ctrl_alt = ShortcutModifiers {
-            control: true,
-            alt: true,
-            shift: false,
-        };
-        assert_eq!(press(ShortcutKey::KeyZ, ctrl_alt), None);
-        assert_eq!(press(ShortcutKey::KeyY, ctrl_alt), None);
-        assert_eq!(press(ShortcutKey::KeyY, ctrl_shift), None);
-        assert_eq!(
-            press(
-                ShortcutKey::KeyZ,
-                ShortcutModifiers {
-                    control: true,
-                    shift: true,
-                    alt: true,
-                }
-            ),
-            None
-        );
-
-        // Existing shortcuts keep working.
-        assert_eq!(
-            press(ShortcutKey::KeyB, ctrl),
-            Some(Shortcut::ToggleSidebar)
-        );
-        assert_eq!(press(ShortcutKey::KeyK, ctrl), Some(Shortcut::FocusSearch));
-        assert_eq!(
-            press(ShortcutKey::Comma, ctrl),
-            Some(Shortcut::OpenSettings)
-        );
-        assert_eq!(
-            press(ShortcutKey::KeyT, ctrl_shift),
-            Some(Shortcut::OpenAgenda)
-        );
-        assert_eq!(
-            press(ShortcutKey::KeyC, ctrl_shift),
-            Some(Shortcut::OpenCalendar)
-        );
-    }
-
-    #[test]
-    fn escape_closes_the_menu() {
-        assert_eq!(
-            from_key_press(ShortcutKey::Escape, ShortcutModifiers::default(), false),
+            from_key_press(ShortcutKey::Escape, NONE, false, true),
             Some(Shortcut::CloseMenu)
         );
     }
 
     #[test]
-    fn ignores_repeats_and_unrelated_keys() {
+    fn a_text_field_keeps_the_keys_it_used() {
+        for key in [
+            ShortcutKey::Enter,
+            ShortcutKey::Space,
+            ShortcutKey::ArrowLeft,
+            ShortcutKey::ArrowDown,
+        ] {
+            assert_eq!(from_key_press(key, NONE, false, true), None);
+        }
         assert_eq!(
-            from_key_press(
-                ShortcutKey::KeyB,
-                ShortcutModifiers {
-                    control: true,
-                    ..ShortcutModifiers::default()
-                },
-                true,
-            ),
-            None
+            from_key_press(ShortcutKey::KeyK, CTRL, false, true),
+            Some(Shortcut::OpenPalette)
         );
-        assert_eq!(press(ShortcutKey::KeyB, ShortcutModifiers::default()), None);
+    }
+
+    #[test]
+    fn only_arrows_repeat_while_held_down() {
+        assert_eq!(
+            from_key_press(ShortcutKey::ArrowDown, NONE, true, false),
+            Some(Shortcut::Navigate(Direction::Down))
+        );
+        for (key, modifiers) in [
+            (ShortcutKey::Escape, NONE),
+            (ShortcutKey::Space, NONE),
+            (ShortcutKey::KeyB, CTRL),
+            (ShortcutKey::ArrowLeft, CTRL_ALT),
+        ] {
+            assert_eq!(from_key_press(key, modifiers, true, false), None);
+        }
     }
 }

@@ -120,10 +120,12 @@ pub struct AgendaItem<'a> {
     pub completed: bool,
 }
 
-/// A timed appointment shown in the agenda together with its context.
-#[derive(Debug, Clone, Copy)]
+/// One date of a timed appointment shown in the agenda with its context.
+#[derive(Debug, Clone)]
 pub struct AgendaCita<'a> {
     pub cita: &'a Cita,
+    /// Date of this occurrence; `cita.date()` is the start of the series.
+    pub date: String,
     pub entorno_name: &'a str,
     pub project_name: Option<&'a str>,
     pub project_color: Option<AccentColor>,
@@ -158,9 +160,8 @@ impl AgendaCounts {
 }
 
 fn compare_citas(a: &AgendaCita<'_>, b: &AgendaCita<'_>) -> std::cmp::Ordering {
-    a.cita
-        .date()
-        .cmp(b.cita.date())
+    a.date
+        .cmp(&b.date)
         .then_with(|| a.cita.start_time().cmp(&b.cita.start_time()))
         .then_with(|| a.cita.end_time().cmp(&b.cita.end_time()))
         .then_with(|| a.cita.id().get().cmp(&b.cita.id().get()))
@@ -178,6 +179,10 @@ impl Workspace {
     /// Whether a task counts as completed in this workspace, honoring custom
     /// Kanban column `is_done` flags.
     pub fn is_tarea_completed(&self, tarea: &Tarea) -> bool {
+        // Only completed tasks can be archived, even if their column changed.
+        if tarea.is_archived() {
+            return true;
+        }
         match tarea.board() {
             TaskBoard::Checklist => tarea.done(),
             TaskBoard::Kanban => {
@@ -193,10 +198,14 @@ impl Workspace {
 
     /// Every task of the active projects with its agenda bucket. Both boards
     /// count: the one a project shows now must not hide work that is due.
+    /// Archived tasks do not.
     pub fn agenda_items(&self, today: &str) -> Vec<AgendaItem<'_>> {
         let mut items = Vec::new();
         for proyecto in self.proyectos().iter().filter(|proyecto| !proyecto.is_archived()) {
             for tarea in self.tareas_of(proyecto.id()) {
+                if tarea.is_archived() {
+                    continue;
+                }
                 items.push(AgendaItem {
                     tarea,
                     project_id: proyecto.id(),
@@ -214,28 +223,32 @@ impl Workspace {
     /// Upcoming and today's timed appointments classified into agenda buckets.
     /// Past appointments (`date < today`) are excluded because appointments are
     /// not overdue tasks.
+    ///
+    /// A series has no end, so it lists the dates of the coming week, or the
+    /// next one when the week has none.
     pub fn agenda_citas(&self, today: &str) -> Vec<AgendaCita<'_>> {
-        if !is_valid_iso_date(today) {
+        let Some(week_end) = add_days(today, 7) else {
             return Vec::new();
-        }
+        };
         let mut items = Vec::new();
         for cita in self.citas() {
-            let bucket = agenda_bucket(Some(cita.date()), today);
-            if matches!(bucket, AgendaBucket::Overdue | AgendaBucket::Unscheduled) {
-                continue;
+            let mut dates = cita.occurrences_between(today, &week_end);
+            if dates.is_empty() {
+                dates.extend(cita.next_occurrence(today));
             }
             let entorno_name = self
                 .entorno(cita.entorno_id())
                 .map(|e| e.name())
                 .unwrap_or("");
             let proyecto = cita.proyecto_id().and_then(|id| self.proyecto(id));
-            items.push(AgendaCita {
+            items.extend(dates.into_iter().map(|date| AgendaCita {
                 cita,
                 entorno_name,
                 project_name: proyecto.map(|p| p.name()),
                 project_color: proyecto.map(|p| p.color()),
-                bucket,
-            });
+                bucket: agenda_bucket(Some(&date), today),
+                date,
+            }));
         }
         items
     }
@@ -723,6 +736,7 @@ mod tests {
                 location: String::new(),
                 notes: String::new(),
                 color: AccentColor::Default,
+                schedule: crate::CitaSchedule::default(),
             })
             .unwrap()
         };

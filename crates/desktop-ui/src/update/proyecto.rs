@@ -11,6 +11,10 @@ impl TaskflowApp {
                     self.close_overlays();
                     self.creating_proyecto = true;
                     self.proyecto_error = None;
+                    // The form is part of the expanded sidebar.
+                    if !self.sidebar.expanded {
+                        self.sidebar.toggle();
+                    }
                 }
                 if self.creating_proyecto {
                     return iced::widget::operation::focus(PROYECTO_NAME_ID);
@@ -81,6 +85,7 @@ impl TaskflowApp {
                     self.agenda.close();
                     self.calendar.close();
                     self.settings_open = false;
+                    self.showing_archived = None;
                     self.selected_proyecto = Some(id);
                     self.cancel_proyecto_create();
                     self.cancel_proyecto_edit();

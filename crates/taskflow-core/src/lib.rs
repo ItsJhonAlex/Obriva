@@ -6,6 +6,8 @@ mod entorno;
 mod filter;
 mod kanban;
 mod proyecto;
+mod reminder;
+mod search;
 mod style;
 mod tarea;
 mod workspace;
@@ -15,10 +17,11 @@ pub use agenda::{
     tarea_is_completed,
 };
 pub use calendar::{CalendarCell, CalendarCita, CalendarMonth, CalendarTask};
-pub use cita::{Cita, CitaDetails, CitaError, CitaId, TimeOfDay};
+pub use cita::{Cita, CitaDetails, CitaError, CitaId, CitaSchedule, TimeOfDay};
 pub use date::{
     DueStatus, add_days, add_months_clamped, add_months_on_day, classify_due_date, format_iso_date,
-    is_valid_iso_date, month_length, parse_iso_date, today_iso, weekday_from_ymd,
+    is_valid_iso_date, local_now, minute_stamp, month_length, parse_iso_date, today_iso,
+    weekday_from_ymd,
 };
 pub use entorno::{CreateEntornoError, DeleteEntornoError, Entorno, EntornoId};
 pub use filter::{DueFilter, TaskFilter, collect_tags};
@@ -26,10 +29,12 @@ pub use kanban::{
     DEFAULT_KANBAN_COLUMNS, KanbanColumnDef, KanbanColumnError, KanbanColumnId,
 };
 pub use proyecto::{CreateProyectoError, DeleteProyectoError, Proyecto, ProyectoId};
+pub use reminder::{CitaReminder, MAX_REMINDER_MINUTES};
+pub use search::{SearchHit, SearchTarget, fold_text, match_rank};
 pub use style::{AccentColor, PRESET_ICONS, normalize_icon};
 pub use tarea::{
-    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Priority, Recurrence,
-    Subtarea, SubtareaError, SubtareaId, Tarea, TareaDetails, TareaId, TaskBoard,
+    ArchiveTareaError, CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Priority, Recurrence,
+    RecurrenceUnit, Subtarea, SubtareaError, SubtareaId, Tarea, TareaDetails, TareaId, TaskBoard,
     ToggleTareaError, UpdateTareaError, normalize_tags,
 };
 pub use workspace::Workspace;
@@ -1094,6 +1099,7 @@ mod rich_task_tests {
                 location: String::new(),
                 notes: String::new(),
                 color: AccentColor::Default,
+                schedule: crate::CitaSchedule::default(),
             }),
             Err(CitaError::EmptyTitle)
         );
@@ -1108,6 +1114,7 @@ mod rich_task_tests {
                 location: String::new(),
                 notes: String::new(),
                 color: AccentColor::Default,
+                schedule: crate::CitaSchedule::default(),
             }),
             Err(CitaError::InvalidDate)
         );
@@ -1122,6 +1129,7 @@ mod rich_task_tests {
                 location: String::new(),
                 notes: String::new(),
                 color: AccentColor::Default,
+                schedule: crate::CitaSchedule::default(),
             }),
             Err(CitaError::EndBeforeOrEqualStart)
         );
@@ -1136,6 +1144,7 @@ mod rich_task_tests {
                 location: String::new(),
                 notes: String::new(),
                 color: AccentColor::Default,
+                schedule: crate::CitaSchedule::default(),
             }),
             Err(CitaError::ProyectoEntornoMismatch)
         );
@@ -1152,6 +1161,7 @@ mod rich_task_tests {
                 location: "  Zoom  ".to_owned(),
                 notes: "  Traer slides  ".to_owned(),
                 color: AccentColor::Blue,
+                schedule: crate::CitaSchedule::default(),
             })
             .unwrap();
         let cita = ws.cita(c1).unwrap();
@@ -1174,6 +1184,7 @@ mod rich_task_tests {
                 location: "Sala 2".to_owned(),
                 notes: String::new(),
                 color: AccentColor::Green,
+                schedule: crate::CitaSchedule::default(),
             },
         )
         .unwrap();

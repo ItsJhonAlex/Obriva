@@ -19,6 +19,8 @@ use crate::theme::*;
 
 /// Below this width each control moves under its name.
 const SETTING_ROW_WIDTH: f32 = 600.0;
+/// Hours offered for the daily reminder of due tasks.
+const TASK_REMINDER_HOURS: [u8; 9] = [7, 8, 9, 10, 12, 15, 18, 20, 21];
 
 #[derive(Clone, Copy)]
 pub struct SettingsPanel<'a> {
@@ -199,7 +201,39 @@ fn tasks_section<'a>(panel: SettingsPanel<'a>) -> Element<'a, Message> {
                     ),
                 ]),
             ),
+            setting(
+                panel,
+                s.settings_task_reminder(),
+                task_reminder_pick(settings.task_reminder_hour),
+            ),
         ],
+    )
+}
+
+fn task_reminder_pick<'a>(current: Option<u8>) -> Element<'a, Message> {
+    let mut hours = vec![None];
+    hours.extend(TASK_REMINDER_HOURS.map(Some));
+    // The settings file accepts any hour.
+    if !hours.contains(&current) {
+        hours.push(current);
+        hours.sort();
+    }
+    let options = hours
+        .into_iter()
+        .map(|hour| {
+            let name = match hour {
+                Some(hour) => format!("{hour:02}:00"),
+                None => strings().settings_off().to_owned(),
+            };
+            Choice::new(hour, name)
+        })
+        .collect();
+    pick(
+        options,
+        Some(current),
+        "",
+        false,
+        Message::SetTaskReminderHour,
     )
 }
 
@@ -359,10 +393,14 @@ fn history_section<'a>(panel: SettingsPanel<'a>) -> Element<'a, Message> {
 
 fn shortcuts_section<'a>() -> Element<'a, Message> {
     let s = strings();
-    let shortcuts: [(&'static str, &'static str); 10] = [
+    let shortcuts: [(&'static str, &'static str); 14] = [
+        ("Ctrl+K", s.shortcut_palette()),
+        ("Ctrl+N", s.shortcut_capture()),
+        ("Ctrl+F", s.shortcut_search()),
+        ("← ↑ → ↓", s.shortcut_navigate()),
+        (s.space_key(), s.shortcut_toggle()),
         ("Ctrl+Z", s.shortcut_undo()),
         ("Ctrl+Y / Ctrl+Shift+Z", s.shortcut_redo()),
-        ("Ctrl+K / Ctrl+F", s.shortcut_search()),
         ("Ctrl+Shift+T", s.shortcut_agenda()),
         ("Ctrl+Shift+C", s.shortcut_calendar()),
         ("Ctrl+,", s.shortcut_settings()),

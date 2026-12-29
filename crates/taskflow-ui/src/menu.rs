@@ -7,12 +7,13 @@ pub const SUBMENU_HEIGHT: f32 = 148.0;
 pub const ENTORNO_MENU_WIDTH: f32 = 268.0;
 pub const ENTORNO_ITEM_MENU_WIDTH: f32 = 168.0;
 pub const ENTORNO_ITEM_MENU_HEIGHT: f32 = 76.0;
-pub const KANBAN_ITEM_MENU_WIDTH: f32 = 196.0;
-pub const KANBAN_ITEM_MENU_HEIGHT: f32 = 188.0;
+pub const TASK_ITEM_MENU_WIDTH: f32 = 208.0;
+pub const KANBAN_COLUMN_MENU_WIDTH: f32 = 232.0;
 /// Project context menu with Edit, Archive/Restore and Delete.
 pub const PROYECTO_ITEM_MENU_HEIGHT: f32 = 110.0;
-/// Task context menu with Edit, Move up, Move down and Delete.
-pub const TASK_ITEM_MENU_HEIGHT: f32 = 140.0;
+/// One action of a context menu with the gap below it.
+const ITEM_MENU_ROW_HEIGHT: f32 = 33.0;
+const ITEM_MENU_CHROME: f32 = 12.0;
 const MENU_MARGIN: f32 = 8.0;
 const SUBMENU_GAP: f32 = 4.0;
 const ENTORNO_SWITCHER_HEIGHT: f32 = 72.0;
@@ -112,28 +113,37 @@ pub fn proyecto_item_menu_origin(
     )
 }
 
-pub fn task_item_menu_origin(x: f32, y: f32, window_width: f32, window_height: f32) -> (f32, f32) {
-    item_menu_origin(
-        x,
-        y,
-        ENTORNO_ITEM_MENU_WIDTH,
-        TASK_ITEM_MENU_HEIGHT,
-        window_width,
-        window_height,
-    )
-}
-
-pub fn kanban_item_menu_origin(
+/// Context menu of a task with `rows` actions.
+pub fn task_item_menu_origin(
     x: f32,
     y: f32,
+    rows: usize,
     window_width: f32,
     window_height: f32,
 ) -> (f32, f32) {
     item_menu_origin(
         x,
         y,
-        KANBAN_ITEM_MENU_WIDTH,
-        KANBAN_ITEM_MENU_HEIGHT,
+        TASK_ITEM_MENU_WIDTH,
+        ITEM_MENU_CHROME + rows as f32 * ITEM_MENU_ROW_HEIGHT,
+        window_width,
+        window_height,
+    )
+}
+
+/// Context menu of a Kanban column with `rows` actions.
+pub fn kanban_column_menu_origin(
+    x: f32,
+    y: f32,
+    rows: usize,
+    window_width: f32,
+    window_height: f32,
+) -> (f32, f32) {
+    item_menu_origin(
+        x,
+        y,
+        KANBAN_COLUMN_MENU_WIDTH,
+        ITEM_MENU_CHROME + rows as f32 * ITEM_MENU_ROW_HEIGHT,
         window_width,
         window_height,
     )

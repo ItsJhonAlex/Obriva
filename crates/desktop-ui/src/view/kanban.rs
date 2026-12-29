@@ -2,7 +2,7 @@ use iced::widget::{button, column, container, mouse_area, pin, row, scrollable, 
 use iced::{Border, Element, Fill, Length, Padding, mouse};
 use taskflow_core::{KanbanColumnDef, KanbanColumnId, Proyecto, Tarea, TareaId};
 
-use super::checklist::{board_header, rename_row, reorder_actions};
+use super::checklist::{archive_bar, board_header, rename_row, reorder_actions};
 use super::components::{
     Due, caption, edit_action, error_text, field, icon_button, label, meta_line, outline, primary,
     quiet, ring, scroll_x, strong, task_meta, with_hover_actions,
@@ -10,9 +10,12 @@ use super::components::{
 use super::dialogs::create_tarea_form;
 use super::panels::TaskPanel;
 use super::search::search_filter_bar;
+use crate::app::{KANBAN_BOARD_ID, kanban_column_scroll_id};
 use crate::message::Message;
 use crate::theme::*;
 
+/// Height of the place to drop a card at the end of a column.
+const END_ZONE_HEIGHT: f32 = 120.0;
 const COLUMN_WIDTH: f32 = 264.0;
 const COLUMN_GAP: f32 = 12.0;
 /// How much accent a card shows right after being dropped.
@@ -59,7 +62,9 @@ pub(super) fn kanban_board<'a>(
             previous: index.checked_sub(1).map(|index| columns[index].id()),
             next: columns.get(index + 1).map(|column| column.id()),
         };
-        board_row = board_row.push(kanban_column(column, neighbours, &items, tareas, width));
+        board_row = board_row.push(kanban_column(
+            index, column, neighbours, &items, tareas, width,
+        ));
     }
     if tareas.adding_column {
         board_row = board_row.push(add_column_panel(tareas, width));
@@ -67,6 +72,8 @@ pub(super) fn kanban_board<'a>(
     let board_view: Element<'a, Message> = if scrolls {
         // Room below the columns for the scroll bar.
         scroll_x(container(board_row).padding(Padding::ZERO.bottom(12)))
+            .id(KANBAN_BOARD_ID)
+            .on_scroll(|viewport| Message::KanbanViewport(None, viewport.bounds()))
             .height(Fill)
             .into()
     } else {
@@ -78,6 +85,7 @@ pub(super) fn kanban_board<'a>(
         board_header(proyecto, tareas, add_column),
         search_filter_bar(tareas),
     ]
+    .push(archive_bar(tareas))
     .spacing(16)
     .width(Fill)
     .height(Fill);
@@ -156,8 +164,23 @@ fn column_rename<'a>(tareas: TaskPanel<'a>) -> Element<'a, Message> {
     form.into()
 }
 
-fn column_title<'a>(column: &'a KanbanColumnDef, count: usize) -> Element<'a, Message> {
+/// `shown` are the cards that pass the filter and `total` all of them: the
+/// limit is about the work in the column, not about what is on screen.
+fn column_title<'a>(
+    column: &'a KanbanColumnDef,
+    shown: usize,
+    total: usize,
+) -> Element<'a, Message> {
     let id = column.id();
+    let count = match column.limit() {
+        Some(limit) => format!("{total}/{limit}"),
+        None => shown.to_string(),
+    };
+    let count = if column.is_over_limit(total) {
+        strong(count, META, danger())
+    } else {
+        caption(count)
+    };
     let mut title = row![].spacing(8).align_y(iced::Center);
     if column.is_done() {
         title = title.push(ring(1.0, None, 14.0));
@@ -168,7 +191,7 @@ fn column_title<'a>(column: &'a KanbanColumnDef, count: usize) -> Element<'a, Me
             CONTROL,
             text_color(),
         ))
-        .push(caption(count.to_string()))
+        .push(count)
         .push(space().width(Fill))
         .push(
             row![
@@ -181,6 +204,7 @@ fn column_title<'a>(column: &'a KanbanColumnDef, count: usize) -> Element<'a, Me
 }
 
 fn kanban_column<'a>(
+    position: usize,
     column_def: &'a KanbanColumnDef,
     neighbours: Neighbours,
     items: &[&'a Tarea],
@@ -198,7 +222,12 @@ fn kanban_column<'a>(
     let header = if tareas.editing_column == Some(id) {
         column_rename(tareas)
     } else {
-        column_title(column_def, count)
+        let total = tareas
+            .of_selected_proyecto()
+            .into_iter()
+            .filter(|tarea| tarea.column_id() == Some(id))
+            .count();
+        column_title(column_def, count, total)
     };
 
     let reorder = !tareas.filter.is_active();
@@ -218,7 +247,7 @@ fn kanban_column<'a>(
             .center_x(Fill)
             .padding([16, 0]);
         let empty: Element<'a, Message> = if slot_hover {
-            mouse_area(empty)
+            mouse_area(empty.height(scaled(END_ZONE_HEIGHT)))
                 .on_enter(Message::HoverKanbanSlot {
                     column: id,
                     index: 0,
@@ -267,7 +296,7 @@ fn kanban_column<'a>(
     }
     if slot_hover && !cards.is_empty() {
         list = list.push(
-            mouse_area(space().width(Fill).height(28))
+            mouse_area(space().width(Fill).height(scaled(END_ZONE_HEIGHT)))
                 .on_enter(Message::HoverKanbanSlot {
                     column: id,
                     index: others,
@@ -290,6 +319,9 @@ fn kanban_column<'a>(
     .direction(scrollable::Direction::Vertical(
         scrollable::Scrollbar::new().width(4).scroller_width(4),
     ))
+    .id(kanban_column_scroll_id(position))
+    // Always attached: it only reports an area when something changes.
+    .on_scroll(move |viewport| Message::KanbanViewport(Some(position), viewport.bounds()))
     .style(scroll_style)
     .width(Fill)
     .height(Fill);
@@ -374,6 +406,7 @@ fn kanban_card<'a>(
     let id = tarea.id();
     // The card is in the air: its place stays as a sunken gap of equal size.
     let dragging = tareas.dragging == Some(id);
+    let highlighted = tareas.highlighted == Some(id);
     let ink = if dragging {
         faded(muted(), 0.6)
     } else {
@@ -392,11 +425,16 @@ fn kanban_card<'a>(
         .width(Fill)
         .padding([11, 12])
         .style(move |_| {
-            if dragging {
+            let mut style = if dragging {
                 well_style(RADIUS_CONTROL)
             } else {
                 card_style(background)
+            };
+            if highlighted {
+                style.border.color = accent_mark();
+                style.border.width = 1.5;
             }
+            style
         });
 
     // Nothing pops up under the pointer while another card is being dragged.

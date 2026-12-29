@@ -388,7 +388,7 @@ fn day_panel<'a>(panel: CalendarPanel<'a>, single_row: bool) -> Element<'a, Mess
                 .overlaps
                 .then(|| Meta::new(s.appointment_overlap_badge()).colored(danger()));
             let project = item.project_name.zip(item.project_color);
-            list = list.push(cita_row(item.cita, project, overlap));
+            list = list.push(cita_row(item.cita, &item.date, project, overlap));
         }
         section = section.push(list);
     }
@@ -441,6 +441,8 @@ fn calendar_row<'a>(item: CalendarTask<'a>, panel: CalendarPanel<'a>) -> Element
     task_row(TaskRow {
         tarea: item.tarea,
         completed: item.completed,
+        // Here the keyboard moves through the days.
+        highlighted: false,
         motion: panel.motion,
         on_toggle: Message::ToggleCalendarTask(id),
         meta,

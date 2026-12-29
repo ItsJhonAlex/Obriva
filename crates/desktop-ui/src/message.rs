@@ -1,13 +1,17 @@
 use iced::widget::text_editor;
+use iced::{Rectangle, window};
 use taskflow_core::{
     AccentColor, AgendaBucket, AgendaScope, CitaId, DueFilter, EntornoId, KanbanColumnId, Priority,
-    ProyectoId, Recurrence, SubtareaId, TareaId, TaskBoard,
+    ProyectoId, Recurrence, SearchTarget, SubtareaId, TareaId, TaskBoard,
 };
 use taskflow_ui::agenda::RescheduleTarget;
+use taskflow_ui::navigation::Direction;
+use taskflow_ui::picker::{DateField, TimeField};
 use taskflow_ui::sidebar::SidebarPosition;
 
 use crate::look::LookCheck;
 use crate::settings::{BackupEntry, BackupImportError, ImportedBackup};
+use crate::tray::TrayEvent;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -161,8 +165,16 @@ pub enum Message {
     ToggleCalendarTask(TareaId),
     OpenCalendarProject(ProyectoId, TaskBoard),
     OpenNewCita(String),
-    OpenEditCita(CitaId),
+    /// The date tells which repetition was opened.
+    OpenEditCita(CitaId, String),
     CloseCitaEditor,
+    CitaEditorRecurrenceChanged(Recurrence),
+    CitaEditorUntilChanged(String),
+    CitaEditorReminderChanged(Option<u16>),
+    /// Answers to "only this one or the whole series?" when saving.
+    SaveCitaOccurrence,
+    SaveCitaSeries,
+    CancelSaveCita,
     CitaEditorTitleChanged(String),
     CitaEditorDateChanged(String),
     CitaEditorSetDateToday,
@@ -176,7 +188,8 @@ pub enum Message {
     CitaEditorNotesAction(text_editor::Action),
     SaveCitaEditor,
     DeleteCitaEditor,
-    DeleteCitaDirect(CitaId),
+    DeleteCitaDirect(CitaId, String),
+    ConfirmDeleteCitaOccurrence,
     ConfirmDeleteCita,
     CancelDeleteCita,
     OpenDataFolder,
@@ -207,6 +220,42 @@ pub enum Message {
         redo: bool,
         text_focused: bool,
     },
+    OpenPalette,
+    PaletteQueryChanged(String),
+    /// Runs a row of the palette, or the selected one.
+    PaletteRun(Option<usize>),
+    OpenSearchResult(SearchTarget),
+    /// Asks for the project that receives the task.
+    OpenMoveTarea(TareaId),
+    MoveTareaToProyecto(TareaId, ProyectoId),
+    OpenCapture,
+    CloseCapture,
+    CaptureTitleChanged(String),
+    CaptureProyectoChanged(ProyectoId),
+    CaptureDateChanged(String),
+    SaveCapture,
+    Navigate(Direction),
+    ActivateItem,
+    ToggleItem,
+    ToggleDatePicker(DateField),
+    TurnPickerMonth(bool),
+    PickDate(String),
+    ToggleTimePicker(TimeField),
+    PickHour(u8),
+    PickMinute(u8),
+    DuplicateTarea(TareaId),
+    ArchiveCompleted,
+    ToggleArchivedTareas,
+    SetTareaArchived(TareaId, bool),
+    DeleteArchivedTarea(TareaId),
+    SetKanbanColumnLimit(KanbanColumnId, Option<u16>),
+    /// Where a column, or the whole board, is on screen.
+    KanbanViewport(Option<usize>, Rectangle),
+    SetTaskReminderHour(Option<u8>),
+    ReminderTick,
+    Tray(TrayEvent),
+    CloseRequested(window::Id),
+    QuitApp,
     LookTick,
     LookChecked(LookCheck),
     WindowReady,

@@ -1,7 +1,9 @@
+use std::borrow::Cow;
+
 use taskflow_core::{
     AgendaBucket, AgendaScope, CitaError, CreateEntornoError, CreateProyectoError,
     CreateTareaError, DueFilter, DueStatus, KanbanColumn, KanbanColumnError, Priority, Recurrence,
-    SubtareaError, UpdateTareaError,
+    RecurrenceUnit, SearchTarget, SubtareaError, UpdateTareaError,
 };
 use taskflow_store::{LoadError, SaveError};
 use taskflow_ui::sidebar::SidebarPosition;
@@ -364,7 +366,7 @@ impl Strings {
     }
 
     pub fn search_placeholder(self) -> &'static str {
-        self.pick("Search tasks... (Ctrl+K)", "Buscar tareas... (Ctrl+K)")
+        self.pick("Filter tasks... (Ctrl+F)", "Filtrar tareas... (Ctrl+F)")
     }
 
     pub fn clear_filters(self) -> &'static str {
@@ -821,7 +823,7 @@ impl Strings {
     }
 
     pub fn shortcut_search(self) -> &'static str {
-        self.pick("Search and filter tasks", "Buscar y filtrar tareas")
+        self.pick("Filter the current view", "Filtrar la vista actual")
     }
 
     pub fn shortcut_agenda(self) -> &'static str {
@@ -854,7 +856,10 @@ impl Strings {
     }
 
     pub fn shortcut_enter(self) -> &'static str {
-        self.pick("Confirm the current input", "Confirmar la entrada actual")
+        self.pick(
+            "Open the highlighted task, or confirm what you are typing",
+            "Abrir la tarea resaltada, o confirmar lo que escribes",
+        )
     }
 
     pub fn settings_backups_found(self) -> &'static str {
@@ -1249,14 +1254,284 @@ impl Strings {
         self.pick("Recurrence", "Recurrencia")
     }
 
-    pub fn recurrence(self, recurrence: Recurrence) -> &'static str {
-        match recurrence {
+    pub fn recurrence(self, recurrence: Recurrence) -> Cow<'static, str> {
+        let simple = match recurrence {
             Recurrence::None => self.pick("None", "Ninguna"),
             Recurrence::Daily => self.pick("Daily", "Diaria"),
             Recurrence::Weekdays => self.pick("Weekdays", "Días laborables"),
             Recurrence::Weekly => self.pick("Weekly", "Semanal"),
             Recurrence::Monthly => self.pick("Monthly", "Mensual"),
+            Recurrence::Every { count, unit } => {
+                let unit = self.recurrence_unit(unit).to_lowercase();
+                return format!("{} {count} {unit}", self.recurrence_every()).into();
+            }
+        };
+        simple.into()
+    }
+
+    pub fn recurrence_every(self) -> &'static str {
+        self.pick("Every", "Cada")
+    }
+
+    pub fn recurrence_unit(self, unit: RecurrenceUnit) -> &'static str {
+        match unit {
+            RecurrenceUnit::Days => self.pick("Days", "Días"),
+            RecurrenceUnit::Weeks => self.pick("Weeks", "Semanas"),
+            RecurrenceUnit::Months => self.pick("Months", "Meses"),
         }
+    }
+
+    pub fn recurrence_custom(self) -> &'static str {
+        self.pick("Custom…", "Personalizada…")
+    }
+
+    // --- Command palette and quick capture ---
+
+    pub fn palette_placeholder(self) -> &'static str {
+        self.pick(
+            "Search everything or run a command",
+            "Busca en todo o ejecuta un comando",
+        )
+    }
+
+    pub fn palette_no_results(self) -> &'static str {
+        self.pick("Nothing found.", "Sin resultados.")
+    }
+
+    pub fn move_task_placeholder(self, title: &str) -> String {
+        match self.language {
+            Language::En => format!("Move “{title}” to…"),
+            Language::Es => format!("Mover «{title}» a…"),
+        }
+    }
+
+    pub fn search_kind(self, target: SearchTarget) -> &'static str {
+        match target {
+            SearchTarget::Entorno(_) => self.pick("Space", "Entorno"),
+            SearchTarget::Proyecto(_) => self.pick("Project", "Proyecto"),
+            SearchTarget::Tarea(_) => self.pick("Task", "Tarea"),
+            SearchTarget::Cita(_) => self.pick("Appointment", "Cita"),
+        }
+    }
+
+    pub fn archived_mark(self) -> &'static str {
+        self.pick("Archived", "En archivo")
+    }
+
+    pub fn new_task(self) -> &'static str {
+        self.pick("New task", "Nueva tarea")
+    }
+
+    pub fn new_proyecto(self) -> &'static str {
+        self.pick("New project", "Nuevo proyecto")
+    }
+
+    pub fn quit_app(self) -> &'static str {
+        self.pick("Quit Obriva", "Salir de Obriva")
+    }
+
+    pub fn project_label(self) -> &'static str {
+        self.pick("Project", "Proyecto")
+    }
+
+    // --- Task actions and archive ---
+
+    pub fn duplicate(self) -> &'static str {
+        self.pick("Duplicate", "Duplicar")
+    }
+
+    pub fn move_to_proyecto(self) -> &'static str {
+        self.pick("Move to project…", "Mover a otro proyecto…")
+    }
+
+    pub fn archive_completed(self, count: usize) -> String {
+        match self.language {
+            Language::En => format!("Archive completed ({count})"),
+            Language::Es => format!("Archivar completadas ({count})"),
+        }
+    }
+
+    pub fn archived_tareas(self, count: usize) -> String {
+        match self.language {
+            Language::En => format!("Archived tasks ({count})"),
+            Language::Es => format!("Tareas archivadas ({count})"),
+        }
+    }
+
+    pub fn back_to_board(self) -> &'static str {
+        self.pick("← Back to the board", "← Volver al tablero")
+    }
+
+    pub fn no_archived_tareas(self) -> &'static str {
+        self.pick(
+            "This project has no archived tasks.",
+            "Este proyecto no tiene tareas archivadas.",
+        )
+    }
+
+    /// `date` comes already formatted.
+    pub fn completed_on(self, date: Option<&str>) -> String {
+        match (self.language, date) {
+            (Language::En, Some(date)) => format!("Completed {date}"),
+            (Language::En, None) => "Completed".to_owned(),
+            (Language::Es, Some(date)) => format!("Completada el {date}"),
+            (Language::Es, None) => "Completada".to_owned(),
+        }
+    }
+
+    pub fn card_limit(self) -> &'static str {
+        self.pick("Card limit", "Límite de tarjetas")
+    }
+
+    // --- Repeating appointments ---
+
+    pub fn repeat_until_label(self) -> &'static str {
+        self.pick("Repeat until (optional)", "Repetir hasta (opcional)")
+    }
+
+    pub fn reminder_label(self) -> &'static str {
+        self.pick("Reminder", "Recordatorio")
+    }
+
+    /// `notice` in minutes before the start.
+    pub fn reminder_option(self, notice: Option<u16>) -> String {
+        match notice {
+            None => self.pick("None", "Ninguno").to_owned(),
+            Some(0) => self.pick("At the start", "Al empezar").to_owned(),
+            Some(minutes) => {
+                let time = self.duration(i64::from(minutes));
+                match self.language {
+                    Language::En => format!("{time} before"),
+                    Language::Es => format!("{time} antes"),
+                }
+            }
+        }
+    }
+
+    fn duration(self, minutes: i64) -> String {
+        const DAY: i64 = 1440;
+        if minutes >= DAY && minutes % DAY == 0 {
+            let unit = if minutes == DAY {
+                self.pick("day", "día")
+            } else {
+                self.pick("days", "días")
+            };
+            return format!("{} {unit}", minutes / DAY);
+        }
+        match (minutes / 60, minutes % 60) {
+            (0, rest) => format!("{rest} min"),
+            (hours, 0) => format!("{hours} h"),
+            (hours, rest) => format!("{hours} h {rest} min"),
+        }
+    }
+
+    pub fn save_series_title(self) -> &'static str {
+        self.pick(
+            "Change a repeating appointment",
+            "Cambiar una cita que se repite",
+        )
+    }
+
+    pub fn save_series_detail(self) -> &'static str {
+        self.pick(
+            "Apply the changes only to this date or to every repetition?",
+            "¿Aplicar los cambios solo a esta fecha o a todas las repeticiones?",
+        )
+    }
+
+    pub fn delete_series_detail(self, name: &str, date: &str) -> String {
+        match self.language {
+            Language::En => {
+                format!("{name} repeats. Delete only {date} or every repetition?")
+            }
+            Language::Es => {
+                format!("{name} se repite. ¿Eliminar solo la del {date} o todas las repeticiones?")
+            }
+        }
+    }
+
+    pub fn only_this_one(self) -> &'static str {
+        self.pick("Only this one", "Solo esta")
+    }
+
+    pub fn whole_series(self) -> &'static str {
+        self.pick("Whole series", "Toda la serie")
+    }
+
+    // --- Notifications and tray ---
+
+    pub fn reminder_starts(self, minutes_left: i64) -> String {
+        match (self.language, minutes_left) {
+            (_, 0) => self.pick("Starts now", "Empieza ahora").to_owned(),
+            (_, left) if left < 0 => self.pick("Already started", "Ya empezó").to_owned(),
+            (Language::En, left) => format!("Starts in {}", self.duration(left)),
+            (Language::Es, left) => format!("Empieza en {}", self.duration(left)),
+        }
+    }
+
+    pub fn reminder_tasks(self, today: usize, overdue: usize) -> String {
+        let mut parts = Vec::new();
+        if today > 0 {
+            parts.push(self.summary_today(today));
+        }
+        if overdue > 0 {
+            parts.push(self.summary_overdue(overdue));
+        }
+        format!("{}: {}", self.pick("Tasks", "Tareas"), parts.join(" · "))
+    }
+
+    pub fn tray_open(self) -> &'static str {
+        self.pick("Open Obriva", "Abrir Obriva")
+    }
+
+    pub fn tray_hint_title(self) -> &'static str {
+        self.pick("Obriva is still running", "Obriva sigue abierto")
+    }
+
+    pub fn tray_hint_detail(self) -> &'static str {
+        self.pick(
+            "It stays next to the clock to deliver your reminders. To close it completely, right-click its icon and choose Quit.",
+            "Se queda junto al reloj para darte los recordatorios. Para cerrarlo del todo, haz clic derecho en su icono y elige Salir.",
+        )
+    }
+
+    pub fn settings_task_reminder(self) -> &'static str {
+        self.pick(
+            "Daily reminder of due tasks",
+            "Recordatorio diario de tareas",
+        )
+    }
+
+    pub fn shortcut_palette(self) -> &'static str {
+        self.pick(
+            "Search everything and run commands",
+            "Buscar en todo y ejecutar comandos",
+        )
+    }
+
+    pub fn shortcut_capture(self) -> &'static str {
+        self.pick(
+            "Create a task from any view",
+            "Crear una tarea desde cualquier vista",
+        )
+    }
+
+    pub fn shortcut_navigate(self) -> &'static str {
+        self.pick(
+            "Move through tasks, or through days in the Calendar",
+            "Moverse por las tareas, o por los días en el Calendario",
+        )
+    }
+
+    pub fn space_key(self) -> &'static str {
+        self.pick("Space", "Espacio")
+    }
+
+    pub fn shortcut_toggle(self) -> &'static str {
+        self.pick(
+            "Complete or reopen the highlighted task",
+            "Completar o reabrir la tarea resaltada",
+        )
     }
 
     pub fn citas_section(self) -> &'static str {
@@ -1391,6 +1666,9 @@ impl Strings {
             (Language::En, CitaError::ProyectoEntornoMismatch) => {
                 "The selected project does not belong to this space."
             }
+            (Language::En, CitaError::InvalidUntil) => {
+                "The repetition must end on a YYYY-MM-DD date, on or after the appointment."
+            }
             (Language::En, CitaError::NotFound) => "That appointment no longer exists.",
             (Language::Es, _) => error.message(),
         }
@@ -1496,6 +1774,25 @@ mod tests {
         assert_eq!(en.recurrence(Recurrence::Weekly), "Weekly");
         assert_eq!(es.recurrence(Recurrence::Monthly), "Mensual");
         assert_eq!(en.recurrence(Recurrence::Monthly), "Monthly");
+        let fortnight = Recurrence::every(2, RecurrenceUnit::Weeks);
+        assert_eq!(es.recurrence(fortnight), "Cada 2 semanas");
+        assert_eq!(en.recurrence(fortnight), "Every 2 weeks");
+    }
+
+    #[test]
+    fn reminder_times_are_readable() {
+        let en = Strings::new(Language::En);
+        let es = Strings::new(Language::Es);
+        assert_eq!(es.reminder_option(None), "Ninguno");
+        assert_eq!(es.reminder_option(Some(0)), "Al empezar");
+        assert_eq!(es.reminder_option(Some(15)), "15 min antes");
+        assert_eq!(en.reminder_option(Some(60)), "1 h before");
+        assert_eq!(es.reminder_option(Some(1440)), "1 día antes");
+        assert_eq!(es.reminder_starts(90), "Empieza en 1 h 30 min");
+        assert_eq!(en.reminder_starts(0), "Starts now");
+        assert_eq!(es.reminder_starts(-3), "Ya empezó");
+        assert_eq!(es.reminder_tasks(2, 1), "Tareas: 2 para hoy · 1 vencida");
+        assert_eq!(en.reminder_tasks(0, 3), "Tasks: 3 overdue");
     }
 
     #[test]

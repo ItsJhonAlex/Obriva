@@ -1,7 +1,5 @@
 use iced::Task;
-use taskflow_core::{
-    KanbanColumn, ProyectoId, TareaDetails, TaskBoard, is_valid_iso_date, today_iso,
-};
+use taskflow_core::{is_valid_iso_date, today_iso};
 
 use crate::app::{CALENDAR_QUICK_ADD_ID, TaskflowApp};
 use crate::message::Message;
@@ -66,7 +64,7 @@ impl TaskflowApp {
                 let _ = self.workspace.toggle_tarea_completion_on(id, &self.today);
             }
             Message::OpenCalendarProject(project, board) => {
-                return self.open_calendar_project(project, board);
+                self.open_proyecto_board(project, board);
             }
             _ => {}
         }
@@ -75,13 +73,7 @@ impl TaskflowApp {
     }
 
     fn calendar_quick_add(&mut self) {
-        let available: Vec<ProyectoId> = self
-            .workspace
-            .proyectos()
-            .iter()
-            .filter(|proyecto| !proyecto.is_archived())
-            .map(|proyecto| proyecto.id())
-            .collect();
+        let available = self.active_proyectos();
         let Some(project) = self
             .calendar
             .quick_add_target(self.selected_proyecto, &available)
@@ -91,70 +83,13 @@ impl TaskflowApp {
             return;
         };
 
-        let title = self.calendar.quick_add_draft().trim().to_owned();
-        if title.is_empty() {
-            self.calendar.set_quick_add_error(
-                crate::theme::strings()
-                    .create_tarea_error(taskflow_core::CreateTareaError::EmptyTitle),
-            );
-            return;
-        }
-
-        let board = self
-            .workspace
-            .proyecto(project)
-            .map(|proyecto| proyecto.board())
-            .unwrap_or(TaskBoard::Checklist);
-        let created = match board {
-            TaskBoard::Checklist => self.workspace.create_tarea(project, &title),
-            TaskBoard::Kanban => {
-                self.workspace
-                    .create_kanban_tarea(project, &title, KanbanColumn::Todo)
-            }
-        };
-
-        let id = match created {
-            Ok(id) => {
-                self.apply_default_priority(id);
-                id
-            }
-            Err(error) => {
-                self.calendar
-                    .set_quick_add_error(crate::theme::strings().create_tarea_error(error));
-                return;
-            }
-        };
-
+        let title = self.calendar.quick_add_draft().to_owned();
         let due = self.calendar.selected_date().to_owned();
-        if let Some(tarea) = self.workspace.tarea(id) {
-            let details = TareaDetails {
-                title: tarea.title().to_owned(),
-                priority: tarea.priority(),
-                due_date: Some(due),
-                notes: tarea.notes().to_owned(),
-                tags: tarea.tags().to_vec(),
-                recurrence: tarea.recurrence(),
-            };
-            let _ = self.workspace.update_tarea(id, details);
+        match self.add_quick_task(project, &title, Some(due)) {
+            Ok(_) => self.calendar.clear_quick_add_draft(),
+            Err(error) => self
+                .calendar
+                .set_quick_add_error(crate::theme::strings().create_tarea_error(error)),
         }
-        self.calendar.clear_quick_add_draft();
-    }
-
-    fn open_calendar_project(&mut self, project: ProyectoId, board: TaskBoard) -> Task<Message> {
-        let Some(entorno) = self
-            .workspace
-            .proyecto(project)
-            .map(|proyecto| proyecto.entorno_id())
-        else {
-            return Task::none();
-        };
-        let _ = self.workspace.set_proyecto_board(project, board);
-        self.calendar.close();
-        self.agenda.close();
-        self.selected_entorno = Some(entorno);
-        self.selected_proyecto = Some(project);
-        self.task_filter.clear();
-        self.close_overlays();
-        Task::none()
     }
 }

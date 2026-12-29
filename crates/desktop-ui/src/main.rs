@@ -16,6 +16,7 @@ mod persist;
 mod settings;
 mod shortcuts;
 mod theme;
+mod tray;
 mod update;
 mod view;
 
@@ -47,7 +48,7 @@ pub fn main() -> iced::Result {
     let boot_cli = cli;
     let boot_look = look;
     let boot_look_path = look_path;
-    iced::application(
+    let result = iced::application(
         move || {
             TaskflowApp::boot_prepared(boot_cli.clone(), boot_look.clone(), boot_look_path.clone())
         },
@@ -65,7 +66,11 @@ pub fn main() -> iced::Result {
     })
     .window_size((1024.0, 680.0))
     .transparent(true)
-    .run()
+    // Closing the window leaves Obriva in the tray; see `CloseRequested`.
+    .exit_on_close_request(false)
+    .run();
+    tray::remove();
+    result
 }
 
 /// iced's wgpu compositor defaults to `Backends::all()`, which also probes the

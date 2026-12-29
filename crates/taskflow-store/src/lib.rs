@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehav
 
 pub use instance::{InstanceLock, InstanceLockError, acquire_instance_lock, instance_lock_path};
 use taskflow_core::{
-    AccentColor, Cita, CitaId, DEFAULT_KANBAN_COLUMNS, Entorno, EntornoId, KanbanColumn,
+    AccentColor, Cita, CitaId, CitaSchedule, DEFAULT_KANBAN_COLUMNS, Entorno, EntornoId, KanbanColumn,
     KanbanColumnDef, KanbanColumnId, Priority, Proyecto, ProyectoId, Recurrence, Subtarea,
     SubtareaId, Tarea, TareaId, TaskBoard, TimeOfDay, Workspace,
 };
@@ -21,6 +21,10 @@ pub struct UiPrefs {
     pub sidebar_position: String,
     pub sidebar_expanded: bool,
     pub sidebar_size: f32,
+    /// Last day the reminder of due tasks was shown.
+    pub task_reminder_date: Option<String>,
+    /// Whether the user was told that closing keeps Obriva in the tray.
+    pub tray_hint_shown: bool,
 }
 
 impl Default for UiPrefs {
@@ -31,6 +35,8 @@ impl Default for UiPrefs {
             sidebar_position: "Left".to_owned(),
             sidebar_expanded: true,
             sidebar_size: 260.0,
+            task_reminder_date: None,
+            tray_hint_shown: false,
         }
     }
 }
@@ -194,9 +200,14 @@ pub fn save(path: &Path, workspace: &Workspace, prefs: &UiPrefs) -> Result<(), S
 }
 
 const SELECT_CITAS: &str =
-    "SELECT id, entorno_id, proyecto_id, title, date, start_time, end_time, location, notes, color
+    "SELECT id, entorno_id, proyecto_id, title, date, start_time, end_time, location, notes, color,
+            recurrence, repeat_until, excluded_dates, reminder
      FROM citas ORDER BY date, start_time, end_time, id";
-const CITA_COLUMNS: usize = 10;
+const INSERT_CITA: &str = "INSERT INTO citas (
+        id, entorno_id, proyecto_id, title, date, start_time, end_time, location, notes, color,
+        recurrence, repeat_until, excluded_dates, reminder
+     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)";
+const CITA_COLUMNS: usize = 14;
 
 /// Reads a `SELECT_CITAS` row. `None` means that its title, date or times are
 /// not valid, so the app cannot show it.
@@ -221,7 +232,15 @@ fn parse_cita(row: &Row<'_>) -> rusqlite::Result<Option<Cita>> {
         return Ok(None);
     }
     let color = AccentColor::from_key(&row.get::<_, String>(9)?);
-    Ok(Some(Cita::restore(
+    let schedule = CitaSchedule {
+        recurrence: Recurrence::parse(&row.get::<_, String>(10)?),
+        until: row.get(11)?,
+        reminder: row
+            .get::<_, Option<i64>>(13)?
+            .and_then(|minutes| u16::try_from(minutes).ok()),
+    };
+    let excluded = serde_json::from_str(&row.get::<_, String>(12)?).unwrap_or_default();
+    let cita = Cita::restore(
         CitaId::new(row.get::<_, i64>(0)? as u64),
         EntornoId::new(row.get::<_, i64>(1)? as u64),
         row.get::<_, Option<i64>>(2)?
@@ -233,7 +252,8 @@ fn parse_cita(row: &Row<'_>) -> rusqlite::Result<Option<Cita>> {
         row.get(7)?,
         row.get(8)?,
         color,
-    )))
+    );
+    Ok(Some(cita.with_schedule(schedule, excluded)))
 }
 
 /// Raw values of the appointments that `parse_cita` rejects.
@@ -290,11 +310,7 @@ fn restore_unreadable_citas(
         .unwrap_or(0)
         + 1;
 
-    let mut insert = connection.prepare(
-        "INSERT INTO citas (
-            id, entorno_id, proyecto_id, title, date, start_time, end_time, location, notes, color
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-    )?;
+    let mut insert = connection.prepare(INSERT_CITA)?;
     for mut cita in unreadable {
         if !matches!(cita[1], Value::Integer(id) if entornos.contains(&id)) {
             continue;
@@ -361,7 +377,7 @@ fn read_app(connection: &Connection, backups: &Path) -> Result<LoadedApp, StoreE
     let mut kanban_columns = Vec::new();
     {
         let mut statement = connection.prepare(
-            "SELECT id, proyecto_id, name, position, is_done
+            "SELECT id, proyecto_id, name, position, is_done, card_limit
              FROM kanban_columns ORDER BY proyecto_id, position, id",
         )?;
         let rows = statement.query_map([], |row| {
@@ -371,6 +387,10 @@ fn read_app(connection: &Connection, backups: &Path) -> Result<LoadedApp, StoreE
                 row.get(2)?,
                 row.get::<_, i64>(3)?.max(0) as usize,
                 row.get::<_, i64>(4)? != 0,
+            )
+            .with_limit(
+                row.get::<_, Option<i64>>(5)?
+                    .and_then(|limit| u16::try_from(limit).ok()),
             ))
         })?;
         for row in rows {
@@ -403,7 +423,7 @@ fn read_app(connection: &Connection, backups: &Path) -> Result<LoadedApp, StoreE
     let mut tareas = Vec::new();
     {
         let mut statement = connection.prepare(
-            "SELECT id, proyecto_id, title, done, board, kanban_column, column_id, priority, due_date, notes, tags, recurrence, recurrence_day
+            "SELECT id, proyecto_id, title, done, board, kanban_column, column_id, priority, due_date, notes, tags, recurrence, recurrence_day, completed_on, archived
              FROM tareas ORDER BY position, id",
         )?;
         let rows = statement.query_map([], |row| {
@@ -442,7 +462,8 @@ fn read_app(connection: &Connection, backups: &Path) -> Result<LoadedApp, StoreE
                 subs,
                 recurrence,
                 recurrence_day,
-            ))
+            )
+            .with_completion(row.get(13)?, row.get::<_, i64>(14)? != 0))
         })?;
         for row in rows {
             tareas.push(row?);
@@ -451,7 +472,8 @@ fn read_app(connection: &Connection, backups: &Path) -> Result<LoadedApp, StoreE
 
     let prefs = connection
         .query_row(
-            "SELECT selected_entorno, selected_proyecto, sidebar_position, sidebar_expanded, sidebar_size
+            "SELECT selected_entorno, selected_proyecto, sidebar_position, sidebar_expanded, sidebar_size,
+                    task_reminder_date, tray_hint_shown
              FROM app_state WHERE id = 1",
             [],
             |row| {
@@ -465,6 +487,8 @@ fn read_app(connection: &Connection, backups: &Path) -> Result<LoadedApp, StoreE
                     sidebar_position: row.get(2)?,
                     sidebar_expanded: row.get::<_, i64>(3)? != 0,
                     sidebar_size: row.get(4)?,
+                    task_reminder_date: row.get(5)?,
+                    tray_hint_shown: row.get::<_, i64>(6)? != 0,
                 })
             },
         )
@@ -544,8 +568,8 @@ fn write_app(
     }
     {
         let mut insert = transaction.prepare(
-            "INSERT INTO kanban_columns (id, proyecto_id, name, position, is_done)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO kanban_columns (id, proyecto_id, name, position, is_done, card_limit)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )?;
         for col in workspace.kanban_columns() {
             insert.execute((
@@ -554,14 +578,15 @@ fn write_app(
                 col.name(),
                 col.position() as i64,
                 i64::from(col.is_done()),
+                col.limit().map(i64::from),
             ))?;
         }
     }
     {
         let mut insert = transaction.prepare(
             "INSERT INTO tareas (
-                id, proyecto_id, title, done, board, kanban_column, column_id, priority, due_date, notes, tags, position, recurrence, recurrence_day
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                id, proyecto_id, title, done, board, kanban_column, column_id, priority, due_date, notes, tags, position, recurrence, recurrence_day, completed_on, archived
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         )?;
         for (position, tarea) in workspace.tareas().iter().enumerate() {
             let tags_json = serde_json::to_string(tarea.tags()).unwrap_or_else(|_| "[]".to_owned());
@@ -578,8 +603,10 @@ fn write_app(
                 tarea.notes(),
                 tags_json,
                 position as i64,
-                tarea.recurrence().as_str(),
+                tarea.recurrence().key(),
                 tarea.recurrence_day().map(i64::from),
+                tarea.completed_on(),
+                i64::from(tarea.is_archived()),
             ))?;
         }
     }
@@ -602,12 +629,10 @@ fn write_app(
     }
 
     {
-        let mut insert = transaction.prepare(
-            "INSERT INTO citas (
-                id, entorno_id, proyecto_id, title, date, start_time, end_time, location, notes, color
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        )?;
+        let mut insert = transaction.prepare(INSERT_CITA)?;
         for cita in workspace.citas() {
+            let excluded =
+                serde_json::to_string(cita.excluded()).unwrap_or_else(|_| "[]".to_owned());
             insert.execute((
                 cita.id().get() as i64,
                 cita.entorno_id().get() as i64,
@@ -619,6 +644,10 @@ fn write_app(
                 cita.location(),
                 cita.notes(),
                 cita.color().as_key(),
+                cita.recurrence().key(),
+                cita.until(),
+                excluded,
+                cita.reminder().map(i64::from),
             ))?;
         }
     }
@@ -626,27 +655,32 @@ fn write_app(
 
     transaction.execute(
         "INSERT INTO app_state (
-            id, selected_entorno, selected_proyecto, sidebar_position, sidebar_expanded, sidebar_size
-         ) VALUES (1, ?1, ?2, ?3, ?4, ?5)
+            id, selected_entorno, selected_proyecto, sidebar_position, sidebar_expanded, sidebar_size,
+            task_reminder_date, tray_hint_shown
+         ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT(id) DO UPDATE SET
             selected_entorno = excluded.selected_entorno,
             selected_proyecto = excluded.selected_proyecto,
             sidebar_position = excluded.sidebar_position,
             sidebar_expanded = excluded.sidebar_expanded,
-            sidebar_size = excluded.sidebar_size",
+            sidebar_size = excluded.sidebar_size,
+            task_reminder_date = excluded.task_reminder_date,
+            tray_hint_shown = excluded.tray_hint_shown",
         (
             prefs.selected_entorno.map(|id| id.get() as i64),
             prefs.selected_proyecto.map(|id| id.get() as i64),
             &prefs.sidebar_position,
             i64::from(prefs.sidebar_expanded),
             prefs.sidebar_size,
+            &prefs.task_reminder_date,
+            i64::from(prefs.tray_hint_shown),
         ),
     )?;
     transaction.commit()?;
     Ok(())
 }
 
-const SCHEMA_VERSION: i32 = 8;
+const SCHEMA_VERSION: i32 = 9;
 
 fn schema_version(connection: &Connection) -> rusqlite::Result<i32> {
     connection.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -843,6 +877,19 @@ fn migrate_schema(connection: &Connection, current: i32) -> rusqlite::Result<()>
         "TEXT NOT NULL DEFAULT 'none'",
     )?;
     ensure_column(connection, "tareas", "recurrence_day", "INTEGER")?;
+    for (table, column, declaration) in [
+        ("tareas", "completed_on", "TEXT"),
+        ("tareas", "archived", "INTEGER NOT NULL DEFAULT 0"),
+        ("kanban_columns", "card_limit", "INTEGER"),
+        ("citas", "recurrence", "TEXT NOT NULL DEFAULT 'none'"),
+        ("citas", "repeat_until", "TEXT"),
+        ("citas", "excluded_dates", "TEXT NOT NULL DEFAULT '[]'"),
+        ("citas", "reminder", "INTEGER"),
+        ("app_state", "task_reminder_date", "TEXT"),
+        ("app_state", "tray_hint_shown", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        ensure_column(connection, table, column, declaration)?;
+    }
 
     if current < 3 {
         migrate_v2_to_v3_columns(connection)?;
@@ -1000,6 +1047,8 @@ mod tests {
             sidebar_position: "Right".to_owned(),
             sidebar_expanded: false,
             sidebar_size: 312.0,
+            task_reminder_date: Some("2026-12-29".to_owned()),
+            tray_hint_shown: true,
         };
 
         save(&path, &workspace, &prefs).expect("save should succeed");
@@ -1405,6 +1454,7 @@ mod rich_migration_tests {
                 location: String::new(),
                 notes: String::new(),
                 color: AccentColor::Default,
+                schedule: taskflow_core::CitaSchedule::default(),
             })
             .unwrap();
         assert_eq!(nueva.get(), 1);
@@ -1866,6 +1916,7 @@ mod rich_migration_tests {
                 location: "Sala A".to_owned(),
                 notes: "Revisar avances".to_owned(),
                 color: AccentColor::Blue,
+                schedule: taskflow_core::CitaSchedule::default(),
             })
             .unwrap();
         save(&path, &loaded.workspace, &loaded.prefs).unwrap();
@@ -2017,5 +2068,96 @@ mod rich_migration_tests {
         assert_eq!(loaded.tarea(march).unwrap().due_date(), Some("2026-03-31"));
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn migrates_v8_to_v9_and_keeps_every_new_field() {
+        use taskflow_core::RecurrenceUnit;
+
+        let dir = std::env::temp_dir().join(format!("obriva-store-v9-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("obriva.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE entornos (id INTEGER PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL DEFAULT 'default', icon TEXT);
+                 CREATE TABLE proyectos (id INTEGER PRIMARY KEY, entorno_id INTEGER NOT NULL, name TEXT NOT NULL, board TEXT NOT NULL DEFAULT 'checklist', color TEXT NOT NULL DEFAULT 'default', icon TEXT, archived INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE kanban_columns (id INTEGER PRIMARY KEY, proyecto_id INTEGER NOT NULL, name TEXT NOT NULL, position INTEGER NOT NULL, is_done INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE tareas (id INTEGER PRIMARY KEY, proyecto_id INTEGER NOT NULL, title TEXT NOT NULL, done INTEGER NOT NULL, board TEXT NOT NULL DEFAULT 'checklist', kanban_column TEXT, column_id INTEGER, priority INTEGER NOT NULL DEFAULT 0, due_date TEXT, notes TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]', position INTEGER NOT NULL DEFAULT 0, recurrence TEXT NOT NULL DEFAULT 'none', recurrence_day INTEGER);
+                 CREATE TABLE subtareas (id INTEGER PRIMARY KEY, tarea_id INTEGER NOT NULL, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE citas (id INTEGER PRIMARY KEY, entorno_id INTEGER NOT NULL, proyecto_id INTEGER, title TEXT NOT NULL, date TEXT NOT NULL, start_time TEXT NOT NULL, end_time TEXT NOT NULL, location TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT 'default');
+                 CREATE TABLE app_state (id INTEGER PRIMARY KEY CHECK (id = 1), selected_entorno INTEGER, selected_proyecto INTEGER, sidebar_position TEXT NOT NULL, sidebar_expanded INTEGER NOT NULL, sidebar_size REAL NOT NULL);
+                 INSERT INTO entornos (id, name) VALUES (1, 'Trabajo');
+                 INSERT INTO proyectos (id, entorno_id, name) VALUES (1, 1, 'Alpha');
+                 INSERT INTO kanban_columns (id, proyecto_id, name, position, is_done) VALUES (1, 1, 'To do', 0, 0), (2, 1, 'Done', 1, 1);
+                 INSERT INTO tareas (id, proyecto_id, title, done) VALUES (1, 1, 'Hecha', 1), (2, 1, 'Abierta', 0);
+                 INSERT INTO citas (id, entorno_id, title, date, start_time, end_time) VALUES
+                    (1, 1, 'Standup', '2026-12-28', '09:00', '09:30'),
+                    (2, 1, 'Rota', '2026-12-28', '25:00', '26:00');
+                 INSERT INTO app_state VALUES (1, 1, 1, 'Left', 1, 260.0);
+                 PRAGMA user_version = 8;",
+            )
+            .unwrap();
+        }
+
+        let LoadedApp {
+            mut workspace,
+            mut prefs,
+            unreadable_citas,
+        } = load(&path).unwrap();
+        assert!(dir.join("backups/obriva-pre-migration-v8.db").is_file());
+        assert_eq!(unreadable_citas, 1);
+        let done = workspace.tarea(TareaId::new(1)).unwrap();
+        assert!(done.done() && !done.is_archived());
+        assert_eq!(done.completed_on(), None, "the date was never recorded");
+        assert!(!workspace.cita(CitaId::new(1)).unwrap().is_recurring());
+
+        let every_two_weeks = Recurrence::every(2, RecurrenceUnit::Weeks);
+        workspace
+            .toggle_tarea_on(TareaId::new(2), "2026-12-29")
+            .unwrap();
+        workspace
+            .set_tarea_archived(TareaId::new(2), true)
+            .unwrap();
+        workspace
+            .set_kanban_column_limit(KanbanColumnId::new(1), Some(3))
+            .unwrap();
+        let series = workspace
+            .add_cita(taskflow_core::CitaDetails {
+                entorno_id: EntornoId::new(1),
+                proyecto_id: None,
+                title: "Retro".to_owned(),
+                date: "2026-12-29".to_owned(),
+                start_time: "10:00".to_owned(),
+                end_time: "11:00".to_owned(),
+                location: String::new(),
+                notes: String::new(),
+                color: AccentColor::Blue,
+                schedule: CitaSchedule {
+                    recurrence: every_two_weeks,
+                    until: Some("2027-12-31".to_owned()),
+                    reminder: Some(15),
+                },
+            })
+            .unwrap();
+        workspace
+            .exclude_cita_occurrence(series, "2027-01-12")
+            .unwrap();
+        prefs.tray_hint_shown = true;
+        save(&path, &workspace, &prefs).unwrap();
+
+        let reloaded = load(&path).unwrap();
+        assert_eq!(reloaded.workspace.tareas(), workspace.tareas());
+        assert_eq!(reloaded.workspace.kanban_columns(), workspace.kanban_columns());
+        assert_eq!(reloaded.workspace.cita(series), workspace.cita(series));
+        assert_eq!(
+            reloaded.workspace.cita(series).unwrap().excluded(),
+            ["2027-01-12"]
+        );
+        assert_eq!(reloaded.prefs, prefs);
+        assert_eq!(reloaded.unreadable_citas, 1, "saving keeps what it cannot read");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

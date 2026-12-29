@@ -2,7 +2,7 @@ use iced::widget::{button, column, container, row};
 use iced::{Color, Element, Fill, Length};
 use taskflow_core::{
     AccentColor, AgendaBucket, AgendaCita, AgendaCounts, AgendaGroup, AgendaItem, AgendaScope,
-    Cita, ProyectoId, Tarea, Workspace, collect_tags,
+    Cita, ProyectoId, Tarea, TareaId, Workspace, collect_tags,
 };
 use taskflow_ui::agenda::{AgendaState, RescheduleTarget, quick_reschedule_for};
 use taskflow_ui::layout::{READING_WIDTH, Viewport};
@@ -12,6 +12,7 @@ use super::components::{
     icon_button, label, linked_title, meta_line, outline, page_title, pick, primary, quiet, scroll,
     segmented, strong, task_meta, task_row, with_hover_actions,
 };
+use crate::app::AGENDA_LIST_ID;
 use crate::message::Message;
 use crate::motion::Motion;
 use crate::theme::*;
@@ -36,22 +37,31 @@ pub struct AgendaPanel<'a> {
     pub quick_input_id: &'static str,
     pub today: &'a str,
     pub active_project: Option<ProyectoId>,
+    /// Task the keyboard is on.
+    pub highlighted: Option<TareaId>,
+}
+
+impl<'a> AgendaPanel<'a> {
+    /// What the list shows, in order. The keyboard moves through the same.
+    pub(crate) fn groups(self) -> Vec<AgendaGroup<'a>> {
+        let show_completed = self.state.show_completed();
+        // Completed tasks stay until their ring closes, even when hidden.
+        self.workspace.agenda_groups_with_citas(
+            self.today,
+            self.state.scope(),
+            true,
+            |tarea| {
+                keeps_visible(self.workspace, self.motion, tarea, show_completed)
+                    && self.filter.matches(tarea, self.today)
+            },
+            |cita| cita.matches_query(&self.filter.query),
+        )
+    }
 }
 
 pub(super) fn agenda_view<'a>(panel: AgendaPanel<'a>) -> Element<'a, Message> {
     let s = strings();
-    let show_completed = panel.state.show_completed();
-    // Completed tasks stay until their ring closes, even when they are hidden.
-    let groups = panel.workspace.agenda_groups_with_citas(
-        panel.today,
-        panel.state.scope(),
-        true,
-        |tarea| {
-            keeps_visible(panel.workspace, panel.motion, tarea, show_completed)
-                && panel.filter.matches(tarea, panel.today)
-        },
-        |cita| cita.matches_query(&panel.filter.query),
-    );
+    let groups = panel.groups();
 
     let list: Element<'a, Message> = if groups.is_empty() {
         empty_state(
@@ -81,7 +91,7 @@ pub(super) fn agenda_view<'a>(panel: AgendaPanel<'a>) -> Element<'a, Message> {
                 agenda_tags(panel.workspace, panel.today),
                 panel.viewport,
             ),
-            scroll(list).height(Fill),
+            scroll(list).id(AGENDA_LIST_ID).height(Fill),
         ]
         .spacing(16)
         .width(Fill)
@@ -201,7 +211,7 @@ pub(super) fn completed_toggle<'a>(shown: bool, message: Message) -> Element<'a,
 
 /// Projects that can receive a quick task, named with their space when there
 /// is more than one.
-pub(super) fn quick_add_projects(workspace: &Workspace) -> Vec<(ProyectoId, String)> {
+pub(crate) fn quick_add_projects(workspace: &Workspace) -> Vec<(ProyectoId, String)> {
     let multi_space = workspace.entornos().len() > 1;
     workspace
         .proyectos()
@@ -401,6 +411,7 @@ fn agenda_row<'a>(item: AgendaItem<'a>, panel: AgendaPanel<'a>) -> Element<'a, M
     task_row(TaskRow {
         tarea: item.tarea,
         completed: item.completed,
+        highlighted: panel.highlighted == Some(id),
         motion: panel.motion,
         on_toggle: Message::ToggleAgendaTask(id),
         meta,
@@ -416,28 +427,30 @@ pub(super) fn cita_tint(cita: &Cita, project_color: Option<AccentColor>) -> Colo
 }
 
 /// Appointment row used by Agenda and Calendar: hours, colour bar, details.
-/// `lead` goes before the location and the project.
+/// `date` is the repetition that the row stands for and `lead` goes before the
+/// location and the project.
 pub(super) fn cita_row<'a>(
     cita: &'a Cita,
+    date: &str,
     project: Option<(&'a str, AccentColor)>,
     lead: Option<Meta<'a>>,
 ) -> Element<'a, Message> {
     let id = cita.id();
+    let edit = Message::OpenEditCita(id, date.to_owned());
     let mut meta: Vec<Meta<'a>> = lead.into_iter().collect();
+    let recurrence = cita.schedule().recurrence;
+    if recurrence.is_recurring() {
+        meta.push(Meta::new(format!("↻ {}", strings().recurrence(recurrence))));
+    }
     if !cita.location().is_empty() {
         meta.push(Meta::new(cita.location()));
     }
     if let Some((name, color)) = project {
         meta.push(Meta::new(name).marked(accent_swatch(color)));
     }
-    let mut details = column![linked_title(
-        cita.title(),
-        false,
-        BODY,
-        Message::OpenEditCita(id)
-    )]
-    .spacing(3)
-    .width(Fill);
+    let mut details = column![linked_title(cita.title(), false, BODY, edit.clone())]
+        .spacing(3)
+        .width(Fill);
     if !meta.is_empty() {
         details = details.push(meta_line(meta));
     }
@@ -459,8 +472,13 @@ pub(super) fn cita_row<'a>(
     with_hover_actions(
         base,
         vec![
-            icon_button("✎", muted(), Message::OpenEditCita(id)).into(),
-            icon_button("×", danger(), Message::DeleteCitaDirect(id)).into(),
+            icon_button("✎", muted(), edit).into(),
+            icon_button(
+                "×",
+                danger(),
+                Message::DeleteCitaDirect(id, date.to_owned()),
+            )
+            .into(),
         ],
         false,
     )
@@ -468,6 +486,7 @@ pub(super) fn cita_row<'a>(
 
 fn agenda_cita_row<'a>(item: AgendaCita<'a>, today: &str) -> Element<'a, Message> {
     let date = matches!(item.bucket, AgendaBucket::ThisWeek | AgendaBucket::Later)
-        .then(|| Meta::new(strings().short_date(item.cita.date(), today)));
-    cita_row(item.cita, item.project_name.zip(item.project_color), date)
+        .then(|| Meta::new(strings().short_date(&item.date, today)));
+    let project = item.project_name.zip(item.project_color);
+    cita_row(item.cita, &item.date, project, date)
 }

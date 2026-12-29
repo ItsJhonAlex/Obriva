@@ -40,6 +40,8 @@ pub fn snapshot(
             sidebar_position: sidebar_position_key(sidebar.position).to_owned(),
             sidebar_expanded: sidebar.expanded,
             sidebar_size: sidebar.stored_size(),
+            // The app adds what it keeps outside the sidebar and selection.
+            ..UiPrefs::default()
         },
     }
 }

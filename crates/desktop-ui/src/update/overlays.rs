@@ -1,6 +1,9 @@
 use iced::Task;
 
-use crate::app::{CITA_EDITOR_TITLE_ID, CitaEditor, TASK_EDITOR_TITLE_ID, TaskEditor, TaskflowApp};
+use crate::app::{
+    CAPTURE_TITLE_ID, CITA_EDITOR_TITLE_ID, Capture, CitaEditor, TASK_EDITOR_TITLE_ID, TaskEditor,
+    TaskflowApp,
+};
 use crate::message::Message;
 
 impl TaskflowApp {
@@ -13,6 +16,7 @@ impl TaskflowApp {
                 };
                 self.task_editor = None;
                 self.cita_editor = None;
+                self.capture = None;
                 self.handle_message(next)
             }
             Message::CancelDiscardChanges => self.keep_editing(),
@@ -26,6 +30,10 @@ impl TaskflowApp {
             message,
             Message::CloseTaskEditor
                 | Message::CloseCitaEditor
+                | Message::CloseCapture
+                | Message::OpenCapture
+                | Message::OpenPalette
+                | Message::QuitApp
                 | Message::OpenAgenda
                 | Message::OpenCalendar
                 | Message::OpenSettings
@@ -38,7 +46,8 @@ impl TaskflowApp {
             || self
                 .cita_editor
                 .as_ref()
-                .is_some_and(CitaEditor::has_changes))
+                .is_some_and(CitaEditor::has_changes)
+            || self.capture.as_ref().is_some_and(Capture::has_changes))
     }
 
     /// Back to the editor, which was hidden behind the question.
@@ -48,6 +57,8 @@ impl TaskflowApp {
             iced::widget::operation::focus(TASK_EDITOR_TITLE_ID)
         } else if self.cita_editor.is_some() {
             iced::widget::operation::focus(CITA_EDITOR_TITLE_ID)
+        } else if self.capture.is_some() {
+            iced::widget::operation::focus(CAPTURE_TITLE_ID)
         } else {
             Task::none()
         }
@@ -63,6 +74,14 @@ impl TaskflowApp {
             self.confirming_delete_entorno = None;
         } else if self.confirming_delete_proyecto.is_some() {
             self.confirming_delete_proyecto = None;
+        } else if self.confirming_save_cita {
+            self.confirming_save_cita = false;
+        } else if self.picker.is_some() {
+            self.picker = None;
+        } else if self.palette.is_some() {
+            self.palette = None;
+        } else if self.capture.is_some() {
+            return self.handle_message(Message::CloseCapture);
         } else if self.task_editor.is_some() {
             return self.handle_message(Message::CloseTaskEditor);
         } else if self.cita_editor.is_some() {
@@ -94,6 +113,10 @@ impl TaskflowApp {
             || self.kanban_drag.dragged().is_some()
         {
             self.close_overlays();
+        } else if self.nav_tarea.is_some() {
+            self.nav_tarea = None;
+        } else if self.archived_list_open() {
+            self.showing_archived = None;
         } else if self.task_filter.is_active() {
             self.task_filter.clear();
         } else if self.settings_open {
@@ -171,8 +194,12 @@ impl TaskflowApp {
         self.tarea_item_menu = None;
         self.task_editor = None;
         self.cita_editor = None;
+        self.palette = None;
+        self.capture = None;
+        self.picker = None;
         self.confirming_discard = None;
         self.confirming_delete_cita = None;
+        self.confirming_save_cita = false;
         self.kanban_column_menu = None;
         self.cancel_kanban_column_add();
         self.cancel_kanban_column_rename();

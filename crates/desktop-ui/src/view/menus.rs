@@ -1,19 +1,23 @@
 use std::borrow::Cow;
 
-use iced::widget::{Column, button, column, container, mouse_area, opaque, pin, row, space};
+use iced::widget::{button, column, container, mouse_area, opaque, pin, row, space};
 use iced::{Color, Element, Fill, Length};
-use taskflow_core::{Entorno, KanbanColumnDef, KanbanColumnId};
+use taskflow_core::{Entorno, KanbanColumnDef};
 use taskflow_ui::menu::{
     ContextMenu, ENTORNO_ITEM_HEIGHT, ENTORNO_ITEM_MENU_WIDTH, ENTORNO_MENU_WIDTH,
-    KANBAN_ITEM_MENU_WIDTH, MENU_WIDTH, SUBMENU_WIDTH, capped_entorno_menu_height,
-    entorno_menu_list_height, entorno_menu_origin,
+    KANBAN_COLUMN_MENU_WIDTH, MENU_WIDTH, SUBMENU_WIDTH, TASK_ITEM_MENU_WIDTH,
+    capped_entorno_menu_height, entorno_menu_list_height, entorno_menu_origin,
+    kanban_column_menu_origin, task_item_menu_origin,
 };
 use taskflow_ui::sidebar::{Sidebar, SidebarPosition};
 
+use super::agenda::quick_add_projects;
 use super::components::{caption, error_text, label, scroll, strong};
 use super::dialogs::create_entorno_form;
-use super::panels::EntornoPanel;
+use super::panels::{EntornoPanel, TaskPanel};
+use super::pickers::stepper;
 use super::sidebar::{entorno_avatar, entorno_badge_label};
+use crate::app::{KanbanColumnMenu, TareaItemMenu};
 use crate::message::Message;
 use crate::theme::*;
 
@@ -221,110 +225,147 @@ pub(super) fn proyecto_context_menu(
     )
 }
 
-fn reorder_actions<'a>(
-    mut actions: Column<'a, Message>,
-    (can_up, can_down): (bool, bool),
-) -> Column<'a, Message> {
-    let s = strings();
-    if can_up {
-        actions = actions.push(menu_action(
-            s.move_task_up(),
-            "↑",
-            Message::MoveMenuTareaOrder(-1),
-        ));
-    }
-    if can_down {
-        actions = actions.push(menu_action(
-            s.move_task_down(),
-            "↓",
-            Message::MoveMenuTareaOrder(1),
-        ));
-    }
-    actions
-}
-
 pub(super) fn tarea_context_menu<'a>(
-    x: f32,
-    y: f32,
-    kanban_column: Option<KanbanColumnId>,
-    project_columns: &[&'a KanbanColumnDef],
-    order_bounds: (bool, bool),
+    sidebar: &Sidebar,
+    menu: TareaItemMenu,
+    tareas: TaskPanel<'a>,
 ) -> Element<'a, Message> {
     let s = strings();
-    let mut actions = reorder_actions(
-        column![menu_action(s.edit(), "", Message::StartEditTarea)].spacing(2),
-        order_bounds,
-    );
-    if let Some(current) = kanban_column {
-        for column in project_columns.iter().filter(|col| col.id() != current) {
-            actions = actions.push(menu_action(
-                s.move_to_column_name(column.name()),
-                "",
-                Message::MoveKanbanTarea(column.id()),
-            ));
+    let id = menu.id;
+    let workspace = tareas.workspace();
+    let Some(tarea) = workspace.tarea(id) else {
+        return space().into();
+    };
+
+    let mut actions = vec![
+        menu_action(s.edit(), "", Message::StartEditTarea),
+        menu_action(s.duplicate(), "", Message::DuplicateTarea(id)),
+    ];
+    let other_projects = quick_add_projects(workspace)
+        .iter()
+        .any(|(proyecto, _)| *proyecto != tarea.proyecto_id());
+    if other_projects {
+        let message = Message::OpenMoveTarea(id);
+        actions.push(menu_action(s.move_to_proyecto(), "", message));
+    }
+    if workspace.is_tarea_completed(tarea) {
+        let message = Message::SetTareaArchived(id, true);
+        actions.push(menu_action(s.archive_proyecto(), "", message));
+    }
+    let (can_up, can_down) = workspace.tarea_order_bounds(id).unwrap_or((false, false));
+    if can_up {
+        let message = Message::MoveMenuTareaOrder(-1);
+        actions.push(menu_action(s.move_task_up(), "↑", message));
+    }
+    if can_down {
+        let message = Message::MoveMenuTareaOrder(1);
+        actions.push(menu_action(s.move_task_down(), "↓", message));
+    }
+    if let Some(current) = tarea.column_id() {
+        for column in tareas.columns_of_selected_proyecto() {
+            if column.id() != current {
+                actions.push(menu_action(
+                    s.move_to_column_name(column.name()),
+                    "",
+                    Message::MoveKanbanTarea(column.id()),
+                ));
+            }
         }
     }
-    menu_surface(
-        actions.push(delete_action(s.delete(), Message::DeleteTarea)),
-        if kanban_column.is_some() {
-            KANBAN_ITEM_MENU_WIDTH
-        } else {
-            ENTORNO_ITEM_MENU_WIDTH
-        },
-        (x, y),
-    )
+    actions.push(delete_action(s.delete(), Message::DeleteTarea));
+
+    let origin = task_item_menu_origin(
+        menu.x,
+        menu.y,
+        actions.len(),
+        sidebar.window_width,
+        sidebar.window_height,
+    );
+    menu_surface(column(actions).spacing(2), TASK_ITEM_MENU_WIDTH, origin)
 }
 
 pub(super) fn kanban_column_context_menu<'a>(
-    x: f32,
-    y: f32,
-    col_id: KanbanColumnId,
-    project_columns: &[&'a KanbanColumnDef],
+    sidebar: &Sidebar,
+    menu: KanbanColumnMenu,
+    tareas: TaskPanel<'a>,
 ) -> Element<'a, Message> {
     let s = strings();
-    let Some(position) = project_columns.iter().position(|col| col.id() == col_id) else {
+    let id = menu.id;
+    let columns = tareas.columns_of_selected_proyecto();
+    let Some(position) = columns.iter().position(|column| column.id() == id) else {
         return space().into();
     };
-    let is_done = project_columns[position].is_done();
-    let total = project_columns.len();
+    let is_done = columns[position].is_done();
 
-    let mut actions = column![menu_action(
+    let mut actions = vec![menu_action(
         s.rename_column(),
         "",
         Message::StartRenameKanbanColumn,
-    )]
-    .spacing(2);
+    )];
     if position > 0 {
-        actions = actions.push(menu_action(
-            s.move_column_left(),
-            "",
-            Message::MoveKanbanColumn(col_id, -1),
-        ));
+        let message = Message::MoveKanbanColumn(id, -1);
+        actions.push(menu_action(s.move_column_left(), "", message));
     }
-    if position + 1 < total {
-        actions = actions.push(menu_action(
-            s.move_column_right(),
-            "",
-            Message::MoveKanbanColumn(col_id, 1),
-        ));
+    if position + 1 < columns.len() {
+        let message = Message::MoveKanbanColumn(id, 1);
+        actions.push(menu_action(s.move_column_right(), "", message));
     }
-    actions = actions.push(menu_action(
+    actions.push(menu_action(
         if is_done {
             s.unmark_done_column()
         } else {
             s.mark_done_column()
         },
         if is_done { "✓" } else { "" },
-        Message::ToggleKanbanColumnDone(col_id),
+        Message::ToggleKanbanColumnDone(id),
     ));
-    if total > 1 {
-        actions = actions.push(delete_action(
-            s.delete_column(),
-            Message::DeleteKanbanColumn(col_id),
-        ));
+    let cards = tareas
+        .of_selected_proyecto()
+        .iter()
+        .filter(|tarea| tarea.column_id() == Some(id))
+        .count();
+    actions.push(limit_row(columns[position], cards));
+    if columns.len() > 1 {
+        let message = Message::DeleteKanbanColumn(id);
+        actions.push(delete_action(s.delete_column(), message));
     }
 
-    menu_surface(actions, KANBAN_ITEM_MENU_WIDTH + 30.0, (x, y))
+    let origin = kanban_column_menu_origin(
+        menu.x,
+        menu.y,
+        actions.len(),
+        sidebar.window_width,
+        sidebar.window_height,
+    );
+    menu_surface(column(actions).spacing(2), KANBAN_COLUMN_MENU_WIDTH, origin)
+}
+
+/// Card limit of a column. A new one starts at the cards it already has, and
+/// going below one removes it.
+fn limit_row<'a>(column: &KanbanColumnDef, cards: usize) -> Element<'a, Message> {
+    let id = column.id();
+    let limit = column.limit();
+    let fewer = limit.map(|limit| Some(limit - 1).filter(|limit| *limit > 0));
+    let more = match limit {
+        Some(limit) => limit.saturating_add(1),
+        None => u16::try_from(cards.max(1)).unwrap_or(u16::MAX),
+    };
+    let value = limit.map_or_else(|| "—".to_owned(), |limit| limit.to_string());
+    container(
+        row![
+            label(strings().card_limit(), CONTROL, text_color()).width(Fill),
+            stepper(
+                "−",
+                fewer.map(|limit| Message::SetKanbanColumnLimit(id, limit))
+            ),
+            strong(value, CONTROL, text_color()),
+            stepper("+", Some(Message::SetKanbanColumnLimit(id, Some(more)))),
+        ]
+        .spacing(4)
+        .align_y(iced::Center),
+    )
+    .padding(iced::Padding::from([2, 4]).left(10))
+    .into()
 }
 
 pub(super) fn menu_panel<'a>(sidebar: &'a Sidebar, menu: &'a ContextMenu) -> Element<'a, Message> {

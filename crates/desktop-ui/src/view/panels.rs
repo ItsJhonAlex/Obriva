@@ -1,12 +1,14 @@
 use iced::Point;
 use taskflow_core::{
-    AccentColor, Entorno, EntornoId, KanbanColumnDef, KanbanColumnId, Proyecto, ProyectoId, Tarea,
-    TareaId, TaskBoard, TaskFilter, collect_tags,
+    AccentColor, Cita, Entorno, EntornoId, KanbanColumnDef, KanbanColumnId, Proyecto, ProyectoId,
+    Tarea, TareaId, TaskBoard, TaskFilter, Workspace, collect_tags,
 };
 
 use taskflow_ui::layout::Viewport;
+use taskflow_ui::picker::Picker;
 
-use crate::app::{CitaEditor, TaskEditor};
+use super::palette::PalettePanel;
+use crate::app::{Capture, CitaEditor, KanbanColumnMenu, TareaItemMenu, TaskEditor};
 use crate::motion::Motion;
 
 #[derive(Clone, Copy)]
@@ -51,17 +53,16 @@ pub struct ProjectPanel<'a> {
     pub confirm_delete: Option<(&'a str, usize)>,
 }
 
-#[derive(Clone, Copy)]
-pub struct OverlayMenus {
+/// Menus and the palette, which float over the whole window.
+pub struct OverlayMenus<'a> {
+    pub palette: Option<PalettePanel<'a>>,
     pub entorno_item: Option<(f32, f32)>,
     pub proyecto_item: Option<(f32, f32)>,
     pub proyecto_archived: bool,
     pub proyecto_menu_id: Option<taskflow_core::ProyectoId>,
-    pub tarea_item: Option<(f32, f32)>,
-    pub tarea_kanban_column: Option<KanbanColumnId>,
-    /// Whether the task in the context menu can move up / down among siblings.
-    pub tarea_order_bounds: (bool, bool),
-    pub kanban_column_menu: Option<(KanbanColumnId, f32, f32)>,
+    /// These two are placed by the view, which knows how tall they are.
+    pub tarea_item: Option<TareaItemMenu>,
+    pub kanban_column_menu: Option<KanbanColumnMenu>,
 }
 
 #[derive(Clone, Copy)]
@@ -70,6 +71,10 @@ pub struct TaskPanel<'a> {
     pub kanban_columns: &'a [KanbanColumnDef],
     pub selected_proyecto: Option<ProyectoId>,
     pub board: TaskBoard,
+    /// The archived tasks of the project replace its board.
+    pub showing_archived: bool,
+    /// Task the keyboard is on.
+    pub highlighted: Option<TareaId>,
     pub draft_title: &'a str,
     pub error: Option<&'a str>,
     pub creating: bool,
@@ -106,9 +111,15 @@ pub struct TaskPanel<'a> {
     pub cita_start_input_id: &'static str,
     pub cita_end_input_id: &'static str,
     pub cita_location_input_id: &'static str,
+    pub capture: Option<&'a Capture>,
+    /// Calendar or clock open under a field of the current dialog.
+    pub picker: Option<Picker>,
     /// The open editor has unsaved changes and something wants to close it.
     pub confirm_discard: bool,
-    pub confirm_delete_cita: Option<&'a str>,
+    /// The edited appointment repeats: for this date or for all of them?
+    pub confirm_save_cita: bool,
+    /// Appointment about to be deleted and the date it was opened on.
+    pub confirm_delete_cita: Option<(&'a Cita, &'a str)>,
     pub agenda: super::agenda::AgendaPanel<'a>,
     pub calendar: super::calendar::CalendarPanel<'a>,
     pub settings_open: bool,
@@ -116,15 +127,17 @@ pub struct TaskPanel<'a> {
 }
 
 impl<'a> TaskPanel<'a> {
+    pub fn workspace(self) -> &'a Workspace {
+        self.agenda.workspace
+    }
+
+    /// Tasks of the project on its current board, without the archived ones.
     pub fn of_selected_proyecto(self) -> Vec<&'a Tarea> {
         let Some(proyecto_id) = self.selected_proyecto else {
             return Vec::new();
         };
 
-        self.tareas
-            .iter()
-            .filter(|tarea| tarea.proyecto_id() == proyecto_id && tarea.board() == self.board)
-            .collect()
+        self.workspace().tareas_of_board(proyecto_id, self.board)
     }
 
     pub fn columns_of_selected_proyecto(self) -> Vec<&'a KanbanColumnDef> {

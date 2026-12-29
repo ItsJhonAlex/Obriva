@@ -1,5 +1,5 @@
 use crate::cita::{Cita, CitaDetails, CitaError, CitaId, validate_cita_fields};
-use crate::date::{is_valid_iso_date, today_iso};
+use crate::date::{add_days, days_between, is_valid_iso_date, today_iso};
 use crate::entorno::{CreateEntornoError, DeleteEntornoError, Entorno, EntornoId};
 use crate::kanban::{
     DEFAULT_KANBAN_COLUMNS, KanbanColumnDef, KanbanColumnError, KanbanColumnId,
@@ -7,7 +7,8 @@ use crate::kanban::{
 use crate::proyecto::{CreateProyectoError, DeleteProyectoError, Proyecto, ProyectoId};
 use crate::style::AccentColor;
 use crate::tarea::{
-    CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError, Subtarea, SubtareaError,
+    ArchiveTareaError, CreateTareaError, DeleteTareaError, KanbanColumn, MoveTareaError,
+    Recurrence, Subtarea, SubtareaError,
     SubtareaId, Tarea, TareaDetails, TareaId, TaskBoard, ToggleTareaError, UpdateTareaError,
     normalize_tags,
 };
@@ -381,31 +382,66 @@ impl Workspace {
             .iter()
             .position(|col| col.id() == id)
             .ok_or(KanbanColumnError::NotFound)?;
-        let was_done = self.kanban_columns[index].is_done();
+        let before = self.completion_in_column(id);
         self.kanban_columns[index].set_is_done(is_done);
         let legacy = self.kanban_columns[index].legacy_column();
-        let spawn_ids: Vec<TareaId> = if is_done && !was_done {
-            self.tareas
-                .iter()
-                .filter(|tarea| {
-                    tarea.board() == TaskBoard::Kanban
-                        && tarea.column_id() == Some(id)
-                        && tarea.recurrence().is_recurring()
-                })
-                .map(|tarea| tarea.id())
-                .collect()
-        } else {
-            Vec::new()
-        };
         for tarea in &mut self.tareas {
             if tarea.board() == TaskBoard::Kanban && tarea.column_id() == Some(id) {
                 tarea.move_to_column(legacy, Some(id));
             }
         }
-        for tarea_id in spawn_ids {
-            self.spawn_next_recurrence(tarea_id, today);
+        for (tarea_id, was_completed) in before {
+            self.sync_completion(tarea_id, was_completed, today);
         }
         Ok(())
+    }
+
+    /// Sets how many cards a column should hold at most. `None` or zero
+    /// removes the limit. It never blocks a card, it only warns.
+    pub fn set_kanban_column_limit(
+        &mut self,
+        id: KanbanColumnId,
+        limit: Option<u16>,
+    ) -> Result<(), KanbanColumnError> {
+        self.kanban_columns
+            .iter_mut()
+            .find(|col| col.id() == id)
+            .ok_or(KanbanColumnError::NotFound)?
+            .set_limit(limit);
+        Ok(())
+    }
+
+    /// Every card of a column with whether it counts as completed.
+    fn completion_in_column(&self, id: KanbanColumnId) -> Vec<(TareaId, bool)> {
+        self.tareas
+            .iter()
+            .filter(|tarea| tarea.column_id() == Some(id))
+            .map(|tarea| (tarea.id(), self.is_tarea_completed(tarea)))
+            .collect()
+    }
+
+    /// Keeps the completion date in step after a task may have changed state,
+    /// and schedules the next repetition of a task that was just completed.
+    fn sync_completion(
+        &mut self,
+        id: TareaId,
+        was_completed: bool,
+        today: &str,
+    ) -> Option<TareaId> {
+        let completed = self
+            .tarea(id)
+            .is_some_and(|tarea| self.is_tarea_completed(tarea));
+        if completed == was_completed {
+            return None;
+        }
+        if let Some(tarea) = self.tareas.iter_mut().find(|tarea| tarea.id() == id) {
+            tarea.set_completed_on(completed.then(|| today.to_owned()));
+        }
+        if completed {
+            self.spawn_next_recurrence(id, today)
+        } else {
+            None
+        }
     }
 
     /// Reorders a Kanban column within its project by `delta` (-1 left, +1 right).
@@ -468,13 +504,8 @@ impl Workspace {
             .map(KanbanColumnDef::legacy_column)
             .unwrap_or(KanbanColumn::Todo);
 
-        let moved: Vec<TareaId> = self
-            .tareas
-            .iter()
-            .filter(|tarea| tarea.board() == TaskBoard::Kanban && tarea.column_id() == Some(id))
-            .map(Tarea::id)
-            .collect();
-        for tarea_id in moved {
+        let moved = self.completion_in_column(id);
+        for &(tarea_id, _) in &moved {
             if let Some(tarea) = self.tareas.iter_mut().find(|t| t.id() == tarea_id) {
                 tarea.move_to_column(fallback_legacy, Some(fallback_id));
             }
@@ -487,6 +518,10 @@ impl Workspace {
             .filter(|cid| *cid != id)
             .collect();
         self.apply_column_order(&remaining);
+        let today = today_iso();
+        for (tarea_id, was_completed) in moved {
+            self.sync_completion(tarea_id, was_completed, &today);
+        }
         Ok(())
     }
 
@@ -498,6 +533,7 @@ impl Workspace {
         self.tareas.iter().find(|tarea| tarea.id() == id)
     }
 
+    /// Every task of a project, on both boards and including archived ones.
     pub fn tareas_of(&self, proyecto_id: ProyectoId) -> Vec<&Tarea> {
         self.tareas
             .iter()
@@ -505,11 +541,161 @@ impl Workspace {
             .collect()
     }
 
+    /// Tasks shown on one board of a project. Archived tasks are left out.
     pub fn tareas_of_board(&self, proyecto_id: ProyectoId, board: TaskBoard) -> Vec<&Tarea> {
         self.tareas
             .iter()
-            .filter(|tarea| tarea.proyecto_id() == proyecto_id && tarea.board() == board)
+            .filter(|tarea| {
+                tarea.proyecto_id() == proyecto_id
+                    && tarea.board() == board
+                    && !tarea.is_archived()
+            })
             .collect()
+    }
+
+    /// Archived tasks of a project, the last completed first.
+    pub fn archived_tareas_of(&self, proyecto_id: ProyectoId) -> Vec<&Tarea> {
+        let mut tareas: Vec<&Tarea> = self
+            .tareas
+            .iter()
+            .filter(|tarea| tarea.proyecto_id() == proyecto_id && tarea.is_archived())
+            .collect();
+        tareas.sort_by(|a, b| b.completed_on().cmp(&a.completed_on()));
+        tareas
+    }
+
+    /// Archives a completed task, or brings an archived one back to its list.
+    /// Open tasks cannot be archived: they would be hidden work.
+    pub fn set_tarea_archived(
+        &mut self,
+        id: TareaId,
+        archived: bool,
+    ) -> Result<(), ArchiveTareaError> {
+        let tarea = self.tarea(id).ok_or(ArchiveTareaError::NotFound)?;
+        if archived && !self.is_tarea_completed(tarea) {
+            return Err(ArchiveTareaError::NotCompleted);
+        }
+        if let Some(tarea) = self.tareas.iter_mut().find(|tarea| tarea.id() == id) {
+            tarea.set_archived(archived);
+        }
+        // Its column may have stopped being a done column in the meantime.
+        let completed = self
+            .tarea(id)
+            .is_some_and(|tarea| self.is_tarea_completed(tarea));
+        if !completed
+            && let Some(tarea) = self.tareas.iter_mut().find(|tarea| tarea.id() == id)
+        {
+            tarea.set_completed_on(None);
+        }
+        Ok(())
+    }
+
+    /// Archives every completed task on one board of a project. Returns how
+    /// many were archived.
+    pub fn archive_completed(&mut self, proyecto_id: ProyectoId, board: TaskBoard) -> usize {
+        let completed: Vec<TareaId> = self
+            .tareas_of_board(proyecto_id, board)
+            .into_iter()
+            .filter(|tarea| self.is_tarea_completed(tarea))
+            .map(Tarea::id)
+            .collect();
+        for tarea in &mut self.tareas {
+            if completed.contains(&tarea.id()) {
+                tarea.set_archived(true);
+            }
+        }
+        completed.len()
+    }
+
+    /// Moves a task to another project, onto the board that project uses. It
+    /// keeps all its data and stays completed or open; on a Kanban board that
+    /// means the done column or the first open one.
+    pub fn move_tarea_to_proyecto_on(
+        &mut self,
+        id: TareaId,
+        target: ProyectoId,
+        today: &str,
+    ) -> Result<(), MoveTareaError> {
+        let board = self
+            .proyecto(target)
+            .ok_or(MoveTareaError::NotFound)?
+            .board();
+        let tarea = self.tarea(id).ok_or(MoveTareaError::NotFound)?;
+        if tarea.proyecto_id() == target {
+            return Ok(());
+        }
+        let was_completed = self.is_tarea_completed(tarea);
+        let column = if was_completed {
+            KanbanColumn::Done
+        } else {
+            KanbanColumn::Todo
+        };
+        let column_id = match board {
+            TaskBoard::Kanban => self.resolve_legacy_column_id(target, column),
+            TaskBoard::Checklist => None,
+        };
+        if let Some(tarea) = self.tareas.iter_mut().find(|tarea| tarea.id() == id) {
+            let done = was_completed && board == TaskBoard::Checklist;
+            tarea.move_to_proyecto(target, board, done, column, column_id);
+        }
+        self.place_tarea_at_column_end(id);
+        self.sync_completion(id, was_completed, today);
+        Ok(())
+    }
+
+    /// Copies a task right below the original. The copy starts open, with its
+    /// subtasks unchecked.
+    pub fn duplicate_tarea(&mut self, id: TareaId) -> Result<TareaId, CreateTareaError> {
+        let index = self
+            .tareas
+            .iter()
+            .position(|tarea| tarea.id() == id)
+            .ok_or(CreateTareaError::NotFound)?;
+        let original = self.tareas[index].clone();
+        let new_id = TareaId::new(self.next_tarea_id);
+        self.next_tarea_id += 1;
+
+        let subtareas = original
+            .subtareas()
+            .iter()
+            .map(|sub| {
+                let sub_id = SubtareaId::new(self.next_subtarea_id);
+                self.next_subtarea_id += 1;
+                Subtarea::restore(sub_id, sub.title().to_owned(), false)
+            })
+            .collect();
+        let (column, column_id) = if self.is_tarea_completed(&original) {
+            let column = KanbanColumn::Todo;
+            (
+                column,
+                self.resolve_legacy_column_id(original.proyecto_id(), column),
+            )
+        } else {
+            (
+                original.column().unwrap_or(KanbanColumn::Todo),
+                original.column_id(),
+            )
+        };
+        self.tareas.insert(
+            index + 1,
+            Tarea::restore_with_recurrence_day(
+                new_id,
+                original.proyecto_id(),
+                original.title().to_owned(),
+                original.board(),
+                false,
+                column,
+                column_id,
+                original.priority(),
+                original.due_date().map(str::to_owned),
+                original.notes().to_owned(),
+                original.tags().to_vec(),
+                subtareas,
+                original.recurrence(),
+                original.recurrence_day(),
+            ),
+        );
+        Ok(new_id)
     }
 
     pub fn set_proyecto_board(
@@ -761,24 +947,19 @@ impl Workspace {
         id: TareaId,
         today: &str,
     ) -> Result<Option<TareaId>, ToggleTareaError> {
-        let now_done = {
-            let Some(tarea) = self.tareas.iter_mut().find(|tarea| tarea.id() == id) else {
-                return Err(ToggleTareaError::NotFound);
-            };
-
-            if tarea.board() != TaskBoard::Checklist {
-                return Err(ToggleTareaError::WrongBoard);
-            }
-
-            tarea.toggle();
-            tarea.done()
+        let Some(tarea) = self.tareas.iter_mut().find(|tarea| tarea.id() == id) else {
+            return Err(ToggleTareaError::NotFound);
         };
-
-        if now_done {
-            Ok(self.spawn_next_recurrence(id, today))
-        } else {
-            Ok(None)
+        if tarea.board() != TaskBoard::Checklist {
+            return Err(ToggleTareaError::WrongBoard);
         }
+        if tarea.is_archived() {
+            return Ok(None);
+        }
+
+        let was_completed = tarea.done();
+        tarea.toggle();
+        Ok(self.sync_completion(id, was_completed, today))
     }
 
     /// Toggles completion for either a Checklist task or a Kanban card (moving
@@ -797,6 +978,9 @@ impl Workspace {
             let Some(tarea) = self.tarea(id) else {
                 return Err(ToggleTareaError::NotFound);
             };
+            if tarea.is_archived() {
+                return Ok(None);
+            }
             (
                 tarea.board(),
                 tarea.proyecto_id(),
@@ -843,14 +1027,7 @@ impl Workspace {
                         tarea.move_to_column(legacy, None);
                     }
                 }
-                let now_completed = self
-                    .tarea(id)
-                    .is_some_and(|t| self.is_tarea_completed(t));
-                if !completed && now_completed {
-                    Ok(self.spawn_next_recurrence(id, today))
-                } else {
-                    Ok(None)
-                }
+                Ok(self.sync_completion(id, completed, today))
             }
         }
     }
@@ -891,14 +1068,7 @@ impl Workspace {
         if changed {
             self.place_tarea_at_column_end(id);
         }
-        let now_completed = self
-            .tarea(id)
-            .is_some_and(|t| self.is_tarea_completed(t));
-        if !was_completed && now_completed {
-            Ok(self.spawn_next_recurrence(id, today))
-        } else {
-            Ok(None)
-        }
+        Ok(self.sync_completion(id, was_completed, today))
     }
 
     pub fn move_kanban_tarea_to_column(
@@ -944,14 +1114,7 @@ impl Workspace {
         if changed {
             self.place_tarea_at_column_end(id);
         }
-        let now_completed = self
-            .tarea(id)
-            .is_some_and(|t| self.is_tarea_completed(t));
-        if !was_completed && now_completed {
-            Ok(self.spawn_next_recurrence(id, today))
-        } else {
-            Ok(None)
-        }
+        Ok(self.sync_completion(id, was_completed, today))
     }
 
     /// Moves a Kanban card into `column_id` and places it at `index` among the
@@ -1156,7 +1319,7 @@ impl Workspace {
         let mut items: Vec<&Cita> = self
             .citas
             .iter()
-            .filter(|cita| cita.entorno_id() == entorno_id && cita.date() == date)
+            .filter(|cita| cita.entorno_id() == entorno_id && cita.occurs_on(date))
             .collect();
         items.sort_by(|a, b| {
             a.start_time()
@@ -1184,7 +1347,7 @@ impl Workspace {
 
         let id = CitaId::new(self.next_cita_id);
         self.next_cita_id += 1;
-        self.citas.push(Cita::new(
+        let mut cita = Cita::new(
             id,
             details.entorno_id,
             details.proyecto_id,
@@ -1195,8 +1358,67 @@ impl Workspace {
             location,
             notes,
             details.color,
-        ));
+        );
+        cita.set_schedule(details.schedule);
+        self.citas.push(cita);
         Ok(id)
+    }
+
+    /// Edits a whole series from one of its occurrences. Moving that
+    /// occurrence to another day moves the series by the same days.
+    pub fn update_cita_series(
+        &mut self,
+        id: CitaId,
+        occurrence: &str,
+        mut details: CitaDetails,
+    ) -> Result<(), CitaError> {
+        let cita = self.cita(id).ok_or(CitaError::NotFound)?;
+        let moved = days_between(occurrence, details.date.trim()).ok_or(CitaError::InvalidDate)?;
+        details.date = add_days(cita.date(), moved).ok_or(CitaError::InvalidDate)?;
+        self.update_cita(id, details)?;
+        if moved != 0
+            && let Some(cita) = self.citas.iter_mut().find(|cita| cita.id() == id)
+        {
+            cita.shift_excluded(moved);
+        }
+        Ok(())
+    }
+
+    /// Edits one occurrence of a series on its own: the series skips that date
+    /// and a separate appointment takes its place.
+    pub fn detach_cita_occurrence(
+        &mut self,
+        id: CitaId,
+        occurrence: &str,
+        mut details: CitaDetails,
+    ) -> Result<CitaId, CitaError> {
+        if self.cita(id).is_none() {
+            return Err(CitaError::NotFound);
+        }
+        details.schedule.recurrence = Recurrence::None;
+        let detached = self.add_cita(details)?;
+        self.exclude_cita_occurrence(id, occurrence)?;
+        Ok(detached)
+    }
+
+    /// Deletes one occurrence of a series. A series left without dates is
+    /// deleted too.
+    pub fn exclude_cita_occurrence(
+        &mut self,
+        id: CitaId,
+        occurrence: &str,
+    ) -> Result<(), CitaError> {
+        let cita = self
+            .citas
+            .iter_mut()
+            .find(|cita| cita.id() == id)
+            .ok_or(CitaError::NotFound)?;
+        cita.exclude(occurrence);
+        let first = cita.date().to_owned();
+        if cita.next_occurrence(&first).is_none() {
+            return self.delete_cita(id);
+        }
+        Ok(())
     }
 
     pub fn update_cita(&mut self, id: CitaId, details: CitaDetails) -> Result<(), CitaError> {
@@ -1230,6 +1452,7 @@ impl Workspace {
             notes,
             details.color,
         );
+        self.citas[index].set_schedule(details.schedule);
         Ok(())
     }
 
@@ -1357,7 +1580,10 @@ impl Workspace {
     }
 
     fn same_siblings(&self, a: &Tarea, b: &Tarea) -> bool {
-        if a.proyecto_id() != b.proyecto_id() || a.board() != b.board() {
+        if a.proyecto_id() != b.proyecto_id()
+            || a.board() != b.board()
+            || a.is_archived() != b.is_archived()
+        {
             return false;
         }
         a.board() != TaskBoard::Kanban || a.column_id() == b.column_id()
@@ -1990,5 +2216,304 @@ mod ordering_and_archive_tests {
         assert_eq!(spawned.due_date(), Some("2027-01-03"));
         assert_eq!(spawned.column_id(), Some(todo));
         assert_eq!(spawned.recurrence(), Recurrence::Weekly);
+    }
+
+    #[test]
+    fn every_way_of_completing_a_task_keeps_the_date() {
+        let day = "2026-12-29";
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Board").unwrap();
+        let cols: Vec<_> = ws.kanban_columns_of(p).iter().map(|c| c.id()).collect();
+        let (todo, doing, done) = (cols[0], cols[1], cols[2]);
+        let completed_on =
+            |ws: &Workspace, id| ws.tarea(id).unwrap().completed_on().map(str::to_owned);
+
+        let item = ws.create_tarea(p, "Item").unwrap();
+        ws.toggle_tarea_on(item, day).unwrap();
+        assert_eq!(completed_on(&ws, item).as_deref(), Some(day));
+        ws.toggle_tarea_on(item, "2026-12-30").unwrap();
+        assert_eq!(completed_on(&ws, item), None);
+
+        let card = ws.create_kanban_tarea_in_column(p, "Card", todo).unwrap();
+        ws.move_kanban_tarea_to_index_on(card, done, 0, day).unwrap();
+        assert_eq!(completed_on(&ws, card).as_deref(), Some(day));
+        ws.toggle_tarea_completion_on(card, day).unwrap();
+        assert_eq!(completed_on(&ws, card), None);
+        ws.move_kanban_tarea_on(card, KanbanColumn::Done, day).unwrap();
+        assert_eq!(completed_on(&ws, card).as_deref(), Some(day));
+
+        // The column changes under the card.
+        ws.move_kanban_tarea_to_column_on(card, doing, day).unwrap();
+        ws.set_kanban_column_done_on(doing, true, day).unwrap();
+        assert_eq!(completed_on(&ws, card).as_deref(), Some(day));
+        ws.delete_kanban_column(doing).unwrap();
+        assert_eq!(ws.tarea(card).unwrap().column_id(), Some(todo));
+        assert_eq!(completed_on(&ws, card), None);
+    }
+
+    #[test]
+    fn archived_tasks_leave_the_lists_and_can_come_back() {
+        let day = "2026-12-29";
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Casa").unwrap();
+        let open = ws.create_tarea(p, "Open").unwrap();
+        let first = ws.create_tarea(p, "First").unwrap();
+        let second = ws.create_tarea(p, "Second").unwrap();
+        set_due(&mut ws, first, day);
+        ws.toggle_tarea_on(first, "2026-12-28").unwrap();
+        ws.toggle_tarea_on(second, day).unwrap();
+
+        assert_eq!(
+            ws.set_tarea_archived(open, true),
+            Err(ArchiveTareaError::NotCompleted)
+        );
+        assert_eq!(ws.archive_completed(p, TaskBoard::Checklist), 2);
+        assert_eq!(titles(ws.tareas_of_board(p, TaskBoard::Checklist)), ["Open"]);
+        assert_eq!(titles(ws.archived_tareas_of(p)), ["Second", "First"]);
+        assert_eq!(ws.agenda_items(day).len(), 1);
+        assert!(ws.calendar_tasks_for_date(day, true, |_| true).is_empty());
+        // Archived neighbours do not count when ordering.
+        assert_eq!(ws.tarea_order_bounds(open), Some((false, false)));
+
+        ws.set_tarea_archived(first, false).unwrap();
+        assert_eq!(
+            titles(ws.tareas_of_board(p, TaskBoard::Checklist)),
+            ["Open", "First"]
+        );
+        assert_eq!(ws.tarea(first).unwrap().completed_on(), Some("2026-12-28"));
+    }
+
+    #[test]
+    fn an_archived_card_stays_completed_when_its_column_goes_away() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Board").unwrap();
+        ws.set_proyecto_board(p, TaskBoard::Kanban).unwrap();
+        let done = ws.kanban_columns_of(p)[2].id();
+        let card = ws.create_kanban_tarea_in_column(p, "Card", done).unwrap();
+        ws.set_tarea_archived(card, true).unwrap();
+        ws.delete_kanban_column(done).unwrap();
+        assert!(ws.tareas_of_board(p, TaskBoard::Kanban).is_empty());
+        assert!(ws.is_tarea_completed(ws.tarea(card).unwrap()));
+        ws.set_tarea_archived(card, false).unwrap();
+        assert!(!ws.is_tarea_completed(ws.tarea(card).unwrap()));
+        assert_eq!(ws.tareas_of_board(p, TaskBoard::Kanban).len(), 1);
+    }
+
+    #[test]
+    fn moving_a_task_keeps_its_data_and_its_state() {
+        use crate::tarea::{Priority, Recurrence, TareaDetails};
+        let day = "2026-12-29";
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let list = ws.create_proyecto(e, "List").unwrap();
+        let board = ws.create_proyecto(e, "Board").unwrap();
+        ws.set_proyecto_board(board, TaskBoard::Kanban).unwrap();
+        let cols: Vec<_> = ws.kanban_columns_of(board).iter().map(|c| c.id()).collect();
+
+        let open = ws.create_tarea(list, "Open").unwrap();
+        ws.update_tarea(
+            open,
+            TareaDetails {
+                title: "Open".into(),
+                priority: Priority::High,
+                due_date: Some(day.into()),
+                notes: "Notes".into(),
+                tags: vec!["tag".into()],
+                recurrence: Recurrence::Weekly,
+            },
+        )
+        .unwrap();
+        let step = ws.create_subtarea(open, "Step").unwrap();
+        ws.toggle_subtarea(open, step).unwrap();
+        let done = ws.create_tarea(list, "Done").unwrap();
+        ws.toggle_tarea_on(done, "2026-12-01").unwrap();
+
+        ws.move_tarea_to_proyecto_on(open, board, day).unwrap();
+        ws.move_tarea_to_proyecto_on(done, board, day).unwrap();
+        assert!(ws.tareas_of(list).is_empty());
+        let moved = ws.tarea(open).unwrap();
+        assert_eq!(moved.column_id(), Some(cols[0]));
+        assert_eq!(moved.priority(), Priority::High);
+        assert_eq!(moved.due_date(), Some(day));
+        assert_eq!(moved.notes(), "Notes");
+        assert_eq!(moved.tags(), ["tag"]);
+        assert_eq!(moved.recurrence(), Recurrence::Weekly);
+        assert_eq!(moved.subtask_progress(), Some((1, 1)));
+        let moved = ws.tarea(done).unwrap();
+        assert_eq!(moved.column_id(), Some(cols[2]));
+        assert_eq!(moved.completed_on(), Some("2026-12-01"));
+
+        ws.move_tarea_to_proyecto_on(done, list, day).unwrap();
+        let back = ws.tarea(done).unwrap();
+        assert!(back.done());
+        assert_eq!(back.column_id(), None);
+        assert_eq!(back.completed_on(), Some("2026-12-01"));
+        assert_eq!(
+            ws.move_tarea_to_proyecto_on(done, ProyectoId::new(99), day),
+            Err(MoveTareaError::NotFound)
+        );
+    }
+
+    #[test]
+    fn a_duplicate_starts_open_right_below_the_original() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Casa").unwrap();
+        let first = ws.create_tarea(p, "First").unwrap();
+        ws.create_tarea(p, "Second").unwrap();
+        let step = ws.create_subtarea(first, "Step").unwrap();
+        ws.toggle_subtarea(first, step).unwrap();
+        ws.toggle_tarea(first).unwrap();
+
+        let copy = ws.duplicate_tarea(first).unwrap();
+        assert_eq!(
+            titles(ws.tareas_of_board(p, TaskBoard::Checklist)),
+            ["First", "First", "Second"]
+        );
+        let copy = ws.tarea(copy).unwrap();
+        assert!(!copy.done());
+        assert_eq!(copy.completed_on(), None);
+        assert_eq!(copy.subtask_progress(), Some((0, 1)));
+        assert_ne!(copy.subtareas()[0].id(), step);
+
+        // A finished card is copied to the first open column.
+        let cols: Vec<_> = ws.kanban_columns_of(p).iter().map(|c| c.id()).collect();
+        let card = ws.create_kanban_tarea_in_column(p, "Card", cols[2]).unwrap();
+        let copy = ws.duplicate_tarea(card).unwrap();
+        assert_eq!(ws.tarea(copy).unwrap().column_id(), Some(cols[0]));
+    }
+
+    #[test]
+    fn custom_intervals_repeat_from_the_due_date() {
+        use crate::tarea::{Recurrence, RecurrenceUnit};
+        let every = Recurrence::every;
+        assert_eq!(every(1, RecurrenceUnit::Weeks), Recurrence::Weekly);
+        for recurrence in [
+            every(3, RecurrenceUnit::Days),
+            every(2, RecurrenceUnit::Weeks),
+            every(6, RecurrenceUnit::Months),
+            Recurrence::Weekdays,
+        ] {
+            assert_eq!(Recurrence::parse(&recurrence.key()), recurrence);
+        }
+        for broken in ["every:0:weeks", "every:2:years", "every:x:days", "every:2"] {
+            assert_eq!(Recurrence::parse(broken), Recurrence::None);
+        }
+        assert_eq!(
+            every(2, RecurrenceUnit::Weeks)
+                .next_due_date(Some("2026-12-01"), "2026-12-29")
+                .as_deref(),
+            Some("2027-01-12")
+        );
+        assert_eq!(
+            every(3, RecurrenceUnit::Months)
+                .next_due_date_on_day(Some("2027-02-28"), "2027-02-28", Some(31))
+                .as_deref(),
+            Some("2027-05-31")
+        );
+        assert_eq!(
+            Recurrence::Monthly.occurrences("2027-01-31", "2027-02-01", "2027-04-30"),
+            ["2027-02-28", "2027-03-31", "2027-04-30"]
+        );
+        assert_eq!(
+            Recurrence::Weekdays.occurrences("2026-12-31", "2026-12-01", "2027-01-05"),
+            ["2026-12-31", "2027-01-01", "2027-01-04", "2027-01-05"]
+        );
+    }
+
+    #[test]
+    fn one_occurrence_or_the_whole_series_can_change() {
+        use crate::cita::CitaSchedule;
+        use crate::tarea::Recurrence;
+        let mut ws = Workspace::new();
+        let entorno_id = ws.create_entorno("Trabajo").unwrap();
+        let details = |date: &str, title: &str| CitaDetails {
+            entorno_id,
+            proyecto_id: None,
+            title: title.into(),
+            date: date.into(),
+            start_time: "09:00".into(),
+            end_time: "09:30".into(),
+            location: String::new(),
+            notes: String::new(),
+            color: AccentColor::Default,
+            schedule: CitaSchedule {
+                recurrence: Recurrence::Weekly,
+                until: None,
+                reminder: Some(10),
+            },
+        };
+        let id = ws.add_cita(details("2026-12-07", "Standup")).unwrap();
+        let month = CalendarMonth::new(2026, 12).unwrap();
+        let dates = |ws: &Workspace, title: &str| -> Vec<String> {
+            ws.calendar_citas_for_month(month, |cita| cita.title() == title)
+                .into_keys()
+                .collect()
+        };
+        assert_eq!(
+            dates(&ws, "Standup"),
+            ["2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28"]
+        );
+
+        let single = ws
+            .detach_cita_occurrence(id, "2026-12-14", details("2026-12-15", "Moved"))
+            .unwrap();
+        ws.exclude_cita_occurrence(id, "2026-12-28").unwrap();
+        assert!(!ws.cita(single).unwrap().is_recurring());
+        assert_eq!(ws.cita(single).unwrap().reminder(), Some(10));
+        assert_eq!(dates(&ws, "Moved"), ["2026-12-15"]);
+        assert_eq!(dates(&ws, "Standup"), ["2026-12-07", "2026-12-21"]);
+
+        // Moving one date of the series moves them all, skipped ones included.
+        ws.update_cita_series(id, "2026-12-21", details("2026-12-22", "Standup"))
+            .unwrap();
+        assert_eq!(dates(&ws, "Standup"), ["2026-12-08", "2026-12-22"]);
+
+        // The agenda lists the coming week, or the next date after it.
+        let agenda = |ws: &Workspace, today: &str| -> Vec<String> {
+            ws.agenda_citas(today)
+                .into_iter()
+                .filter(|item| item.cita.id() == id)
+                .map(|item| item.date)
+                .collect()
+        };
+        assert_eq!(agenda(&ws, "2026-12-15"), ["2026-12-22"]);
+        assert_eq!(agenda(&ws, "2026-12-23"), ["2027-01-05"]);
+
+        let mut wrong = details("2026-12-22", "Standup");
+        wrong.schedule.until = Some("2026-01-01".into());
+        assert_eq!(
+            ws.update_cita_series(id, "2026-12-22", wrong),
+            Err(CitaError::InvalidUntil)
+        );
+
+        // A series without dates left is gone.
+        let mut short = details("2026-12-07", "Short");
+        short.schedule.until = Some("2026-12-14".into());
+        let short = ws.add_cita(short).unwrap();
+        ws.exclude_cita_occurrence(short, "2026-12-07").unwrap();
+        assert!(ws.cita(short).is_some());
+        ws.exclude_cita_occurrence(short, "2026-12-14").unwrap();
+        assert!(ws.cita(short).is_none());
+    }
+
+    #[test]
+    fn a_column_limit_only_warns() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Board").unwrap();
+        let todo = ws.kanban_columns_of(p)[0].id();
+        ws.set_kanban_column_limit(todo, Some(1)).unwrap();
+        for title in ["One", "Two"] {
+            ws.create_kanban_tarea_in_column(p, title, todo).unwrap();
+        }
+        let column = ws.kanban_column(todo).unwrap();
+        assert!(!column.is_over_limit(1));
+        assert!(column.is_over_limit(2));
+        ws.set_kanban_column_limit(todo, Some(0)).unwrap();
+        assert_eq!(ws.kanban_column(todo).unwrap().limit(), None);
     }
 }

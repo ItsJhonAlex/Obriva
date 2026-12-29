@@ -5,18 +5,17 @@ use iced::widget::text_editor;
 use iced::window;
 use iced::{Element, Point, Subscription, Task};
 use taskflow_core::{
-    AccentColor, CitaDetails, CitaId, EntornoId, KanbanColumnId, Priority, ProyectoId, Recurrence,
-    TareaDetails, TareaId, TaskFilter, Workspace, today_iso,
+    AccentColor, CitaDetails, CitaId, CitaSchedule, EntornoId, KanbanColumnId, Priority,
+    ProyectoId, Recurrence, TareaDetails, TareaId, TaskFilter, Workspace, today_iso,
 };
 use taskflow_store::{UiPrefs, default_db_path, load, save};
 use taskflow_ui::agenda::AgendaState;
 use taskflow_ui::calendar::CalendarState;
 use taskflow_ui::kanban_drag::KanbanDrag;
 use taskflow_ui::layout::Viewport;
-use taskflow_ui::menu::{
-    ContextMenu, entorno_item_menu_origin, kanban_item_menu_origin, proyecto_item_menu_origin,
-    task_item_menu_origin,
-};
+use taskflow_ui::menu::{ContextMenu, entorno_item_menu_origin, proyecto_item_menu_origin};
+use taskflow_ui::palette::{Palette, PaletteMode};
+use taskflow_ui::picker::Picker;
 use taskflow_ui::shortcuts::Shortcut;
 use taskflow_ui::sidebar::Sidebar;
 
@@ -27,7 +26,23 @@ use crate::message::Message;
 use crate::motion::Motion;
 use crate::persist::{PersistSnapshot, should_write, sidebar_position_from_key, snapshot};
 use crate::theme;
+use crate::update::KanbanScroll;
 use crate::view;
+
+/// How often due reminders are looked for.
+const REMINDER_INTERVAL: std::time::Duration = std::time::Duration::from_secs(20);
+
+pub const PALETTE_INPUT_ID: &str = "palette-input";
+pub const PALETTE_LIST_ID: &str = "palette-list";
+pub const CAPTURE_TITLE_ID: &str = "capture-title";
+pub const TASK_LIST_ID: &str = "task-list";
+pub const AGENDA_LIST_ID: &str = "agenda-list";
+pub const KANBAN_BOARD_ID: &str = "kanban-board";
+
+/// Scroll area of the column at `index`.
+pub fn kanban_column_scroll_id(index: usize) -> String {
+    format!("kanban-column-{index}")
+}
 
 pub const ENTORNO_NAME_ID: &str = "entorno-name";
 pub const ENTORNO_RENAME_ID: &str = "entorno-rename";
@@ -122,6 +137,9 @@ pub struct CitaEditor {
     pub location: String,
     pub notes: text_editor::Content,
     pub color: AccentColor,
+    pub recurrence: Recurrence,
+    pub until: String,
+    pub reminder: Option<u16>,
     pub error: Option<String>,
     /// `details()` when the editor opened.
     initial: CitaDetails,
@@ -140,6 +158,9 @@ impl CitaEditor {
             location: details.location.clone(),
             notes: text_editor::Content::with_text(&details.notes),
             color: details.color,
+            recurrence: details.schedule.recurrence,
+            until: details.schedule.until.clone().unwrap_or_default(),
+            reminder: details.schedule.reminder,
             error: None,
             initial: details,
         };
@@ -160,11 +181,47 @@ impl CitaEditor {
             location: self.location.clone(),
             notes: self.notes.text().trim_end().to_owned(),
             color: self.color,
+            schedule: CitaSchedule {
+                recurrence: self.recurrence,
+                until: (self.recurrence.is_recurring() && !self.until.trim().is_empty())
+                    .then(|| self.until.trim().to_owned()),
+                reminder: self.reminder,
+            },
         }
     }
 
     pub fn has_changes(&self) -> bool {
         self.details() != self.initial
+    }
+
+    /// Date of the repetition that was opened.
+    pub fn occurrence(&self) -> &str {
+        &self.initial.date
+    }
+
+    /// Whether saving has to ask which dates change. A new way of repeating
+    /// only makes sense for the whole series.
+    pub fn edits_one_of_a_series(&self) -> bool {
+        let before = &self.initial.schedule;
+        let after = self.details().schedule;
+        self.editing_id.is_some()
+            && before.recurrence.is_recurring()
+            && before.recurrence == after.recurrence
+            && before.until == after.until
+    }
+}
+
+/// Quick capture of a task from any view.
+pub struct Capture {
+    pub title: String,
+    pub proyecto: Option<ProyectoId>,
+    pub due_date: String,
+    pub error: Option<String>,
+}
+
+impl Capture {
+    pub fn has_changes(&self) -> bool {
+        !self.title.trim().is_empty()
     }
 }
 
@@ -202,6 +259,9 @@ pub(crate) enum Dialog {
     DeleteEntorno,
     DeleteProyecto,
     DeleteCita,
+    SaveCita,
+    Palette,
+    Capture,
     EditEntorno,
     EditProyecto,
     Tarea,
@@ -278,7 +338,25 @@ pub struct TaskflowApp {
     pub(crate) confirming_discard: Option<Message>,
     pub(crate) confirming_delete_entorno: Option<EntornoId>,
     pub(crate) confirming_delete_proyecto: Option<ProyectoId>,
-    pub(crate) confirming_delete_cita: Option<CitaId>,
+    /// Appointment and the date it was opened on.
+    pub(crate) confirming_delete_cita: Option<(CitaId, String)>,
+    /// Asking whether the changes are for one date or the whole series.
+    pub(crate) confirming_save_cita: bool,
+    pub(crate) palette: Option<Palette>,
+    pub(crate) capture: Option<Capture>,
+    pub(crate) picker: Option<Picker>,
+    /// Task highlighted with the keyboard.
+    pub(crate) nav_tarea: Option<TareaId>,
+    /// Project whose archived tasks replace its board.
+    pub(crate) showing_archived: Option<ProyectoId>,
+    pub(crate) kanban_scroll: KanbanScroll,
+    /// The icon is next to the clock, so the window can be hidden.
+    pub(crate) tray_ready: bool,
+    pub(crate) tray_hint_shown: bool,
+    /// Day of the last reminder of due tasks.
+    pub(crate) task_reminder_date: Option<String>,
+    /// Minute up to which appointment reminders were delivered.
+    pub(crate) last_reminder_check: Option<i64>,
     pub(crate) kanban_drag: KanbanDrag,
     pub(crate) motion: Motion,
     last_persisted: PersistSnapshot,
@@ -321,6 +399,7 @@ impl TaskflowApp {
         app.base_look = base_look;
         app.apply_startup_settings();
         app.widget_theme = crate::look::iced_theme(&look);
+        set_tray_labels();
         app.look = look;
         app.look_path = look_path;
         app.look_stamp = stamp;
@@ -362,7 +441,10 @@ impl TaskflowApp {
             prefs.sidebar_expanded,
             prefs.sidebar_size,
         );
-        let last_persisted = snapshot(&workspace, selected_entorno, selected_proyecto, &sidebar);
+        let mut last_persisted =
+            snapshot(&workspace, selected_entorno, selected_proyecto, &sidebar);
+        last_persisted.prefs.task_reminder_date = prefs.task_reminder_date.clone();
+        last_persisted.prefs.tray_hint_shown = prefs.tray_hint_shown;
 
         Self {
             sidebar,
@@ -433,6 +515,17 @@ impl TaskflowApp {
             confirming_delete_entorno: None,
             confirming_delete_proyecto: None,
             confirming_delete_cita: None,
+            confirming_save_cita: false,
+            palette: None,
+            capture: None,
+            picker: None,
+            nav_tarea: None,
+            showing_archived: None,
+            kanban_scroll: KanbanScroll::default(),
+            tray_ready: false,
+            tray_hint_shown: prefs.tray_hint_shown,
+            task_reminder_date: prefs.task_reminder_date,
+            last_reminder_check: None,
             kanban_drag: KanbanDrag::default(),
             motion: Motion::default(),
             last_persisted,
@@ -449,12 +542,15 @@ impl TaskflowApp {
     }
 
     fn persist_snapshot(&self) -> PersistSnapshot {
-        snapshot(
+        let mut current = snapshot(
             &self.workspace,
             self.selected_entorno,
             self.selected_proyecto,
             &self.sidebar,
-        )
+        );
+        current.prefs.task_reminder_date = self.task_reminder_date.clone();
+        current.prefs.tray_hint_shown = self.tray_hint_shown;
+        current
     }
 
     fn persist(&mut self) {
@@ -507,6 +603,7 @@ impl TaskflowApp {
     pub(crate) fn apply_look(&mut self, look: Look) -> Task<Message> {
         theme::install(look.clone());
         self.widget_theme = crate::look::iced_theme(&look);
+        set_tray_labels();
         self.look = look;
         apply_material(&self.look)
     }
@@ -572,6 +669,12 @@ impl TaskflowApp {
             Some(Dialog::DeleteProyecto)
         } else if self.confirming_delete_cita.is_some() {
             Some(Dialog::DeleteCita)
+        } else if self.confirming_save_cita {
+            Some(Dialog::SaveCita)
+        } else if self.palette.is_some() {
+            Some(Dialog::Palette)
+        } else if self.capture.is_some() {
+            Some(Dialog::Capture)
         } else if self.editing_entorno.is_some() {
             Some(Dialog::EditEntorno)
         } else if self.editing_proyecto.is_some() {
@@ -599,9 +702,12 @@ impl TaskflowApp {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        // Neither can change the workspace, and both arrive many times per
-        // second: skip the snapshots below.
-        if matches!(message, Message::CursorMoved { .. } | Message::Frame(_)) {
+        // None of these can change the workspace, and they arrive many times
+        // per second: skip the snapshots below.
+        if matches!(
+            message,
+            Message::CursorMoved { .. } | Message::Frame(_) | Message::KanbanViewport(_, _)
+        ) {
             return self.handle_message(message);
         }
         let dialog_before = self.open_dialog();
@@ -624,7 +730,8 @@ impl TaskflowApp {
             message,
             Message::Undo | Message::Redo | Message::HistoryFocusChecked { .. }
         );
-        let skip_history = matches!(
+        // Messages that change nothing that is saved.
+        let changes_nothing = matches!(
             message,
             Message::LookTick
                 | Message::LookChecked(_)
@@ -639,23 +746,11 @@ impl TaskflowApp {
                 | Message::DailyBackupFinished(_)
                 | Message::DataFolderOpened(_)
         );
-        let before = (!history_navigation && !skip_history).then(|| self.workspace.clone());
-        let skip_persist = matches!(
-            message,
-            Message::LookTick
-                | Message::LookChecked(_)
-                | Message::WindowResized { .. }
-                | Message::HoverKanbanColumn(_)
-                | Message::HoverKanbanSlot { .. }
-                | Message::LeaveKanbanColumn(_)
-                | Message::WindowReady
-                | Message::BackupsListed(_)
-                | Message::SettingsSaved(_)
-                | Message::BackupCreated(_)
-                | Message::DailyBackupFinished(_)
-                | Message::DataFolderOpened(_)
-        );
+        let before = (!history_navigation && !changes_nothing).then(|| self.workspace.clone());
         let task = self.handle_message(message);
+        if self.task_editor.is_none() && self.cita_editor.is_none() && self.capture.is_none() {
+            self.picker = None;
+        }
         if let Some(before) = before
             && self.workspace != before
         {
@@ -664,7 +759,7 @@ impl TaskflowApp {
             }
             self.history.record(before);
         }
-        if skip_persist {
+        if changes_nothing {
             return task;
         }
         let current = self.persist_snapshot();
@@ -677,9 +772,128 @@ impl TaskflowApp {
         task
     }
 
+    fn viewport(&self) -> Viewport {
+        let (width, height) = self.sidebar.content_size();
+        Viewport::of_panel(width, height, theme::text_scale())
+    }
+
+    pub(crate) fn agenda_panel(&self) -> view::agenda::AgendaPanel<'_> {
+        view::agenda::AgendaPanel {
+            workspace: &self.workspace,
+            motion: &self.motion,
+            viewport: self.viewport(),
+            state: &self.agenda,
+            filter: &self.task_filter,
+            search_input_id: SEARCH_INPUT_ID,
+            quick_input_id: AGENDA_QUICK_ADD_ID,
+            today: &self.today,
+            active_project: self.selected_proyecto,
+            highlighted: self.nav_tarea,
+        }
+    }
+
+    pub(crate) fn task_panel(&self) -> view::layout::TaskPanel<'_> {
+        let viewport = self.viewport();
+        view::layout::TaskPanel {
+            tareas: self.workspace.tareas(),
+            kanban_columns: self.workspace.kanban_columns(),
+            selected_proyecto: self.selected_proyecto,
+            board: self.selected_board(),
+            showing_archived: self.archived_list_open(),
+            highlighted: self.nav_tarea,
+            draft_title: &self.tarea_title_draft,
+            error: self.tarea_error.as_deref(),
+            creating: self.creating_tarea,
+            creating_column: self.creating_kanban_column,
+            adding_column: self.adding_kanban_column,
+            new_column_name: &self.new_column_name_draft,
+            new_column_is_done: self.new_column_is_done,
+            column_error: self.kanban_column_error.as_deref(),
+            new_column_input_id: NEW_KANBAN_COLUMN_ID,
+            editing_column: self.editing_kanban_column,
+            column_rename_draft: &self.kanban_column_rename_draft,
+            column_rename_error: self.kanban_column_rename_error.as_deref(),
+            column_rename_input_id: KANBAN_COLUMN_RENAME_ID,
+            title_input_id: TAREA_TITLE_ID,
+            editing: self.editing_tarea,
+            edit_draft: &self.tarea_rename_draft,
+            edit_error: self.tarea_rename_error.as_deref(),
+            rename_input_id: TAREA_RENAME_ID,
+            dragging: self.kanban_drag.dragged(),
+            hover_column: self.kanban_drag.hovered(),
+            hover_index: self.kanban_drag.insert_index(),
+            cursor: self.cursor,
+            motion: &self.motion,
+            viewport,
+            filter: &self.task_filter,
+            search_input_id: SEARCH_INPUT_ID,
+            today: &self.today,
+            task_editor: self.task_editor.as_ref(),
+            editor_title_input_id: TASK_EDITOR_TITLE_ID,
+            editor_tag_input_id: TASK_EDITOR_TAG_ID,
+            cita_editor: self.cita_editor.as_ref(),
+            cita_title_input_id: CITA_EDITOR_TITLE_ID,
+            cita_date_input_id: CITA_EDITOR_DATE_ID,
+            cita_start_input_id: CITA_EDITOR_START_ID,
+            cita_end_input_id: CITA_EDITOR_END_ID,
+            cita_location_input_id: CITA_EDITOR_LOCATION_ID,
+            capture: self.capture.as_ref(),
+            picker: self.picker,
+            confirm_discard: self.confirming_discard.is_some(),
+            confirm_save_cita: self.confirming_save_cita,
+            confirm_delete_cita: self
+                .confirming_delete_cita
+                .as_ref()
+                .and_then(|(id, date)| self.workspace.cita(*id).map(|cita| (cita, date.as_str()))),
+            settings_open: self.settings_open,
+            settings: view::settings::SettingsPanel {
+                settings: &self.settings,
+                viewport,
+                look_active: self.look_file_active,
+                stats: crate::settings::workspace_stats(&self.workspace),
+                unreadable_citas: self.unreadable_citas,
+                db_path: &self.db_path_label,
+                notice: self.settings_notice.as_ref(),
+                backups: &self.backups,
+                restore_confirm: self.backup_restore_confirm.as_deref(),
+                import_path: &self.import_path_draft,
+                can_undo: self.history.can_undo(),
+                can_redo: self.history.can_redo(),
+            },
+            calendar: view::calendar::CalendarPanel {
+                workspace: &self.workspace,
+                motion: &self.motion,
+                viewport,
+                state: &self.calendar,
+                filter: &self.task_filter,
+                search_input_id: SEARCH_INPUT_ID,
+                quick_input_id: CALENDAR_QUICK_ADD_ID,
+                today: &self.today,
+                active_project: self.selected_proyecto,
+            },
+            agenda: self.agenda_panel(),
+        }
+    }
+
+    fn palette_panel(&self) -> Option<view::palette::PalettePanel<'_>> {
+        let palette = self.palette.as_ref()?;
+        let s = theme::strings();
+        let placeholder = match palette.mode() {
+            PaletteMode::Search => s.palette_placeholder().to_owned(),
+            PaletteMode::MoveTarea(id) => {
+                s.move_task_placeholder(self.workspace.tarea(id).map_or("", |tarea| tarea.title()))
+            }
+        };
+        let rows = self.palette_rows();
+        Some(view::palette::PalettePanel {
+            placeholder,
+            query: palette.query(),
+            selected: palette.selected(rows.len()),
+            rows,
+        })
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
-        let (content_width, content_height) = self.sidebar.content_size();
-        let viewport = Viewport::of_panel(content_width, content_height, theme::text_scale());
         view::layout::main_layout(
             &self.sidebar,
             self.menu.as_ref(),
@@ -728,90 +942,9 @@ impl TaskflowApp {
                         .map(|proyecto| (proyecto.name(), self.workspace.tareas_of(id).len()))
                 }),
             },
-            view::layout::TaskPanel {
-                tareas: self.workspace.tareas(),
-                kanban_columns: self.workspace.kanban_columns(),
-                selected_proyecto: self.selected_proyecto,
-                board: self.selected_board(),
-                draft_title: &self.tarea_title_draft,
-                error: self.tarea_error.as_deref(),
-                creating: self.creating_tarea,
-                creating_column: self.creating_kanban_column,
-                adding_column: self.adding_kanban_column,
-                new_column_name: &self.new_column_name_draft,
-                new_column_is_done: self.new_column_is_done,
-                column_error: self.kanban_column_error.as_deref(),
-                new_column_input_id: NEW_KANBAN_COLUMN_ID,
-                editing_column: self.editing_kanban_column,
-                column_rename_draft: &self.kanban_column_rename_draft,
-                column_rename_error: self.kanban_column_rename_error.as_deref(),
-                column_rename_input_id: KANBAN_COLUMN_RENAME_ID,
-                title_input_id: TAREA_TITLE_ID,
-                editing: self.editing_tarea,
-                edit_draft: &self.tarea_rename_draft,
-                edit_error: self.tarea_rename_error.as_deref(),
-                rename_input_id: TAREA_RENAME_ID,
-                dragging: self.kanban_drag.dragged(),
-                hover_column: self.kanban_drag.hovered(),
-                hover_index: self.kanban_drag.insert_index(),
-                cursor: self.cursor,
-                motion: &self.motion,
-                viewport,
-                filter: &self.task_filter,
-                search_input_id: SEARCH_INPUT_ID,
-                today: &self.today,
-                task_editor: self.task_editor.as_ref(),
-                editor_title_input_id: TASK_EDITOR_TITLE_ID,
-                editor_tag_input_id: TASK_EDITOR_TAG_ID,
-                cita_editor: self.cita_editor.as_ref(),
-                cita_title_input_id: CITA_EDITOR_TITLE_ID,
-                cita_date_input_id: CITA_EDITOR_DATE_ID,
-                cita_start_input_id: CITA_EDITOR_START_ID,
-                cita_end_input_id: CITA_EDITOR_END_ID,
-                cita_location_input_id: CITA_EDITOR_LOCATION_ID,
-                confirm_discard: self.confirming_discard.is_some(),
-                confirm_delete_cita: self
-                    .confirming_delete_cita
-                    .and_then(|id| self.workspace.cita(id).map(taskflow_core::Cita::title)),
-                settings_open: self.settings_open,
-                settings: view::settings::SettingsPanel {
-                    settings: &self.settings,
-                    viewport,
-                    look_active: self.look_file_active,
-                    stats: crate::settings::workspace_stats(&self.workspace),
-                    unreadable_citas: self.unreadable_citas,
-                    db_path: &self.db_path_label,
-                    notice: self.settings_notice.as_ref(),
-                    backups: &self.backups,
-                    restore_confirm: self.backup_restore_confirm.as_deref(),
-                    import_path: &self.import_path_draft,
-                    can_undo: self.history.can_undo(),
-                    can_redo: self.history.can_redo(),
-                },
-                calendar: view::calendar::CalendarPanel {
-                    workspace: &self.workspace,
-                    motion: &self.motion,
-                    viewport,
-                    state: &self.calendar,
-                    filter: &self.task_filter,
-                    search_input_id: SEARCH_INPUT_ID,
-                    quick_input_id: CALENDAR_QUICK_ADD_ID,
-                    today: &self.today,
-                    active_project: self.selected_proyecto,
-                },
-                agenda: view::agenda::AgendaPanel {
-                    workspace: &self.workspace,
-                    motion: &self.motion,
-                    viewport,
-                    state: &self.agenda,
-                    filter: &self.task_filter,
-                    search_input_id: SEARCH_INPUT_ID,
-                    quick_input_id: AGENDA_QUICK_ADD_ID,
-                    today: &self.today,
-                    active_project: self.selected_proyecto,
-                },
-            },
+            self.task_panel(),
             view::layout::OverlayMenus {
+                palette: self.palette_panel(),
                 entorno_item: self.entorno_item_menu.map(|menu| {
                     entorno_item_menu_origin(
                         menu.x,
@@ -833,45 +966,8 @@ impl TaskflowApp {
                         self.sidebar.window_height,
                     )
                 }),
-                tarea_item: self.tarea_item_menu.map(|menu| {
-                    let kanban = self
-                        .workspace
-                        .tarea(menu.id)
-                        .is_some_and(|tarea| tarea.board() == taskflow_core::TaskBoard::Kanban);
-                    if kanban {
-                        kanban_item_menu_origin(
-                            menu.x,
-                            menu.y,
-                            self.sidebar.window_width,
-                            self.sidebar.window_height,
-                        )
-                    } else {
-                        task_item_menu_origin(
-                            menu.x,
-                            menu.y,
-                            self.sidebar.window_width,
-                            self.sidebar.window_height,
-                        )
-                    }
-                }),
-                tarea_order_bounds: self
-                    .tarea_item_menu
-                    .and_then(|menu| self.workspace.tarea_order_bounds(menu.id))
-                    .unwrap_or((false, false)),
-                tarea_kanban_column: self.tarea_item_menu.and_then(|menu| {
-                    self.workspace
-                        .tarea(menu.id)
-                        .and_then(|tarea| tarea.column_id())
-                }),
-                kanban_column_menu: self.kanban_column_menu.map(|menu| {
-                    let (x, y) = kanban_item_menu_origin(
-                        menu.x,
-                        menu.y,
-                        self.sidebar.window_width,
-                        self.sidebar.window_height,
-                    );
-                    (menu.id, x, y)
-                }),
+                tarea_item: self.tarea_item_menu,
+                kanban_column_menu: self.kanban_column_menu,
             },
             self.persist_error
                 .as_deref()
@@ -890,9 +986,14 @@ impl TaskflowApp {
         let opened = window::open_events().map(|_| Message::WindowReady);
 
         // Frames are only requested while something moves, so an idle window
-        // does not redraw.
-        let frames = if self.motion.is_active() {
+        // does not redraw. A dragged card may have to scroll the board.
+        let frames = if self.motion.is_active() || self.kanban_drag.dragged().is_some() {
             window::frames().map(Message::Frame)
+        } else {
+            Subscription::none()
+        };
+        let reminders = if self.tray_ready {
+            iced::time::every(REMINDER_INTERVAL).map(|_| Message::ReminderTick)
         } else {
             Subscription::none()
         };
@@ -903,8 +1004,17 @@ impl TaskflowApp {
             look,
             opened,
             frames,
+            reminders,
+            window::close_requests().map(Message::CloseRequested),
+            Subscription::run(crate::tray::events).map(Message::Tray),
         ])
     }
+}
+
+/// The menu of the icon next to the clock follows the language.
+fn set_tray_labels() {
+    let s = theme::strings();
+    crate::tray::set_labels(s.tray_open(), s.quit_app());
 }
 
 pub(crate) fn apply_material(look: &Look) -> Task<Message> {
@@ -927,7 +1037,8 @@ pub(crate) fn apply_material(look: &Look) -> Task<Message> {
     })
 }
 
-fn on_runtime_event(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+fn on_runtime_event(event: Event, status: event::Status, _window: window::Id) -> Option<Message> {
+    let captured = status == event::Status::Captured;
     match event {
         Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::CursorMoved {
             x: position.x,
@@ -942,17 +1053,27 @@ fn on_runtime_event(event: Event, _status: event::Status, _window: window::Id) -
             modifiers,
             repeat,
             ..
-        }) => match crate::shortcuts::from_key_press(&key, physical_key, modifiers, repeat)? {
-            Shortcut::ToggleSidebar => Some(Message::ToggleSidebar),
-            Shortcut::SetSidebarPosition(position) => Some(Message::SetSidebarPosition(position)),
-            Shortcut::CloseMenu => Some(Message::CloseOverlays),
-            Shortcut::FocusSearch => Some(Message::FocusSearch),
-            Shortcut::OpenAgenda => Some(Message::OpenAgenda),
-            Shortcut::OpenSettings => Some(Message::OpenSettings),
-            Shortcut::OpenCalendar => Some(Message::OpenCalendar),
-            Shortcut::Undo => Some(Message::UndoShortcut),
-            Shortcut::Redo => Some(Message::RedoShortcut),
-        },
+        }) => {
+            match crate::shortcuts::from_key_press(&key, physical_key, modifiers, repeat, captured)?
+            {
+                Shortcut::OpenPalette => Some(Message::OpenPalette),
+                Shortcut::OpenCapture => Some(Message::OpenCapture),
+                Shortcut::Navigate(direction) => Some(Message::Navigate(direction)),
+                Shortcut::ActivateItem => Some(Message::ActivateItem),
+                Shortcut::ToggleItem => Some(Message::ToggleItem),
+                Shortcut::ToggleSidebar => Some(Message::ToggleSidebar),
+                Shortcut::SetSidebarPosition(position) => {
+                    Some(Message::SetSidebarPosition(position))
+                }
+                Shortcut::CloseMenu => Some(Message::CloseOverlays),
+                Shortcut::FocusSearch => Some(Message::FocusSearch),
+                Shortcut::OpenAgenda => Some(Message::OpenAgenda),
+                Shortcut::OpenSettings => Some(Message::OpenSettings),
+                Shortcut::OpenCalendar => Some(Message::OpenCalendar),
+                Shortcut::Undo => Some(Message::UndoShortcut),
+                Shortcut::Redo => Some(Message::RedoShortcut),
+            }
+        }
         _ => None,
     }
 }
@@ -1246,6 +1367,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    const CITA_DATE: &str = "2026-12-28";
+
     fn app_with_cita() -> (TaskflowApp, taskflow_core::CitaId) {
         let mut app = test_app();
         let entorno = app.workspace.create_entorno("Personal").unwrap();
@@ -1255,12 +1378,13 @@ mod tests {
                 entorno_id: entorno,
                 proyecto_id: None,
                 title: "Standup".to_owned(),
-                date: "2026-12-28".to_owned(),
+                date: CITA_DATE.to_owned(),
                 start_time: "09:00".to_owned(),
                 end_time: "09:30".to_owned(),
                 location: String::new(),
                 notes: String::new(),
                 color: AccentColor::Default,
+                schedule: taskflow_core::CitaSchedule::default(),
             })
             .unwrap();
         (app, id)
@@ -1269,31 +1393,31 @@ mod tests {
     #[test]
     fn deleting_a_cita_asks_for_confirmation_first() {
         let (mut app, id) = app_with_cita();
-        let _ = app.update(Message::DeleteCitaDirect(id));
+        let _ = app.update(Message::DeleteCitaDirect(id, CITA_DATE.to_owned()));
         assert!(
             app.workspace.cita(id).is_some(),
             "a cita must stay until the delete is confirmed"
         );
-        assert_eq!(app.confirming_delete_cita, Some(id));
+        assert_eq!(app.confirming_delete_cita, Some((id, CITA_DATE.to_owned())));
     }
 
     #[test]
     fn confirming_deletes_the_cita_and_cancel_keeps_it() {
         let (mut app, id) = app_with_cita();
-        let _ = app.update(Message::DeleteCitaDirect(id));
+        let _ = app.update(Message::DeleteCitaDirect(id, CITA_DATE.to_owned()));
         let _ = app.update(Message::CancelDeleteCita);
         assert!(app.workspace.cita(id).is_some());
         assert_eq!(app.confirming_delete_cita, None);
 
-        let _ = app.update(Message::DeleteCitaDirect(id));
+        let _ = app.update(Message::DeleteCitaDirect(id, CITA_DATE.to_owned()));
         let _ = app.update(Message::CloseOverlays);
         assert!(app.workspace.cita(id).is_some());
         assert_eq!(app.confirming_delete_cita, None);
 
-        let _ = app.update(Message::OpenEditCita(id));
+        let _ = app.update(Message::OpenEditCita(id, CITA_DATE.to_owned()));
         let _ = app.update(Message::DeleteCitaEditor);
         assert!(app.workspace.cita(id).is_some());
-        assert_eq!(app.confirming_delete_cita, Some(id));
+        assert_eq!(app.confirming_delete_cita, Some((id, CITA_DATE.to_owned())));
         let _ = app.update(Message::ConfirmDeleteCita);
         assert!(app.workspace.cita(id).is_none());
         assert_eq!(app.confirming_delete_cita, None);
@@ -1553,12 +1677,12 @@ mod tests {
         let (mut app, id) = app_with_cita();
         app.task_filter.query = "stand".to_owned();
 
-        let _ = app.update(Message::OpenEditCita(id));
+        let _ = app.update(Message::OpenEditCita(id, CITA_DATE.to_owned()));
         let _ = app.update(Message::CloseOverlays);
         assert!(app.cita_editor.is_none());
         assert_eq!(app.task_filter.query, "stand");
 
-        let _ = app.update(Message::OpenEditCita(id));
+        let _ = app.update(Message::OpenEditCita(id, CITA_DATE.to_owned()));
         let _ = app.update(Message::CitaEditorTitleChanged("Retro".to_owned()));
         let _ = app.update(Message::CloseOverlays);
         assert_eq!(app.open_dialog(), Some(Dialog::DiscardChanges));
@@ -1569,6 +1693,425 @@ mod tests {
 
         let _ = app.update(Message::CloseOverlays);
         assert!(app.task_filter.query.is_empty());
+    }
+
+    /// App with two projects in one space. The first one is selected, uses the
+    /// checklist and has the tasks "One", "Two" and "Three".
+    fn app_with_tasks() -> (TaskflowApp, [ProyectoId; 2], [TareaId; 3]) {
+        let mut app = test_app();
+        let entorno = app.workspace.create_entorno("Personal").unwrap();
+        let first = app.workspace.create_proyecto(entorno, "Obriva").unwrap();
+        let second = app.workspace.create_proyecto(entorno, "Garden").unwrap();
+        let tasks =
+            ["One", "Two", "Three"].map(|title| app.workspace.create_tarea(first, title).unwrap());
+        app.selected_entorno = Some(entorno);
+        app.selected_proyecto = Some(first);
+        (app, [first, second], tasks)
+    }
+
+    fn row_titles(app: &TaskflowApp) -> Vec<String> {
+        app.palette_rows()
+            .into_iter()
+            .map(|row| row.title)
+            .collect()
+    }
+
+    /// Drawing is a function of the state: building it must never panic.
+    fn draw(app: &TaskflowApp) {
+        let _ = app.view();
+    }
+
+    #[test]
+    fn palette_finds_tasks_of_any_project_and_opens_them() {
+        let (mut app, [_, garden], _) = app_with_tasks();
+        let roses = app.workspace.create_tarea(garden, "Water roses").unwrap();
+
+        let _ = app.update(Message::OpenPalette);
+        assert_eq!(app.open_dialog(), Some(Dialog::Palette));
+        assert!(!row_titles(&app).is_empty(), "commands show before typing");
+        draw(&app);
+
+        let _ = app.update(Message::PaletteQueryChanged("roses".to_owned()));
+        assert_eq!(row_titles(&app), vec!["Water roses"]);
+        draw(&app);
+        let _ = app.update(Message::PaletteRun(None));
+        assert!(app.palette.is_none());
+        assert_eq!(app.selected_proyecto, Some(garden));
+        assert_eq!(app.task_editor.as_ref().map(|e| e.id), Some(roses));
+        assert!(!app.history.can_undo(), "looking for a task is not an edit");
+
+        let _ = app.update(Message::CloseOverlays);
+        let _ = app.update(Message::OpenPalette);
+        let _ = app.update(Message::PaletteQueryChanged("zzz".to_owned()));
+        assert!(row_titles(&app).is_empty());
+        draw(&app);
+        let _ = app.update(Message::PaletteRun(None));
+        assert!(app.palette.is_some(), "there was nothing to run");
+        let _ = app.update(Message::OpenPalette);
+        assert!(app.palette.is_none(), "the shortcut also closes it");
+    }
+
+    #[test]
+    fn palette_arrows_choose_the_row_that_enter_runs() {
+        let (mut app, _, _) = app_with_tasks();
+        let _ = app.update(Message::OpenPalette);
+        let rows = app.palette_rows();
+        let calendar = rows
+            .iter()
+            .position(|row| matches!(row.message, Message::OpenCalendar))
+            .unwrap();
+        for _ in 0..calendar {
+            let _ = app.update(Message::Navigate(taskflow_ui::navigation::Direction::Down));
+        }
+        let _ = app.update(Message::PaletteRun(None));
+        assert!(app.calendar.is_open());
+        assert_eq!(app.nav_tarea, None);
+    }
+
+    #[test]
+    fn a_task_moves_to_another_project_from_the_palette() {
+        let (mut app, [_, garden], [one, ..]) = app_with_tasks();
+        app.workspace
+            .set_proyecto_board(garden, taskflow_core::TaskBoard::Kanban)
+            .unwrap();
+        let _ = app.update(Message::OpenTareaItemMenu(one));
+        draw(&app);
+        let _ = app.update(Message::OpenMoveTarea(one));
+        assert_eq!(row_titles(&app), vec!["Garden"], "not the current project");
+        draw(&app);
+        let _ = app.update(Message::PaletteRun(None));
+
+        let moved = app.workspace.tarea(one).unwrap();
+        assert_eq!(moved.proyecto_id(), garden);
+        let first_column = app.workspace.kanban_columns_of(garden)[0].id();
+        assert_eq!(moved.column_id(), Some(first_column));
+        let _ = app.update(Message::Undo);
+        assert_ne!(app.workspace.tarea(one).unwrap().proyecto_id(), garden);
+    }
+
+    #[test]
+    fn capture_creates_a_task_from_any_view() {
+        let (mut app, [obriva, garden], _) = app_with_tasks();
+        let _ = app.update(Message::OpenCalendar);
+        let _ = app.update(Message::SelectCalendarDate("2027-01-15".to_owned()));
+        let _ = app.update(Message::OpenCapture);
+        assert_eq!(app.open_dialog(), Some(Dialog::Capture));
+        draw(&app);
+        let capture = app.capture.as_ref().unwrap();
+        assert_eq!(capture.proyecto, Some(obriva));
+        assert_eq!(capture.due_date, "2027-01-15");
+
+        let before = app.workspace.tareas().len();
+        let _ = app.update(Message::SaveCapture);
+        assert!(app.capture.as_ref().unwrap().error.is_some(), "no title");
+        let _ = app.update(Message::CaptureTitleChanged("Buy soil".to_owned()));
+        let _ = app.update(Message::CaptureDateChanged("tomorrow".to_owned()));
+        let _ = app.update(Message::SaveCapture);
+        assert!(app.capture.as_ref().unwrap().error.is_some(), "bad date");
+        assert_eq!(app.workspace.tareas().len(), before);
+
+        let _ = app.update(Message::CaptureDateChanged("2027-01-20".to_owned()));
+        let _ = app.update(Message::CaptureProyectoChanged(garden));
+        let _ = app.update(Message::SaveCapture);
+        assert!(app.capture.is_none());
+        let created = app.workspace.tareas().last().unwrap();
+        assert_eq!(created.title(), "Buy soil");
+        assert_eq!(created.proyecto_id(), garden);
+        assert_eq!(created.due_date(), Some("2027-01-20"));
+    }
+
+    #[test]
+    fn capture_with_text_asks_before_closing() {
+        let (mut app, _, _) = app_with_tasks();
+        let _ = app.update(Message::OpenCapture);
+        let _ = app.update(Message::CloseOverlays);
+        assert!(app.capture.is_none());
+
+        let _ = app.update(Message::OpenCapture);
+        let _ = app.update(Message::CaptureTitleChanged("Idea".to_owned()));
+        let _ = app.update(Message::CloseOverlays);
+        assert_eq!(app.open_dialog(), Some(Dialog::DiscardChanges));
+        let _ = app.update(Message::CancelDiscardChanges);
+        assert_eq!(app.capture.as_ref().unwrap().title, "Idea");
+        let _ = app.update(Message::CloseOverlays);
+        let _ = app.update(Message::ConfirmDiscardChanges);
+        assert!(app.capture.is_none());
+    }
+
+    #[test]
+    fn arrows_highlight_a_task_that_enter_and_space_use() {
+        use taskflow_ui::navigation::Direction;
+        let (mut app, _, [one, two, _]) = app_with_tasks();
+        let _ = app.update(Message::ToggleItem);
+        assert!(!app.history.can_undo(), "nothing is highlighted yet");
+
+        let _ = app.update(Message::Navigate(Direction::Down));
+        assert_eq!(app.nav_tarea, Some(one));
+        let _ = app.update(Message::Navigate(Direction::Down));
+        assert_eq!(app.nav_tarea, Some(two));
+        draw(&app);
+        let _ = app.update(Message::ToggleItem);
+        assert!(app.workspace.tarea(two).unwrap().done());
+
+        let _ = app.update(Message::ActivateItem);
+        assert_eq!(app.task_editor.as_ref().map(|e| e.id), Some(two));
+        let _ = app.update(Message::Navigate(Direction::Up));
+        assert_eq!(app.nav_tarea, Some(two), "the dialog has the keyboard");
+
+        let _ = app.update(Message::CloseOverlays);
+        let _ = app.update(Message::CloseOverlays);
+        assert_eq!(app.nav_tarea, None);
+    }
+
+    #[test]
+    fn completing_in_the_agenda_keeps_the_highlight_on_the_list() {
+        use taskflow_ui::navigation::Direction;
+        let (mut app, _, [one, two, _]) = app_with_tasks();
+        let today = app.today.clone();
+        for id in [one, two] {
+            app.change_tarea(id, |details| details.due_date = Some(today.clone()));
+        }
+        let _ = app.update(Message::OpenAgenda);
+        let _ = app.update(Message::Navigate(Direction::Down));
+        assert_eq!(app.nav_tarea, Some(one));
+        let _ = app.update(Message::ToggleItem);
+        assert!(app.workspace.tarea(one).unwrap().done());
+        assert_eq!(app.nav_tarea, Some(two));
+        draw(&app);
+    }
+
+    #[test]
+    fn pickers_write_in_their_field() {
+        use taskflow_ui::picker::{DateField, TimeField};
+        let (mut app, _, [one, ..]) = app_with_tasks();
+        let _ = app.update(Message::OpenTaskEditor(one));
+        let _ = app.update(Message::ToggleDatePicker(DateField::TaskDue));
+        draw(&app);
+        let _ = app.update(Message::TurnPickerMonth(true));
+        let _ = app.update(Message::PickDate("2027-02-03".to_owned()));
+        assert_eq!(app.task_editor.as_ref().unwrap().due_date, "2027-02-03");
+        assert!(app.picker.is_none());
+
+        // Esc closes the calendar first and then the editor.
+        let _ = app.update(Message::ToggleDatePicker(DateField::TaskDue));
+        let _ = app.update(Message::CloseOverlays);
+        assert!(app.picker.is_none() && app.task_editor.is_some());
+        let _ = app.update(Message::ToggleDatePicker(DateField::TaskDue));
+        let _ = app.update(Message::SaveTaskEditor);
+        assert!(app.picker.is_none(), "it goes away with its editor");
+
+        let _ = app.update(Message::OpenNewCita(CITA_DATE.to_owned()));
+        let _ = app.update(Message::ToggleTimePicker(TimeField::CitaStart));
+        draw(&app);
+        let _ = app.update(Message::PickHour(14));
+        let _ = app.update(Message::PickMinute(30));
+        let editor = app.cita_editor.as_ref().unwrap();
+        assert_eq!(editor.start_time, "14:30");
+        assert_eq!(editor.end_time, "15:30", "the duration stays");
+        assert!(app.picker.is_none());
+    }
+
+    fn citas_on(app: &TaskflowApp, date: &str) -> Vec<String> {
+        app.workspace
+            .calendar_citas_for_date(date, |_| true)
+            .into_iter()
+            .map(|item| item.cita.title().to_owned())
+            .collect()
+    }
+
+    /// The appointment of `app_with_cita`, every week.
+    fn app_with_weekly_cita() -> (TaskflowApp, CitaId) {
+        let (mut app, id) = app_with_cita();
+        let _ = app.update(Message::OpenEditCita(id, CITA_DATE.to_owned()));
+        let _ = app.update(Message::CitaEditorRecurrenceChanged(Recurrence::Weekly));
+        draw(&app);
+        let _ = app.update(Message::SaveCitaEditor);
+        assert!(app.cita_editor.is_none(), "it was not a series before");
+        assert_eq!(citas_on(&app, "2027-01-04"), vec!["Standup"]);
+        (app, id)
+    }
+
+    #[test]
+    fn editing_a_repeating_cita_asks_which_dates_change() {
+        let (mut app, id) = app_with_weekly_cita();
+        let rename = |app: &mut TaskflowApp, title: &str| {
+            let _ = app.update(Message::OpenEditCita(id, "2027-01-04".to_owned()));
+            let _ = app.update(Message::CitaEditorTitleChanged(title.to_owned()));
+            let _ = app.update(Message::SaveCitaEditor);
+            assert_eq!(app.open_dialog(), Some(Dialog::SaveCita));
+            draw(app);
+        };
+
+        rename(&mut app, "Retro");
+        let _ = app.update(Message::CloseOverlays);
+        assert_eq!(app.open_dialog(), Some(Dialog::Cita));
+        let _ = app.update(Message::SaveCitaEditor);
+        let _ = app.update(Message::SaveCitaOccurrence);
+        assert_eq!(app.open_dialog(), None);
+        assert_eq!(citas_on(&app, CITA_DATE), vec!["Standup"]);
+        assert_eq!(citas_on(&app, "2027-01-04"), vec!["Retro"]);
+        assert_eq!(citas_on(&app, "2027-01-11"), vec!["Standup"]);
+
+        let _ = app.update(Message::Undo);
+        rename(&mut app, "Sync");
+        let _ = app.update(Message::SaveCitaSeries);
+        for date in [CITA_DATE, "2027-01-04", "2027-01-11"] {
+            assert_eq!(citas_on(&app, date), vec!["Sync"]);
+        }
+    }
+
+    #[test]
+    fn deleting_a_repeating_cita_asks_which_dates_go() {
+        let (mut app, id) = app_with_weekly_cita();
+        let _ = app.update(Message::DeleteCitaDirect(id, "2027-01-04".to_owned()));
+        assert_eq!(app.open_dialog(), Some(Dialog::DeleteCita));
+        draw(&app);
+        let _ = app.update(Message::ConfirmDeleteCitaOccurrence);
+        assert!(citas_on(&app, "2027-01-04").is_empty());
+        assert_eq!(citas_on(&app, "2027-01-11"), vec!["Standup"]);
+
+        let _ = app.update(Message::DeleteCitaDirect(id, "2027-01-11".to_owned()));
+        let _ = app.update(Message::ConfirmDeleteCita);
+        assert!(app.workspace.cita(id).is_none());
+    }
+
+    #[test]
+    fn archived_tasks_leave_the_board_and_come_back() {
+        let (mut app, _, [one, two, _]) = app_with_tasks();
+        let _ = app.update(Message::ToggleTarea(one));
+        draw(&app);
+        let _ = app.update(Message::ArchiveCompleted);
+        assert!(app.workspace.tarea(one).unwrap().is_archived());
+        assert!(!app.workspace.tarea(two).unwrap().is_archived());
+        let shown = app.task_panel().of_selected_proyecto();
+        assert!(shown.iter().all(|tarea| tarea.id() != one));
+
+        let _ = app.update(Message::ToggleArchivedTareas);
+        assert!(app.archived_list_open());
+        draw(&app);
+        let _ = app.update(Message::SetTareaArchived(one, false));
+        assert!(!app.workspace.tarea(one).unwrap().is_archived());
+        draw(&app);
+        let _ = app.update(Message::CloseOverlays);
+        assert!(!app.archived_list_open());
+    }
+
+    #[test]
+    fn duplicating_a_task_can_be_undone() {
+        let (mut app, _, [one, ..]) = app_with_tasks();
+        let _ = app.update(Message::DuplicateTarea(one));
+        assert_eq!(app.workspace.tareas().len(), 4);
+        assert_ne!(app.nav_tarea, Some(one));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.workspace.tareas().len(), 3);
+    }
+
+    #[test]
+    fn a_column_limit_warns_but_does_not_block() {
+        let (mut app, card) = app_with_kanban_task();
+        let proyecto = app.selected_proyecto.unwrap();
+        let column = app.workspace.kanban_columns_of(proyecto)[1].id();
+        app.workspace
+            .create_kanban_tarea_in_column(proyecto, "Busy", column)
+            .unwrap();
+        let _ = app.update(Message::OpenKanbanColumnMenu(column));
+        let _ = app.update(Message::SetKanbanColumnLimit(column, Some(1)));
+        assert!(app.kanban_column_menu.is_some(), "it can be changed again");
+        draw(&app);
+
+        let _ = app.update(Message::MoveKanbanTareaDirect(card, column));
+        assert_eq!(app.workspace.tarea(card).unwrap().column_id(), Some(column));
+        assert!(
+            app.workspace
+                .kanban_column(column)
+                .unwrap()
+                .is_over_limit(2)
+        );
+        let _ = app.update(Message::CloseOverlays);
+        draw(&app);
+    }
+
+    #[test]
+    fn a_card_held_near_an_edge_scrolls_its_column() {
+        use iced::Rectangle;
+        use std::time::Duration;
+        let (mut app, card) = app_with_kanban_task();
+        let proyecto = app.selected_proyecto.unwrap();
+        let column = app.workspace.kanban_columns_of(proyecto)[0].id();
+        let area = Rectangle {
+            x: 100.0,
+            y: 100.0,
+            width: 260.0,
+            height: 400.0,
+        };
+        let _ = app.update(Message::KanbanViewport(Some(0), area));
+        let _ = app.update(Message::CursorMoved { x: 200.0, y: 300.0 });
+        let _ = app.update(Message::StartKanbanDrag(card));
+        let _ = app.update(Message::HoverKanbanColumn(column));
+        let start = std::time::Instant::now();
+        let frame = |app: &mut TaskflowApp, millis: u64| {
+            app.update(Message::Frame(start + Duration::from_millis(millis)))
+                .units()
+        };
+        let _ = frame(&mut app, 0);
+        assert_eq!(frame(&mut app, 16), 0);
+
+        let _ = app.update(Message::CursorMoved { x: 200.0, y: 498.0 });
+        assert_eq!(frame(&mut app, 32), 1);
+        draw(&app);
+        let _ = app.update(Message::PointerReleased);
+        assert_eq!(frame(&mut app, 48), 0);
+    }
+
+    #[test]
+    fn closing_the_window_hides_it_only_when_the_tray_is_there() {
+        let (mut app, _, [one, ..]) = app_with_tasks();
+        let _ = app.update(Message::OpenTaskEditor(one));
+        let _ = app.update(Message::TaskEditorTitleChanged("Draft".to_owned()));
+        let _ = app.update(Message::CloseRequested(window::Id::unique()));
+        assert_eq!(
+            app.open_dialog(),
+            Some(Dialog::DiscardChanges),
+            "without a tray it would really close"
+        );
+        let _ = app.update(Message::CancelDiscardChanges);
+
+        let _ = app.update(Message::Tray(crate::tray::TrayEvent::Ready));
+        let _ = app.update(Message::CloseRequested(window::Id::unique()));
+        assert_eq!(app.open_dialog(), Some(Dialog::Tarea), "nothing is lost");
+        assert!(app.tray_hint_shown);
+    }
+
+    #[test]
+    fn each_reminder_is_announced_once() {
+        let (mut app, id) = app_with_cita();
+        let _ = app.update(Message::OpenEditCita(id, CITA_DATE.to_owned()));
+        let _ = app.update(Message::CitaEditorReminderChanged(Some(15)));
+        let _ = app.update(Message::SaveCitaEditor);
+        app.settings.task_reminder_hour = None;
+
+        assert!(app.due_notices(CITA_DATE, 8 * 60 + 44).is_empty());
+        let notices = app.due_notices(CITA_DATE, 8 * 60 + 45);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].0, "Standup");
+        assert!(app.due_notices(CITA_DATE, 8 * 60 + 46).is_empty());
+    }
+
+    #[test]
+    fn due_tasks_are_summed_up_once_a_day() {
+        let (mut app, _, [one, two, _]) = app_with_tasks();
+        app.change_tarea(one, |details| details.due_date = Some(CITA_DATE.to_owned()));
+        app.change_tarea(two, |details| {
+            details.due_date = Some("2026-12-01".to_owned());
+        });
+        app.settings.task_reminder_hour = Some(9);
+
+        assert!(app.due_notices(CITA_DATE, 8 * 60 + 59).is_empty());
+        let notices = app.due_notices(CITA_DATE, 9 * 60);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].1.contains("One") && notices[0].1.contains("Two"));
+        assert!(app.due_notices(CITA_DATE, 10 * 60).is_empty());
+        assert_eq!(app.due_notices("2026-12-29", 9 * 60).len(), 1);
     }
 
     #[test]

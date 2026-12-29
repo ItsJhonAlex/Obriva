@@ -1,9 +1,11 @@
 use std::fmt;
 
-use crate::date::is_valid_iso_date;
+use crate::date::{add_days, is_valid_iso_date};
 use crate::entorno::EntornoId;
 use crate::proyecto::ProyectoId;
+use crate::reminder::MAX_REMINDER_MINUTES;
 use crate::style::AccentColor;
+use crate::tarea::Recurrence;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CitaId(u64);
@@ -92,6 +94,7 @@ pub enum CitaError {
     EntornoNotFound,
     ProyectoNotFound,
     ProyectoEntornoMismatch,
+    InvalidUntil,
     NotFound,
 }
 
@@ -110,6 +113,9 @@ impl CitaError {
             Self::ProyectoEntornoMismatch => {
                 "El proyecto seleccionado no pertenece a este entorno."
             }
+            Self::InvalidUntil => {
+                "La repetición debe terminar en una fecha AAAA-MM-DD igual o posterior a la cita."
+            }
             Self::NotFound => "Esa cita ya no existe.",
         }
     }
@@ -127,6 +133,29 @@ pub struct CitaDetails {
     pub location: String,
     pub notes: String,
     pub color: AccentColor,
+    pub schedule: CitaSchedule,
+}
+
+/// How an appointment repeats and when to remind about it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CitaSchedule {
+    pub recurrence: Recurrence,
+    /// Last date the series can reach. Only used when it repeats.
+    pub until: Option<String>,
+    /// Minutes of notice before the start. `Some(0)` reminds at the start.
+    pub reminder: Option<u16>,
+}
+
+impl CitaSchedule {
+    fn normalized(self) -> Self {
+        Self {
+            until: self.until.filter(|_| self.recurrence.is_recurring()),
+            recurrence: self.recurrence,
+            reminder: self
+                .reminder
+                .map(|minutes| minutes.min(MAX_REMINDER_MINUTES)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +170,9 @@ pub struct Cita {
     location: String,
     notes: String,
     color: AccentColor,
+    schedule: CitaSchedule,
+    /// Dates of the series that were deleted or edited on their own.
+    excluded: Vec<String>,
 }
 
 impl Cita {
@@ -168,6 +200,8 @@ impl Cita {
             location,
             notes,
             color,
+            schedule: CitaSchedule::default(),
+            excluded: Vec::new(),
         }
     }
 
@@ -195,6 +229,106 @@ impl Cita {
             location: location.trim().to_owned(),
             notes: notes.trim().to_owned(),
             color,
+            schedule: CitaSchedule::default(),
+            excluded: Vec::new(),
+        }
+    }
+
+    /// Adds the stored repetition and reminder to a restored appointment.
+    /// Dates that are not valid are dropped.
+    pub fn with_schedule(mut self, mut schedule: CitaSchedule, excluded: Vec<String>) -> Self {
+        schedule.until = schedule.until.filter(|date| is_valid_iso_date(date));
+        self.schedule = schedule.normalized();
+        self.excluded = excluded
+            .into_iter()
+            .filter(|date| is_valid_iso_date(date))
+            .collect();
+        self.excluded.sort();
+        self.excluded.dedup();
+        self
+    }
+
+    pub fn schedule(&self) -> &CitaSchedule {
+        &self.schedule
+    }
+
+    pub fn recurrence(&self) -> Recurrence {
+        self.schedule.recurrence
+    }
+
+    pub fn is_recurring(&self) -> bool {
+        self.schedule.recurrence.is_recurring()
+    }
+
+    /// Last date of the series, when it has one.
+    pub fn until(&self) -> Option<&str> {
+        self.schedule.until.as_deref()
+    }
+
+    /// Minutes of notice before the start.
+    pub fn reminder(&self) -> Option<u16> {
+        self.schedule.reminder
+    }
+
+    pub fn excluded(&self) -> &[String] {
+        &self.excluded
+    }
+
+    /// Dates in `from..=to` on which the appointment takes place.
+    pub fn occurrences_between(&self, from: &str, to: &str) -> Vec<String> {
+        let to = self.until().map_or(to, |until| to.min(until));
+        let mut dates = self.schedule.recurrence.occurrences(&self.date, from, to);
+        dates.retain(|date| self.excluded.binary_search(date).is_err());
+        dates
+    }
+
+    pub fn occurs_on(&self, date: &str) -> bool {
+        !self.occurrences_between(date, date).is_empty()
+    }
+
+    /// First date on or after `from` on which the appointment takes place.
+    pub fn next_occurrence(&self, from: &str) -> Option<String> {
+        if !self.is_recurring() {
+            return (self.date.as_str() >= from).then(|| self.date.clone());
+        }
+        // The longest gap is 99 months. Look a month ahead first, since almost
+        // every series repeats sooner than that.
+        let mut start = from.max(self.date.as_str()).to_owned();
+        for span in [31, 366, 3660, 36_600] {
+            if self.until().is_some_and(|until| start.as_str() > until) {
+                return None;
+            }
+            let end = add_days(&start, span)?;
+            if let Some(date) = self.occurrences_between(&start, &end).into_iter().next() {
+                return Some(date);
+            }
+            start = end;
+        }
+        None
+    }
+
+    pub(crate) fn exclude(&mut self, date: &str) {
+        if let Err(index) = self
+            .excluded
+            .binary_search_by(|excluded| excluded.as_str().cmp(date))
+        {
+            self.excluded.insert(index, date.to_owned());
+        }
+    }
+
+    /// Moves the skipped dates along with the series.
+    pub(crate) fn shift_excluded(&mut self, days: i64) {
+        self.excluded = self
+            .excluded
+            .iter()
+            .filter_map(|date| add_days(date, days))
+            .collect();
+    }
+
+    pub(crate) fn set_schedule(&mut self, schedule: CitaSchedule) {
+        self.schedule = schedule.normalized();
+        if !self.is_recurring() {
+            self.excluded.clear();
         }
     }
 
@@ -245,9 +379,12 @@ impl Cita {
     /// True when both appointments fall on the same date and their half-open
     /// time intervals `[start, end)` intersect.
     pub fn overlaps(&self, other: &Cita) -> bool {
-        self.date == other.date
-            && self.start_time < other.end_time
-            && other.start_time < self.end_time
+        self.date == other.date && self.overlaps_in_time(other)
+    }
+
+    /// Same check for two appointments already known to share the day.
+    pub fn overlaps_in_time(&self, other: &Cita) -> bool {
+        self.start_time < other.end_time && other.start_time < self.end_time
     }
 
     /// Case-insensitive substring match against title, location, and notes.
@@ -307,6 +444,13 @@ pub(crate) fn validate_cita_fields(
     let end = TimeOfDay::parse(&details.end_time).ok_or(CitaError::InvalidEndTime)?;
     if end <= start {
         return Err(CitaError::EndBeforeOrEqualStart);
+    }
+
+    if details.schedule.recurrence.is_recurring()
+        && let Some(until) = details.schedule.until.as_deref()
+        && (!is_valid_iso_date(until) || until < date)
+    {
+        return Err(CitaError::InvalidUntil);
     }
 
     Ok((
@@ -372,5 +516,40 @@ mod tests {
         assert!(!a.overlaps(&adjacent));
         assert!(!adjacent.overlaps(&a));
         assert!(!a.overlaps(&other_day));
+    }
+
+    #[test]
+    fn a_series_honors_its_end_and_its_skipped_dates() {
+        let cita = Cita::restore(
+            CitaId::new(1),
+            EntornoId::new(1),
+            None,
+            "Standup".to_owned(),
+            "2026-12-07".to_owned(),
+            TimeOfDay::parse("09:00").unwrap(),
+            TimeOfDay::parse("09:30").unwrap(),
+            String::new(),
+            String::new(),
+            AccentColor::Default,
+        )
+        .with_schedule(
+            CitaSchedule {
+                recurrence: Recurrence::every(2, crate::tarea::RecurrenceUnit::Weeks),
+                until: Some("2027-01-18".to_owned()),
+                reminder: None,
+            },
+            vec!["2026-12-21".to_owned(), "nope".to_owned()],
+        );
+
+        assert_eq!(
+            cita.occurrences_between("2026-12-01", "2027-03-01"),
+            ["2026-12-07", "2027-01-04", "2027-01-18"]
+        );
+        assert!(!cita.occurs_on("2026-12-21"));
+        assert_eq!(
+            cita.next_occurrence("2026-12-08").as_deref(),
+            Some("2027-01-04")
+        );
+        assert_eq!(cita.next_occurrence("2027-01-19"), None);
     }
 }

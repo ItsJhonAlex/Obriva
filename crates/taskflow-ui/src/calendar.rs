@@ -1,4 +1,6 @@
-use taskflow_core::{CalendarMonth, ProyectoId, today_iso};
+use taskflow_core::{CalendarMonth, ProyectoId, add_days, today_iso};
+
+use crate::navigation::Direction;
 
 /// UI state of the monthly Calendar view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +90,19 @@ impl CalendarState {
             self.selected_date = iso_date.to_owned();
             self.visible_month = month;
             self.quick_add_error = None;
+        }
+    }
+
+    /// Moves the selected day, one week for up and down.
+    pub fn step_day(&mut self, direction: Direction) {
+        let days = match direction {
+            Direction::Up => -7,
+            Direction::Down => 7,
+            Direction::Left => -1,
+            Direction::Right => 1,
+        };
+        if let Some(date) = add_days(&self.selected_date, days) {
+            self.select_date(&date);
         }
     }
 
@@ -218,6 +233,20 @@ mod tests {
         // Invalid dates are ignored.
         state.select_date("2026-02-30");
         assert_eq!(state.selected_date(), "2026-11-30");
+    }
+
+    #[test]
+    fn arrows_move_the_selected_day_across_months() {
+        let mut state = CalendarState::default();
+        state.select_date("2026-12-28");
+        state.step_day(Direction::Down);
+        assert_eq!(state.selected_date(), "2027-01-04");
+        assert_eq!(state.visible_month(), CalendarMonth::new(2027, 1).unwrap());
+        state.step_day(Direction::Up);
+        state.step_day(Direction::Left);
+        assert_eq!(state.selected_date(), "2026-12-27");
+        state.step_day(Direction::Right);
+        assert_eq!(state.selected_date(), "2026-12-28");
     }
 
     #[test]

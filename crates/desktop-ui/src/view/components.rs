@@ -504,6 +504,8 @@ pub(super) fn with_hover_actions<'a>(
 pub(super) struct TaskRow<'a> {
     pub tarea: &'a Tarea,
     pub completed: bool,
+    /// The keyboard is on this task.
+    pub highlighted: bool,
     pub motion: &'a Motion,
     pub on_toggle: Message,
     pub meta: Vec<Meta<'a>>,
@@ -538,11 +540,28 @@ pub(super) fn task_row<'a>(task: TaskRow<'a>) -> Element<'a, Message> {
     .spacing(8)
     .align_y(iced::Center);
 
+    let highlighted = task.highlighted;
     with_hover_actions(
-        container(content).width(Fill).padding(6),
+        container(content)
+            .width(Fill)
+            .padding(6)
+            .style(move |_| highlight_style(highlighted)),
         task.actions,
         false,
     )
+}
+
+/// Outline of the task the keyboard is on.
+pub(super) fn highlight_style(highlighted: bool) -> container::Style {
+    let color = if highlighted {
+        accent_mark()
+    } else {
+        Color::TRANSPARENT
+    };
+    container::Style {
+        border: border::rounded(RADIUS_CONTROL).color(color).width(1.5),
+        ..container::Style::default()
+    }
 }
 
 /// Opens the full editor of a task.

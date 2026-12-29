@@ -39,9 +39,10 @@ pub fn claim(strings: Strings) -> Claim {
     Claim::AlreadyRunning
 }
 
+/// The window may be hidden, so its tray icon is asked first.
 #[cfg(windows)]
 fn focus_open_window() -> bool {
-    windows_impl::focus_open_window()
+    crate::tray::ask_running_instance_to_open() || windows_impl::focus_open_window()
 }
 
 #[cfg(not(windows))]

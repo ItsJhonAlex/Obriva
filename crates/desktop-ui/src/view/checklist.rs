@@ -4,13 +4,15 @@ use taskflow_core::{Proyecto, Tarea, TaskBoard};
 use taskflow_ui::layout::READING_WIDTH;
 
 use super::components::{
-    Due, TaskRow, caption, dot, edit_action, empty_state, error_text, field, icon_button, label,
-    outline, page_title, primary, quiet, scroll, segmented, task_meta, task_row,
+    Due, TaskRow, caption, dot, edit_action, empty_state, error_text, field, highlight_style,
+    icon_button, label, linked_title, outline, page_title, primary, quiet, scroll, segmented,
+    task_meta, task_row,
 };
 use super::dialogs::create_tarea_form;
 use super::kanban::kanban_board;
 use super::panels::TaskPanel;
 use super::search::search_filter_bar;
+use crate::app::TASK_LIST_ID;
 use crate::message::Message;
 use crate::theme::*;
 
@@ -21,10 +23,104 @@ pub(super) fn task_board<'a>(
     proyecto: &'a Proyecto,
     tareas: TaskPanel<'a>,
 ) -> Element<'a, Message> {
+    if tareas.showing_archived {
+        return archived_list(proyecto, tareas);
+    }
     match tareas.board {
         TaskBoard::Checklist => checklist_board(proyecto, tareas),
         TaskBoard::Kanban => kanban_board(proyecto, tareas),
     }
+}
+
+/// Quiet actions about finished work, only when there is some.
+pub(super) fn archive_bar<'a>(tareas: TaskPanel<'a>) -> Option<Element<'a, Message>> {
+    let s = strings();
+    let workspace = tareas.workspace();
+    let completed = tareas
+        .of_selected_proyecto()
+        .into_iter()
+        .filter(|tarea| workspace.is_tarea_completed(tarea))
+        .count();
+    let archived = tareas
+        .selected_proyecto
+        .map_or(0, |id| workspace.archived_tareas_of(id).len());
+    if completed == 0 && archived == 0 {
+        return None;
+    }
+    let archive = (completed > 0).then(|| {
+        quiet(
+            s.archive_completed(completed),
+            muted(),
+            Message::ArchiveCompleted,
+        )
+    });
+    let open = (archived > 0).then(|| {
+        quiet(
+            s.archived_tareas(archived),
+            muted(),
+            Message::ToggleArchivedTareas,
+        )
+    });
+    Some(row![].push(archive).push(open).spacing(4).into())
+}
+
+/// Finished work that left the board, newest first.
+fn archived_list<'a>(proyecto: &'a Proyecto, tareas: TaskPanel<'a>) -> Element<'a, Message> {
+    let s = strings();
+    let archived = tareas.workspace().archived_tareas_of(proyecto.id());
+    let count = archived.len();
+    let list: Element<'a, Message> = if archived.is_empty() {
+        empty_state(s.no_archived_tareas(), None)
+    } else {
+        let rows = archived
+            .into_iter()
+            .map(|tarea| archived_row(tarea, tareas));
+        column(rows).spacing(2).width(Fill).into()
+    };
+    let back = outline(s.back_to_board(), Message::ToggleArchivedTareas).into();
+    container(
+        column![
+            board_header(proyecto, tareas, back),
+            caption(s.archived_tareas(count)),
+            scroll(list).id(TASK_LIST_ID).height(Fill),
+        ]
+        .spacing(16)
+        .width(Fill)
+        .height(Fill),
+    )
+    .max_width(scaled(READING_WIDTH))
+    .into()
+}
+
+fn archived_row<'a>(tarea: &'a Tarea, tareas: TaskPanel<'a>) -> Element<'a, Message> {
+    let s = strings();
+    let id = tarea.id();
+    let highlighted = tareas.highlighted == Some(id);
+    let date = tarea
+        .completed_on()
+        .map(|date| s.short_date(date, tareas.today));
+    container(
+        row![
+            column![
+                linked_title(tarea.title(), true, BODY, Message::OpenTaskEditor(id)),
+                caption(s.completed_on(date.as_deref())),
+            ]
+            .spacing(3)
+            .width(Fill),
+            quiet(
+                s.unarchive_proyecto(),
+                text_color(),
+                Message::SetTareaArchived(id, false)
+            ),
+            icon_button("×", danger(), Message::DeleteArchivedTarea(id)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center),
+    )
+    .width(Fill)
+    .padding([6, 10])
+    .style(move |_| highlight_style(highlighted))
+    .into()
 }
 
 /// Project name with its mark, and the controls of the current board.
@@ -162,6 +258,7 @@ fn checklist_board<'a>(proyecto: &'a Proyecto, tareas: TaskPanel<'a>) -> Element
         board_header(proyecto, tareas, create),
         search_filter_bar(tareas),
     ]
+    .push(archive_bar(tareas))
     .spacing(16)
     .width(Fill)
     .height(Fill);
@@ -173,7 +270,7 @@ fn checklist_board<'a>(proyecto: &'a Proyecto, tareas: TaskPanel<'a>) -> Element
         );
     }
 
-    container(board.push(scroll(list).height(Fill)))
+    container(board.push(scroll(list).id(TASK_LIST_ID).height(Fill)))
         .max_width(scaled(READING_WIDTH))
         .into()
 }
@@ -206,6 +303,7 @@ fn checklist_row<'a>(
     mouse_area(task_row(TaskRow {
         tarea,
         completed: tarea.done(),
+        highlighted: tareas.highlighted == Some(id),
         motion: tareas.motion,
         on_toggle: Message::ToggleTarea(id),
         meta: task_meta(tarea, tareas.today, Due::of(tarea.done())),

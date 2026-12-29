@@ -126,7 +126,12 @@ pub struct AppSettings {
     pub default_board: TaskBoard,
     pub default_priority: Priority,
     pub agenda_show_completed: bool,
+    /// Hour of the daily reminder of due tasks, or `None` to turn it off.
+    pub task_reminder_hour: Option<u8>,
 }
+
+/// Stored instead of an hour when the reminder is turned off.
+const TASK_REMINDER_OFF: &str = "off";
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -137,6 +142,7 @@ impl Default for AppSettings {
             default_board: TaskBoard::Checklist,
             default_priority: Priority::None,
             agenda_show_completed: false,
+            task_reminder_hour: Some(9),
         }
     }
 }
@@ -155,6 +161,19 @@ struct SettingsFile {
     default_priority: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agenda_show_completed: Option<bool>,
+    /// `HH:00` or `off`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task_reminder: Option<String>,
+}
+
+fn task_reminder_from_key(value: &str) -> Option<u8> {
+    if value.trim().eq_ignore_ascii_case(TASK_REMINDER_OFF) {
+        return None;
+    }
+    taskflow_core::TimeOfDay::parse(value)
+        .map_or(AppSettings::default().task_reminder_hour, |time| {
+            Some(time.hour())
+        })
 }
 
 impl AppSettings {
@@ -166,6 +185,10 @@ impl AppSettings {
             default_board: Some(self.default_board.as_key().to_owned()),
             default_priority: Some(self.default_priority.as_key().to_owned()),
             agenda_show_completed: Some(self.agenda_show_completed),
+            task_reminder: Some(self.task_reminder_hour.map_or_else(
+                || TASK_REMINDER_OFF.to_owned(),
+                |hour| format!("{hour:02}:00"),
+            )),
         };
         let mut json = serde_json::to_string_pretty(&file).unwrap_or_else(|_| "{}".to_owned());
         json.push('\n');
@@ -208,6 +231,10 @@ impl AppSettings {
             agenda_show_completed: file
                 .agenda_show_completed
                 .unwrap_or(defaults.agenda_show_completed),
+            task_reminder_hour: file
+                .task_reminder
+                .as_deref()
+                .map_or(defaults.task_reminder_hour, task_reminder_from_key),
         }
     }
 }
@@ -344,6 +371,7 @@ fn backup_json(workspace: &Workspace, exported_at: &str) -> String {
                 "name": col.name(),
                 "position": col.position(),
                 "is_done": col.is_done(),
+                "limit": col.limit(),
             })
         })
         .collect();
@@ -363,8 +391,10 @@ fn backup_json(workspace: &Workspace, exported_at: &str) -> String {
                 "column_id": tarea.column_id().map(|id| id.get()),
                 "priority": tarea.priority().as_key(),
                 "due_date": tarea.due_date(),
-                "recurrence": tarea.recurrence().as_str(),
+                "recurrence": tarea.recurrence().key(),
                 "recurrence_day": tarea.recurrence_day(),
+                "completed_on": tarea.completed_on(),
+                "archived": tarea.is_archived(),
                 "notes": tarea.notes(),
                 "tags": tarea.tags(),
                 "subtareas": tarea
@@ -395,6 +425,10 @@ fn backup_json(workspace: &Workspace, exported_at: &str) -> String {
                 "location": cita.location(),
                 "notes": cita.notes(),
                 "color": cita.color().as_key(),
+                "recurrence": cita.recurrence().key(),
+                "until": cita.until(),
+                "excluded": cita.excluded(),
+                "reminder": cita.reminder(),
             })
         })
         .collect();
@@ -547,6 +581,37 @@ fn optional_bool(
     }
 }
 
+fn optional_u16(
+    value: &serde_json::Value,
+    key: &str,
+    context: &str,
+) -> Result<Option<u16>, BackupImportError> {
+    match value.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(number) => number
+            .as_u64()
+            .and_then(|number| u16::try_from(number).ok())
+            .map(Some)
+            .ok_or_else(|| field_error(format!("{context}: \"{key}\" must be a number"))),
+    }
+}
+
+fn optional_text_list(
+    value: &serde_json::Value,
+    key: &str,
+    context: &str,
+) -> Result<Vec<String>, BackupImportError> {
+    let invalid = || field_error(format!("{context}: \"{key}\" must be a list of text"));
+    match value.get(key) {
+        None | Some(serde_json::Value::Null) => Ok(Vec::new()),
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_owned).ok_or_else(invalid))
+            .collect(),
+        Some(_) => Err(invalid()),
+    }
+}
+
 fn required_array<'a>(
     document: &'a serde_json::Value,
     key: &'static str,
@@ -589,7 +654,7 @@ fn check_unique(
 pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
     use std::collections::HashSet;
     use taskflow_core::{
-        AccentColor, Cita, CitaId, Entorno, EntornoId, KanbanColumn, KanbanColumnDef,
+        AccentColor, Cita, CitaId, CitaSchedule, Entorno, EntornoId, KanbanColumn, KanbanColumnDef,
         KanbanColumnId, Priority, Proyecto, ProyectoId, Subtarea, SubtareaId, Tarea, TareaId,
         TaskBoard, TimeOfDay, is_valid_iso_date,
     };
@@ -683,13 +748,17 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
                 .ok_or_else(|| field_error(format!("{context}: \"position\" must be a number")))?,
         };
         let is_done = optional_bool(entry, "is_done", &context, false)?;
-        kanban_columns.push(KanbanColumnDef::restore(
-            KanbanColumnId::new(id),
-            ProyectoId::new(proyecto_id),
-            name,
-            position,
-            is_done,
-        ));
+        let limit = optional_u16(entry, "limit", &context)?;
+        kanban_columns.push(
+            KanbanColumnDef::restore(
+                KanbanColumnId::new(id),
+                ProyectoId::new(proyecto_id),
+                name,
+                position,
+                is_done,
+            )
+            .with_limit(limit),
+        );
     }
 
     // Tasks.
@@ -751,18 +820,9 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
         let notes = optional_str(entry, "notes", &context)?
             .unwrap_or_default()
             .to_owned();
-        let tags = match entry.get("tags") {
-            None | Some(serde_json::Value::Null) => Vec::new(),
-            Some(serde_json::Value::Array(items)) => items
-                .iter()
-                .map(|tag| {
-                    tag.as_str().map(str::to_owned).ok_or_else(|| {
-                        field_error(format!("{context}: \"tags\" must be a list of text"))
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-            Some(_) => return Err(field_error(format!("{context}: \"tags\" must be a list"))),
-        };
+        let tags = optional_text_list(entry, "tags", &context)?;
+        let completed_on = optional_str(entry, "completed_on", &context)?.map(str::to_owned);
+        let archived = optional_bool(entry, "archived", &context, false)?;
         let mut subtareas = Vec::new();
         match entry.get("subtareas") {
             None | Some(serde_json::Value::Null) => {}
@@ -797,22 +857,25 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
         };
         tarea_positions.push((position, index));
 
-        tareas.push(Tarea::restore_with_recurrence_day(
-            TareaId::new(id),
-            ProyectoId::new(proyecto_id),
-            title,
-            board,
-            done,
-            column,
-            column_id,
-            priority,
-            due_date,
-            notes,
-            tags,
-            subtareas,
-            recurrence,
-            recurrence_day,
-        ));
+        tareas.push(
+            Tarea::restore_with_recurrence_day(
+                TareaId::new(id),
+                ProyectoId::new(proyecto_id),
+                title,
+                board,
+                done,
+                column,
+                column_id,
+                priority,
+                due_date,
+                notes,
+                tags,
+                subtareas,
+                recurrence,
+                recurrence_day,
+            )
+            .with_completion(completed_on, archived),
+        );
     }
 
     // Preserve the saved task order (stable for equal or missing positions).
@@ -890,18 +953,29 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
             let color = optional_str(entry, "color", &context)?
                 .map(AccentColor::from_key)
                 .unwrap_or_default();
-            citas.push(Cita::restore(
-                CitaId::new(id),
-                EntornoId::new(entorno_id),
-                proyecto_id,
-                title,
-                date,
-                start_time,
-                end_time,
-                location,
-                notes,
-                color,
-            ));
+            let schedule = CitaSchedule {
+                recurrence: optional_str(entry, "recurrence", &context)?
+                    .map(Recurrence::parse)
+                    .unwrap_or_default(),
+                until: optional_str(entry, "until", &context)?.map(str::to_owned),
+                reminder: optional_u16(entry, "reminder", &context)?,
+            };
+            let excluded = optional_text_list(entry, "excluded", &context)?;
+            citas.push(
+                Cita::restore(
+                    CitaId::new(id),
+                    EntornoId::new(entorno_id),
+                    proyecto_id,
+                    title,
+                    date,
+                    start_time,
+                    end_time,
+                    location,
+                    notes,
+                    color,
+                )
+                .with_schedule(schedule, excluded),
+            );
         }
     }
 
@@ -1119,8 +1193,18 @@ mod tests {
             default_board: TaskBoard::Kanban,
             default_priority: Priority::High,
             agenda_show_completed: true,
+            task_reminder_hour: Some(18),
         };
         assert_eq!(AppSettings::from_json(&settings.to_json()), settings);
+
+        let silent = AppSettings {
+            task_reminder_hour: None,
+            ..settings
+        };
+        assert_eq!(AppSettings::from_json(&silent.to_json()), silent);
+        for raw in ["{}", r#"{ "task_reminder": "later" }"#] {
+            assert_eq!(AppSettings::from_json(raw).task_reminder_hour, Some(9));
+        }
     }
 
     #[test]
@@ -1400,6 +1484,28 @@ mod tests {
         ws.toggle_subtarea(card, sub).unwrap();
         let task = ws.create_tarea(home, "Buy milk").unwrap();
         ws.create_subtarea(task, "Whole milk").unwrap();
+        ws.toggle_tarea_on(task, "2026-12-20").unwrap();
+        ws.set_tarea_archived(task, true).unwrap();
+        ws.set_kanban_column_limit(review, Some(3)).unwrap();
+        let standup = ws
+            .add_cita(taskflow_core::CitaDetails {
+                entorno_id: work,
+                proyecto_id: Some(obriva),
+                title: "Standup".into(),
+                date: "2026-12-28".into(),
+                start_time: "09:00".into(),
+                end_time: "09:15".into(),
+                location: String::new(),
+                notes: String::new(),
+                color: AccentColor::Default,
+                schedule: taskflow_core::CitaSchedule {
+                    recurrence: Recurrence::every(2, taskflow_core::RecurrenceUnit::Weeks),
+                    until: Some("2027-06-30".into()),
+                    reminder: Some(15),
+                },
+            })
+            .unwrap();
+        ws.exclude_cita_occurrence(standup, "2027-01-11").unwrap();
         ws
     }
 
@@ -1418,6 +1524,15 @@ mod tests {
         assert_eq!(card.subtareas().len(), 2);
         assert_eq!(card.tags(), ["release".to_owned(), "qa".to_owned()]);
         assert_eq!(card.recurrence(), Recurrence::Weekly);
+
+        let review = |ws: &Workspace| ws.kanban_columns().iter().find_map(|col| col.limit());
+        assert_eq!(review(&restored), Some(3));
+        let milk = restored.tareas().iter().find(|t| t.is_archived()).unwrap();
+        assert_eq!(milk.completed_on(), Some("2026-12-20"));
+        let standup = &restored.citas()[0];
+        assert_eq!(standup.excluded(), ["2027-01-11".to_owned()]);
+        assert_eq!(standup.until(), Some("2027-06-30"));
+        assert_eq!(standup.reminder(), Some(15));
     }
 
     #[test]
@@ -1580,6 +1695,7 @@ mod tests {
             location: "Meet".to_owned(),
             notes: "Agenda".to_owned(),
             color: taskflow_core::AccentColor::Teal,
+            schedule: taskflow_core::CitaSchedule::default(),
         })
         .unwrap();
 

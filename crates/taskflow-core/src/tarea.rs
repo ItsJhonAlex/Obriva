@@ -1,6 +1,6 @@
 use crate::date::{
-    DueStatus, add_days, add_months_on_day, classify_due_date, is_valid_iso_date, parse_iso_date,
-    weekday_from_ymd,
+    DueStatus, add_days, add_months_on_day, classify_due_date, date_from_epoch, days_since_epoch,
+    format_iso_date, is_valid_iso_date, parse_iso_date, weekday_from_ymd,
 };
 use crate::kanban::KanbanColumnId;
 use crate::proyecto::ProyectoId;
@@ -82,6 +82,26 @@ where
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum RecurrenceUnit {
+    Days,
+    #[default]
+    Weeks,
+    Months,
+}
+
+impl RecurrenceUnit {
+    pub const ALL: [Self; 3] = [Self::Days, Self::Weeks, Self::Months];
+
+    fn as_key(self) -> &'static str {
+        match self {
+            Self::Days => "days",
+            Self::Weeks => "weeks",
+            Self::Months => "months",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Recurrence {
     #[default]
     None,
@@ -89,6 +109,12 @@ pub enum Recurrence {
     Weekdays,
     Weekly,
     Monthly,
+    /// Every `count` units. Build it with [`Recurrence::every`], which turns
+    /// "every 1 week" into `Weekly`.
+    Every {
+        count: u8,
+        unit: RecurrenceUnit,
+    },
 }
 
 impl Recurrence {
@@ -100,28 +126,112 @@ impl Recurrence {
         Self::Monthly,
     ];
 
+    pub const MAX_COUNT: u8 = 99;
+
+    /// Repeats every `count` units, clamped to `1..=MAX_COUNT`.
+    pub fn every(count: u8, unit: RecurrenceUnit) -> Self {
+        match (count.clamp(1, Self::MAX_COUNT), unit) {
+            (1, RecurrenceUnit::Days) => Self::Daily,
+            (1, RecurrenceUnit::Weeks) => Self::Weekly,
+            (1, RecurrenceUnit::Months) => Self::Monthly,
+            (count, unit) => Self::Every { count, unit },
+        }
+    }
+
     pub fn is_recurring(self) -> bool {
         !matches!(self, Self::None)
     }
 
-    pub fn as_str(self) -> &'static str {
+    /// Text stored in the database and in backups.
+    pub fn key(self) -> String {
         match self {
-            Self::None => "none",
-            Self::Daily => "daily",
-            Self::Weekdays => "weekdays",
-            Self::Weekly => "weekly",
-            Self::Monthly => "monthly",
+            Self::None => "none".to_owned(),
+            Self::Daily => "daily".to_owned(),
+            Self::Weekdays => "weekdays".to_owned(),
+            Self::Weekly => "weekly".to_owned(),
+            Self::Monthly => "monthly".to_owned(),
+            Self::Every { count, unit } => format!("every:{count}:{}", unit.as_key()),
         }
     }
 
     pub fn parse(value: &str) -> Self {
-        match value.trim().to_ascii_lowercase().as_str() {
+        let value = value.trim().to_ascii_lowercase();
+        match value.as_str() {
             "daily" => Self::Daily,
             "weekdays" => Self::Weekdays,
             "weekly" => Self::Weekly,
             "monthly" => Self::Monthly,
-            _ => Self::None,
+            _ => Self::parse_every(&value).unwrap_or(Self::None),
         }
+    }
+
+    fn parse_every(value: &str) -> Option<Self> {
+        let (count, unit) = value.strip_prefix("every:")?.split_once(':')?;
+        let count: u8 = count.parse().ok().filter(|count| *count > 0)?;
+        let unit = RecurrenceUnit::ALL
+            .into_iter()
+            .find(|candidate| candidate.as_key() == unit)?;
+        Some(Self::every(count, unit))
+    }
+
+    /// Dates of the series that starts on `start` and fall in `from..=to`.
+    /// The start always belongs to its own series.
+    pub fn occurrences(self, start: &str, from: &str, to: &str) -> Vec<String> {
+        let (Some(first), Some(from), Some(to)) =
+            (epoch_day(start), epoch_day(from), epoch_day(to))
+        else {
+            return Vec::new();
+        };
+        let from = from.max(first);
+        let every_days = |step: i64| -> Vec<String> {
+            let mut day = first + (from - first + step - 1).div_euclid(step) * step;
+            let mut dates = Vec::new();
+            while day <= to {
+                dates.push(iso_from_epoch_day(day));
+                day += step;
+            }
+            dates
+        };
+        match self {
+            Self::None => {
+                if from == first && first <= to {
+                    vec![iso_from_epoch_day(first)]
+                } else {
+                    Vec::new()
+                }
+            }
+            Self::Daily => every_days(1),
+            Self::Weekly => every_days(7),
+            Self::Every {
+                count,
+                unit: RecurrenceUnit::Days,
+            } => every_days(i64::from(count.max(1))),
+            Self::Every {
+                count,
+                unit: RecurrenceUnit::Weeks,
+            } => every_days(7 * i64::from(count.max(1))),
+            // 1970-01-01 was a Thursday, so 0 = Monday .. 6 = Sunday.
+            Self::Weekdays => (from..=to)
+                .filter(|day| *day == first || (day + 3).rem_euclid(7) < 5)
+                .map(iso_from_epoch_day)
+                .collect(),
+            Self::Monthly => monthly_occurrences(start, 1, from, to),
+            Self::Every {
+                count,
+                unit: RecurrenceUnit::Months,
+            } => monthly_occurrences(start, i32::from(count.max(1)), from, to),
+        }
+    }
+
+    fn repeats_on_a_month_day(self) -> bool {
+        matches!(
+            self,
+            Self::Monthly
+                | Self::Every {
+                    unit: RecurrenceUnit::Months,
+                    ..
+                }
+        )
     }
 
     pub fn next_due_date(self, current_due: Option<&str>, today: &str) -> Option<String> {
@@ -159,9 +269,24 @@ impl Recurrence {
                 is_valid_iso_date(t).then_some(t)
             })?;
 
+        let months = |count: i32| {
+            let day = monthly_day
+                .map(u32::from)
+                .or_else(|| parse_iso_date(base).map(|(_, _, day)| day))?;
+            add_months_on_day(base, count, day)
+        };
+
         match self {
             Self::None => None,
             Self::Daily => add_days(base, 1),
+            Self::Every { count, unit } => {
+                let count = count.max(1);
+                match unit {
+                    RecurrenceUnit::Days => add_days(base, i64::from(count)),
+                    RecurrenceUnit::Weeks => add_days(base, 7 * i64::from(count)),
+                    RecurrenceUnit::Months => months(i32::from(count)),
+                }
+            }
             Self::Weekdays => {
                 let mut next = add_days(base, 1)?;
                 loop {
@@ -174,14 +299,41 @@ impl Recurrence {
                 }
             }
             Self::Weekly => add_days(base, 7),
-            Self::Monthly => {
-                let day = monthly_day
-                    .map(u32::from)
-                    .or_else(|| parse_iso_date(base).map(|(_, _, day)| day))?;
-                add_months_on_day(base, 1, day)
-            }
+            Self::Monthly => months(1),
         }
     }
+}
+
+fn epoch_day(iso_date: &str) -> Option<i64> {
+    let (year, month, day) = parse_iso_date(iso_date.trim())?;
+    Some(days_since_epoch(year, month, day))
+}
+
+fn iso_from_epoch_day(day: i64) -> String {
+    let (year, month, day) = date_from_epoch(day);
+    format_iso_date(year, month, day)
+}
+
+/// Every `step` months on the day of `start`, clamped to short months. Always
+/// counts from the start, so a series on the 31st returns to the 31st.
+fn monthly_occurrences(start: &str, step: i32, from: i64, to: i64) -> Vec<String> {
+    let Some((first_year, first_month, day)) = parse_iso_date(start.trim()) else {
+        return Vec::new();
+    };
+    let (from_year, from_month, _) = date_from_epoch(from);
+    let months = (from_year - first_year) * 12 + from_month as i32 - first_month as i32;
+    let mut offset = (months.max(0) / step) * step;
+    let mut dates = Vec::new();
+    while let Some(date) = add_months_on_day(start.trim(), offset, day) {
+        let Some(epoch) = epoch_day(&date).filter(|epoch| *epoch <= to) else {
+            break;
+        };
+        if epoch >= from {
+            dates.push(date);
+        }
+        offset += step;
+    }
+    dates
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -343,6 +495,8 @@ pub struct Tarea {
     subtareas: Vec<Subtarea>,
     recurrence: Recurrence,
     recurrence_day: Option<u8>,
+    completed_on: Option<String>,
+    archived: bool,
 }
 
 impl Tarea {
@@ -526,7 +680,17 @@ impl Tarea {
             subtareas,
             recurrence,
             recurrence_day,
+            completed_on: None,
+            archived: false,
         }
+    }
+
+    /// Adds the stored completion date and archived flag to a restored task.
+    /// Tasks completed before Obriva kept the date have none.
+    pub fn with_completion(mut self, completed_on: Option<String>, archived: bool) -> Self {
+        self.completed_on = completed_on.filter(|date| is_valid_iso_date(date));
+        self.archived = archived;
+        self
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -627,6 +791,40 @@ impl Tarea {
         self.recurrence_day
     }
 
+    /// Local date on which the task was completed, when known.
+    pub fn completed_on(&self) -> Option<&str> {
+        self.completed_on.as_deref()
+    }
+
+    /// Archived tasks are completed work kept out of every list.
+    pub fn is_archived(&self) -> bool {
+        self.archived
+    }
+
+    pub(crate) fn set_completed_on(&mut self, completed_on: Option<String>) {
+        self.completed_on = completed_on;
+    }
+
+    pub(crate) fn set_archived(&mut self, archived: bool) {
+        self.archived = archived;
+    }
+
+    /// Hands the task over to another project, keeping the rest of its data.
+    pub(crate) fn move_to_proyecto(
+        &mut self,
+        proyecto_id: ProyectoId,
+        board: TaskBoard,
+        done: bool,
+        column: KanbanColumn,
+        column_id: Option<KanbanColumnId>,
+    ) {
+        self.proyecto_id = proyecto_id;
+        self.board = board;
+        self.done = done;
+        self.column = column;
+        self.column_id = column_id;
+    }
+
     pub(crate) fn clear_recurrence(&mut self) {
         self.recurrence = Recurrence::None;
         self.recurrence_day = None;
@@ -685,7 +883,7 @@ fn monthly_anchor(
     due_date: Option<&str>,
     stored: Option<u8>,
 ) -> Option<u8> {
-    if recurrence != Recurrence::Monthly {
+    if !recurrence.repeats_on_a_month_day() {
         return None;
     }
     stored.filter(|day| (1..=31).contains(day)).or_else(|| {
@@ -753,6 +951,21 @@ impl ToggleTareaError {
         match self {
             Self::NotFound => "Esa tarea ya no existe.",
             Self::WrongBoard => "Esa tarea no pertenece al checklist.",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveTareaError {
+    NotFound,
+    NotCompleted,
+}
+
+impl ArchiveTareaError {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::NotFound => "Esa tarea ya no existe.",
+            Self::NotCompleted => "Solo se archivan tareas completadas.",
         }
     }
 }

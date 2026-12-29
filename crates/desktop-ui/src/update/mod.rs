@@ -1,15 +1,24 @@
 mod agenda;
+mod background;
 mod calendar;
+mod capture;
 mod cita;
 mod entorno;
 mod history;
+mod kanban_scroll;
+mod navigation;
 mod overlays;
+mod palette;
+mod pickers;
 mod proyecto;
 mod settings;
 mod sidebar;
 mod tarea;
 
 use iced::Task;
+
+pub(crate) use kanban_scroll::KanbanScroll;
+pub(crate) use palette::PaletteRow;
 
 use crate::app::TaskflowApp;
 use crate::message::Message;
@@ -69,7 +78,42 @@ impl TaskflowApp {
             | Message::SetProyectoArchived(_, _)
             | Message::SetActiveProyectoArchived(_)
             | Message::ToggleArchivedProjects => self.handle_proyecto_message(message),
-            Message::SelectTaskBoard(_)
+            Message::OpenPalette
+            | Message::PaletteQueryChanged(_)
+            | Message::PaletteRun(_)
+            | Message::OpenSearchResult(_)
+            | Message::OpenMoveTarea(_)
+            | Message::MoveTareaToProyecto(_, _) => self.handle_palette_message(message),
+            Message::OpenCapture
+            | Message::CloseCapture
+            | Message::CaptureTitleChanged(_)
+            | Message::CaptureProyectoChanged(_)
+            | Message::CaptureDateChanged(_)
+            | Message::SaveCapture => self.handle_capture_message(message),
+            Message::Navigate(_) | Message::ActivateItem | Message::ToggleItem => {
+                self.handle_navigation_message(message)
+            }
+            Message::ToggleDatePicker(_)
+            | Message::TurnPickerMonth(_)
+            | Message::PickDate(_)
+            | Message::ToggleTimePicker(_)
+            | Message::PickHour(_)
+            | Message::PickMinute(_) => self.handle_picker_message(message),
+            Message::CloseRequested(_)
+            | Message::Tray(_)
+            | Message::QuitApp
+            | Message::ReminderTick => self.handle_background_message(message),
+            Message::KanbanViewport(column, area) => {
+                self.kanban_scroll.set_area(column, area);
+                Task::none()
+            }
+            Message::DuplicateTarea(_)
+            | Message::ArchiveCompleted
+            | Message::ToggleArchivedTareas
+            | Message::SetTareaArchived(_, _)
+            | Message::DeleteArchivedTarea(_)
+            | Message::SetKanbanColumnLimit(_, _)
+            | Message::SelectTaskBoard(_)
             | Message::StartCreateTarea
             | Message::StartCreateKanbanTarea(_)
             | Message::TareaTitleChanged(_)
@@ -153,7 +197,14 @@ impl TaskflowApp {
             | Message::ToggleCalendarTask(_)
             | Message::OpenCalendarProject(_, _) => self.handle_calendar_message(message),
             Message::OpenNewCita(_)
-            | Message::OpenEditCita(_)
+            | Message::OpenEditCita(_, _)
+            | Message::CitaEditorRecurrenceChanged(_)
+            | Message::CitaEditorUntilChanged(_)
+            | Message::CitaEditorReminderChanged(_)
+            | Message::SaveCitaOccurrence
+            | Message::SaveCitaSeries
+            | Message::CancelSaveCita
+            | Message::ConfirmDeleteCitaOccurrence
             | Message::CloseCitaEditor
             | Message::CitaEditorTitleChanged(_)
             | Message::CitaEditorDateChanged(_)
@@ -168,7 +219,7 @@ impl TaskflowApp {
             | Message::CitaEditorNotesAction(_)
             | Message::SaveCitaEditor
             | Message::DeleteCitaEditor
-            | Message::DeleteCitaDirect(_)
+            | Message::DeleteCitaDirect(_, _)
             | Message::ConfirmDeleteCita
             | Message::CancelDeleteCita => self.handle_cita_message(message),
             Message::OpenSettings
@@ -178,6 +229,7 @@ impl TaskflowApp {
             | Message::SetDefaultBoard(_)
             | Message::SetDefaultPriority(_)
             | Message::SetAgendaShowCompletedDefault(_)
+            | Message::SetTaskReminderHour(_)
             | Message::OpenDataFolder
             | Message::CreateJsonBackup
             | Message::DismissSettingsNotice
@@ -214,7 +266,7 @@ impl TaskflowApp {
             }
             Message::Frame(now) => {
                 self.motion.tick(now);
-                Task::none()
+                self.scroll_while_dragging(now)
             }
         }
     }

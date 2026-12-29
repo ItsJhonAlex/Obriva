@@ -1,5 +1,8 @@
 use iced::Task;
-use taskflow_core::{TareaDetails, TareaId, TaskBoard, add_days, normalize_tags, today_iso};
+use taskflow_core::{
+    CreateTareaError, KanbanColumn, ProyectoId, Tarea, TareaDetails, TareaId, TaskBoard, add_days,
+    normalize_tags, today_iso,
+};
 
 use crate::app::{
     KANBAN_COLUMN_RENAME_ID, KanbanColumnMenu, NEW_KANBAN_COLUMN_ID, SEARCH_INPUT_ID,
@@ -7,25 +10,80 @@ use crate::app::{
 };
 use crate::message::Message;
 
+/// Everything the editor of a task can change, as it is now.
+fn details_of(tarea: &Tarea) -> TareaDetails {
+    TareaDetails {
+        title: tarea.title().to_owned(),
+        priority: tarea.priority(),
+        due_date: tarea.due_date().map(str::to_owned),
+        notes: tarea.notes().to_owned(),
+        tags: tarea.tags().to_vec(),
+        recurrence: tarea.recurrence(),
+    }
+}
+
 impl TaskflowApp {
+    /// Changes part of a task and keeps the rest.
+    pub(crate) fn change_tarea(&mut self, id: TareaId, change: impl FnOnce(&mut TareaDetails)) {
+        if let Some(tarea) = self.workspace.tarea(id) {
+            let mut details = details_of(tarea);
+            change(&mut details);
+            let _ = self.workspace.update_tarea(id, details);
+        }
+    }
+
     /// Applies the default priority from Settings to a newly created task.
     pub(crate) fn apply_default_priority(&mut self, id: TareaId) {
         let priority = self.settings.default_priority;
-        if priority == taskflow_core::Priority::None {
-            return;
+        if priority != taskflow_core::Priority::None {
+            self.change_tarea(id, |details| details.priority = priority);
         }
-        let Some(tarea) = self.workspace.tarea(id) else {
+    }
+
+    /// Creates a task on the board its project is using.
+    pub(crate) fn add_quick_task(
+        &mut self,
+        proyecto: ProyectoId,
+        title: &str,
+        due_date: Option<String>,
+    ) -> Result<TareaId, CreateTareaError> {
+        let board = self
+            .workspace
+            .proyecto(proyecto)
+            .map(|proyecto| proyecto.board())
+            .unwrap_or(TaskBoard::Checklist);
+        let id = match board {
+            TaskBoard::Checklist => self.workspace.create_tarea(proyecto, title)?,
+            TaskBoard::Kanban => {
+                self.workspace
+                    .create_kanban_tarea(proyecto, title, KanbanColumn::Todo)?
+            }
+        };
+        self.apply_default_priority(id);
+        if due_date.is_some() {
+            self.change_tarea(id, |details| details.due_date = due_date);
+        }
+        Ok(id)
+    }
+
+    /// Shows a project on one of its boards, wherever the user was.
+    pub(crate) fn open_proyecto_board(&mut self, proyecto: ProyectoId, board: TaskBoard) {
+        let Some(entorno) = self
+            .workspace
+            .proyecto(proyecto)
+            .map(|proyecto| proyecto.entorno_id())
+        else {
             return;
         };
-        let details = TareaDetails {
-            title: tarea.title().to_owned(),
-            priority,
-            due_date: tarea.due_date().map(str::to_owned),
-            notes: tarea.notes().to_owned(),
-            tags: tarea.tags().to_vec(),
-            recurrence: tarea.recurrence(),
-        };
-        let _ = self.workspace.update_tarea(id, details);
+        let _ = self.workspace.set_proyecto_board(proyecto, board);
+        self.agenda.close();
+        self.calendar.close();
+        self.settings_open = false;
+        self.selected_entorno = Some(entorno);
+        self.selected_proyecto = Some(proyecto);
+        self.showing_archived = None;
+        self.task_filter.clear();
+        self.close_overlays();
     }
 
     fn open_task_editor(&mut self, id: TareaId) -> Task<Message> {
@@ -38,17 +96,7 @@ impl TaskflowApp {
             return Task::none();
         };
 
-        let editor = TaskEditor::new(
-            id,
-            TareaDetails {
-                title: tarea.title().to_owned(),
-                priority: tarea.priority(),
-                due_date: tarea.due_date().map(str::to_owned),
-                notes: tarea.notes().to_owned(),
-                tags: tarea.tags().to_vec(),
-                recurrence: tarea.recurrence(),
-            },
-        );
+        let editor = TaskEditor::new(id, details_of(tarea));
 
         self.close_overlays();
         self.task_editor = Some(editor);
@@ -65,12 +113,17 @@ impl TaskflowApp {
                     && self.tarea_belongs_to_selected_proyecto(id)
                 {
                     self.close_overlays();
+                    self.kanban_scroll.begin(self.cursor);
                     self.kanban_drag.start(id);
                 }
             }
-            Message::HoverKanbanColumn(column) => self.kanban_drag.hover(Some(column)),
+            Message::HoverKanbanColumn(column) => {
+                self.kanban_scroll.hover(column);
+                self.kanban_drag.hover(Some(column));
+            }
             Message::HoverKanbanSlot { column, index } => {
                 if self.kanban_drag.dragged().is_some() {
+                    self.kanban_scroll.hover(column);
                     self.kanban_drag.hover_slot(column, index);
                 }
             }
@@ -78,12 +131,41 @@ impl TaskflowApp {
             Message::SelectTaskBoard(board) => {
                 if let Some(proyecto_id) = self.selected_proyecto {
                     let _ = self.workspace.set_proyecto_board(proyecto_id, board);
+                    self.showing_archived = None;
                     self.close_tarea_overlays();
                 }
+            }
+            Message::DuplicateTarea(id) => {
+                if let Ok(copy) = self.workspace.duplicate_tarea(id) {
+                    self.nav_tarea = Some(copy);
+                }
+                self.tarea_item_menu = None;
+            }
+            Message::ArchiveCompleted => {
+                if let Some(proyecto) = self.visible_proyecto() {
+                    let board = self.selected_board();
+                    self.workspace.archive_completed(proyecto, board);
+                }
+            }
+            Message::ToggleArchivedTareas => {
+                let shown = self.archived_list_open();
+                self.close_overlays();
+                self.showing_archived = self.visible_proyecto().filter(|_| !shown);
+            }
+            Message::SetTareaArchived(id, archived) => {
+                let _ = self.workspace.set_tarea_archived(id, archived);
+                self.tarea_item_menu = None;
+            }
+            Message::DeleteArchivedTarea(id) => {
+                let _ = self.workspace.delete_tarea(id);
+            }
+            Message::SetKanbanColumnLimit(id, limit) => {
+                let _ = self.workspace.set_kanban_column_limit(id, limit);
             }
             Message::StartCreateTarea => {
                 if self.selected_proyecto.is_some() && !self.creating_tarea {
                     self.close_overlays();
+                    self.showing_archived = None;
                     self.creating_tarea = true;
                     self.creating_kanban_column = None;
                     self.tarea_error = None;
@@ -470,6 +552,7 @@ impl TaskflowApp {
                     self.entorno_item_menu = None;
                     self.proyecto_item_menu = None;
                     self.tarea_item_menu = None;
+                    self.showing_archived = None;
                     return iced::widget::operation::focus(SEARCH_INPUT_ID);
                 }
             }

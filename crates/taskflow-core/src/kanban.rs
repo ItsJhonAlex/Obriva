@@ -28,6 +28,7 @@ pub struct KanbanColumnDef {
     name: String,
     position: usize,
     is_done: bool,
+    limit: Option<u16>,
 }
 
 impl KanbanColumnDef {
@@ -44,7 +45,28 @@ impl KanbanColumnDef {
             name,
             position,
             is_done,
+            limit: None,
         }
+    }
+
+    /// Adds the stored card limit to a restored column. Zero means no limit.
+    pub fn with_limit(mut self, limit: Option<u16>) -> Self {
+        self.set_limit(limit);
+        self
+    }
+
+    /// Most cards the column should hold. Going over it is allowed: the limit
+    /// is a warning, not a lock.
+    pub fn limit(&self) -> Option<u16> {
+        self.limit
+    }
+
+    pub fn is_over_limit(&self, cards: usize) -> bool {
+        self.limit.is_some_and(|limit| cards > usize::from(limit))
+    }
+
+    pub(crate) fn set_limit(&mut self, limit: Option<u16>) {
+        self.limit = limit.filter(|limit| *limit > 0);
     }
 
     pub fn id(&self) -> KanbanColumnId {

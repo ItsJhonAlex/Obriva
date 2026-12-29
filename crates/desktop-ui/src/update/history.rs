@@ -93,6 +93,8 @@ impl TaskflowApp {
             || self.editing_kanban_column.is_some()
             || self.task_editor.is_some()
             || self.cita_editor.is_some()
+            || self.palette.is_some()
+            || self.capture.is_some()
     }
 
     pub(crate) fn undo_workspace(&mut self) {
@@ -206,9 +208,28 @@ impl TaskflowApp {
         }
         if self
             .confirming_delete_cita
-            .is_some_and(|id| self.workspace.cita(id).is_none())
+            .as_ref()
+            .is_some_and(|(id, _)| self.workspace.cita(*id).is_none())
         {
             self.confirming_delete_cita = None;
+        }
+        if self
+            .nav_tarea
+            .is_some_and(|id| self.workspace.tarea(id).is_none())
+        {
+            self.nav_tarea = None;
+        }
+        if self.showing_archived != self.selected_proyecto {
+            self.showing_archived = None;
+        }
+        // Its rows and its project come from the workspace that was replaced.
+        self.palette = None;
+        if let Some(capture) = self.capture.as_mut()
+            && capture
+                .proyecto
+                .is_some_and(|id| self.workspace.proyecto(id).is_none())
+        {
+            capture.proyecto = None;
         }
         if let Some(editor) = self.cita_editor.as_mut() {
             let missing_cita = editor
@@ -224,7 +245,10 @@ impl TaskflowApp {
                 editor.proyecto_id = None;
             }
         }
-        if self.task_editor.is_none() && self.cita_editor.is_none() {
+        if self.cita_editor.is_none() {
+            self.confirming_save_cita = false;
+        }
+        if self.task_editor.is_none() && self.cita_editor.is_none() && self.capture.is_none() {
             self.confirming_discard = None;
         }
         if self

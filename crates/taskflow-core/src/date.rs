@@ -40,6 +40,11 @@ pub fn format_iso_date(year: i32, month: u32, day: u32) -> String {
 }
 
 pub fn today_iso() -> String {
+    local_now().0
+}
+
+/// Local date and minutes since midnight.
+pub fn local_now() -> (String, u16) {
     #[cfg(windows)]
     {
         #[repr(C)]
@@ -70,7 +75,10 @@ pub fn today_iso() -> String {
             milliseconds: 0,
         };
         unsafe { GetLocalTime(&mut now) };
-        format_iso_date(i32::from(now.year), u32::from(now.month), u32::from(now.day))
+        (
+            format_iso_date(i32::from(now.year), u32::from(now.month), u32::from(now.day)),
+            now.hour * 60 + now.minute,
+        )
     }
     #[cfg(not(windows))]
     {
@@ -80,8 +88,31 @@ pub fn today_iso() -> String {
             .unwrap_or(0);
         let days = secs.div_euclid(86_400);
         let (year, month, day) = civil_from_days(days);
-        format_iso_date(year, month, day)
+        (
+            format_iso_date(year, month, day),
+            (secs.rem_euclid(86_400) / 60) as u16,
+        )
     }
+}
+
+/// Minutes since 1970-01-01 00:00 for a local date and time, so two moments
+/// can be compared across midnight.
+pub fn minute_stamp(iso_date: &str, minutes: u16) -> Option<i64> {
+    let (year, month, day) = parse_iso_date(iso_date)?;
+    Some(days_from_civil(year, month, day) * 1440 + i64::from(minutes))
+}
+
+/// Local date of a `minute_stamp`.
+pub fn date_of_stamp(stamp: i64) -> String {
+    let (year, month, day) = civil_from_days(stamp.div_euclid(1440));
+    format_iso_date(year, month, day)
+}
+
+/// Days from `from` to `to`; negative when `to` is earlier.
+pub fn days_between(from: &str, to: &str) -> Option<i64> {
+    let (from_year, from_month, from_day) = parse_iso_date(from)?;
+    let (year, month, day) = parse_iso_date(to)?;
+    Some(days_from_civil(year, month, day) - days_from_civil(from_year, from_month, from_day))
 }
 
 pub fn add_days(iso_date: &str, delta_days: i64) -> Option<String> {

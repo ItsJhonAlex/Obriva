@@ -125,10 +125,12 @@ impl CalendarMonth {
     }
 }
 
-/// A timed appointment shown on the calendar together with its context.
-#[derive(Debug, Clone, Copy)]
+/// One date of a timed appointment shown on the calendar with its context.
+#[derive(Debug, Clone)]
 pub struct CalendarCita<'a> {
     pub cita: &'a Cita,
+    /// Date of this occurrence; `cita.date()` is the start of the series.
+    pub date: String,
     pub entorno_name: &'a str,
     pub project_name: Option<&'a str>,
     pub project_color: Option<AccentColor>,
@@ -143,10 +145,11 @@ fn compare_citas(a: &CalendarCita<'_>, b: &CalendarCita<'_>) -> std::cmp::Orderi
         .then_with(|| a.cita.id().get().cmp(&b.cita.id().get()))
 }
 
+/// Flags the appointments of one day that collide.
 fn mark_overlaps(citas: &mut [CalendarCita<'_>]) {
     for i in 0..citas.len() {
         for j in (i + 1)..citas.len() {
-            if citas[i].cita.overlaps(citas[j].cita) {
+            if citas[i].cita.overlaps_in_time(citas[j].cita) {
                 citas[i].overlaps = true;
                 citas[j].overlaps = true;
             }
@@ -179,7 +182,7 @@ impl Workspace {
         let mut items = Vec::new();
         for proyecto in self.proyectos().iter().filter(|proyecto| !proyecto.is_archived()) {
             for tarea in self.tareas_of(proyecto.id()) {
-                if tarea.due_date().is_some_and(|due| parse_iso_date(due).is_some()) {
+                if !tarea.is_archived() && tarea.due_date().is_some_and(|due| parse_iso_date(due).is_some()) {
                     items.push(CalendarTask {
                         tarea,
                         project_id: proyecto.id(),
@@ -247,7 +250,7 @@ impl Workspace {
         grouped
     }
 
-    fn build_calendar_cita<'a>(&'a self, cita: &'a Cita) -> CalendarCita<'a> {
+    fn build_calendar_cita<'a>(&'a self, cita: &'a Cita, date: String) -> CalendarCita<'a> {
         let entorno_name = self
             .entorno(cita.entorno_id())
             .map(|e| e.name())
@@ -255,6 +258,7 @@ impl Workspace {
         let proyecto = cita.proyecto_id().and_then(|id| self.proyecto(id));
         CalendarCita {
             cita,
+            date,
             entorno_name,
             project_name: proyecto.map(|p| p.name()),
             project_color: proyecto.map(|p| p.color()),
@@ -272,8 +276,8 @@ impl Workspace {
         let mut citas: Vec<CalendarCita<'a>> = self
             .citas()
             .iter()
-            .filter(|cita| cita.date() == iso_date && keep(cita))
-            .map(|cita| self.build_calendar_cita(cita))
+            .filter(|cita| cita.occurs_on(iso_date) && keep(cita))
+            .map(|cita| self.build_calendar_cita(cita, iso_date.to_owned()))
             .collect();
         citas.sort_by(compare_citas);
         mark_overlaps(&mut citas);
@@ -292,14 +296,15 @@ impl Workspace {
         let last = cells.last().map(|cell| cell.date.clone()).unwrap_or_default();
         let mut grouped: BTreeMap<String, Vec<CalendarCita<'a>>> = BTreeMap::new();
         for cita in self.citas() {
-            let date = cita.date();
-            if date < first.as_str() || date > last.as_str() || !keep(cita) {
+            if !keep(cita) {
                 continue;
             }
-            grouped
-                .entry(date.to_owned())
-                .or_default()
-                .push(self.build_calendar_cita(cita));
+            for date in cita.occurrences_between(&first, &last) {
+                grouped
+                    .entry(date.clone())
+                    .or_default()
+                    .push(self.build_calendar_cita(cita, date));
+            }
         }
         for citas in grouped.values_mut() {
             citas.sort_by(compare_citas);
@@ -577,6 +582,7 @@ mod tests {
             location: "Room B".to_owned(),
             notes: String::new(),
             color: AccentColor::Blue,
+            schedule: crate::CitaSchedule::default(),
         })
         .unwrap();
         ws.add_cita(crate::CitaDetails {
@@ -589,6 +595,7 @@ mod tests {
             location: String::new(),
             notes: String::new(),
             color: AccentColor::Green,
+            schedule: crate::CitaSchedule::default(),
         })
         .unwrap();
         ws.add_cita(crate::CitaDetails {
@@ -601,6 +608,7 @@ mod tests {
             location: "Zoom".to_owned(),
             notes: String::new(),
             color: AccentColor::Red,
+            schedule: crate::CitaSchedule::default(),
         })
         .unwrap();
 

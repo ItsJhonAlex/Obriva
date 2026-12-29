@@ -41,6 +41,10 @@ impl TaskflowApp {
                 self.settings.agenda_show_completed = show;
                 self.persist_settings()
             }
+            Message::SetTaskReminderHour(hour) => {
+                self.settings.task_reminder_hour = hour;
+                self.persist_settings()
+            }
             Message::OpenDataFolder => {
                 let Some(dir) = self.settings_data_dir() else {
                     return Task::none();

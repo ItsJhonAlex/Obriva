@@ -2,20 +2,25 @@ use iced::widget::{
     Column, Row, button, column, container, mouse_area, opaque, row, space, stack, text_editor,
 };
 use iced::{Border, Color, Element, Fill, Length, Padding};
-use taskflow_core::{AccentColor, PRESET_ICONS, Priority, Recurrence, Subtarea};
+use taskflow_core::{AccentColor, PRESET_ICONS, Priority, Subtarea};
+use taskflow_ui::picker::{DateField, Picker, TimeField};
 
+use super::agenda::quick_add_projects;
 use super::components::{
     Choice, caption, destructive, dot, error_text, field, icon_button, label, labeled, outline,
     pick, primary, quiet, ring_toggle, scroll, section_title, segmented, task_title,
 };
 use super::panels::{EntornoPanel, ProjectPanel, TaskPanel};
-use crate::app::{CitaEditor, TaskEditor};
+use super::pickers::{date_button, date_panel, recurrence_control, time_button, time_panel};
+use crate::app::{CAPTURE_TITLE_ID, Capture, CitaEditor, TaskEditor};
 use crate::message::Message;
 use crate::motion::Motion;
 use crate::theme::*;
 
 const DIALOG_MARGIN: f32 = 24.0;
 const DIALOG_PADDING: f32 = 24.0;
+/// Notices offered for an appointment, in minutes before it starts.
+const REMINDER_MINUTES: [u16; 7] = [0, 5, 10, 15, 30, 60, 1440];
 
 /// What every dialog needs to know about the window around it.
 #[derive(Clone, Copy)]
@@ -27,13 +32,13 @@ pub(super) struct DialogFrame<'a> {
 impl DialogFrame<'_> {
     /// Tallest scrollable body that still leaves the title and the buttons
     /// on screen.
-    fn body_max_height(self) -> f32 {
+    pub(super) fn body_max_height(self) -> f32 {
         let chrome = 2.0 * (DIALOG_MARGIN + DIALOG_PADDING) + scaled(110.0);
         (self.window_height - chrome).max(120.0)
     }
 
     /// Scrim plus a centred surface that rises a few pixels while it appears.
-    fn present<'a>(
+    pub(super) fn present<'a>(
         self,
         width: f32,
         on_dismiss: Message,
@@ -131,6 +136,131 @@ pub(super) fn discard_dialog<'a>(frame: DialogFrame<'a>) -> Element<'a, Message>
         ]
         .spacing(16),
     )
+}
+
+/// Question about an appointment that repeats: one date or all of them.
+fn series_dialog<'a>(
+    frame: DialogFrame<'a>,
+    title: &'static str,
+    detail: String,
+    whole_series: Element<'a, Message>,
+    only_this_one: Element<'a, Message>,
+    on_cancel: Message,
+) -> Element<'a, Message> {
+    frame.present(
+        440.0,
+        on_cancel.clone(),
+        column![
+            section_title(title),
+            label(detail, BODY, muted()),
+            footer(
+                None,
+                on_cancel,
+                row![whole_series, only_this_one].spacing(8)
+            ),
+        ]
+        .spacing(16),
+    )
+}
+
+pub(super) fn save_series_dialog<'a>(frame: DialogFrame<'a>) -> Element<'a, Message> {
+    let s = strings();
+    series_dialog(
+        frame,
+        s.save_series_title(),
+        s.save_series_detail().to_owned(),
+        outline(s.whole_series(), Message::SaveCitaSeries).into(),
+        primary(s.only_this_one(), Message::SaveCitaOccurrence).into(),
+        Message::CancelSaveCita,
+    )
+}
+
+pub(super) fn delete_series_dialog<'a>(
+    frame: DialogFrame<'a>,
+    name: &str,
+    date: &str,
+) -> Element<'a, Message> {
+    let s = strings();
+    series_dialog(
+        frame,
+        s.delete_appointment(),
+        s.delete_series_detail(name, date),
+        quiet(s.whole_series(), danger(), Message::ConfirmDeleteCita).into(),
+        destructive(s.only_this_one(), Message::ConfirmDeleteCitaOccurrence).into(),
+        Message::CancelDeleteCita,
+    )
+}
+
+/// Quick capture: title, project and date.
+pub(super) fn capture_dialog<'a>(
+    frame: DialogFrame<'a>,
+    capture: &'a Capture,
+    tareas: TaskPanel<'a>,
+) -> Element<'a, Message> {
+    let s = strings();
+    let projects: Vec<_> = quick_add_projects(tareas.workspace())
+        .into_iter()
+        .map(|(id, name)| Choice::new(id, name))
+        .collect();
+    if projects.is_empty() {
+        return frame.present(
+            440.0,
+            Message::CloseCapture,
+            column![
+                section_title(s.new_task()),
+                label(s.agenda_no_projects(), BODY, muted()),
+                row![
+                    space().width(Fill),
+                    quiet(s.cancel(), text_color(), Message::CloseCapture)
+                ],
+            ]
+            .spacing(16),
+        );
+    }
+
+    let date = date_field(
+        &capture.due_date,
+        Message::CaptureDateChanged,
+        Message::SaveCapture,
+    );
+    let fields = column![
+        field(s.tarea_title(), &capture.title)
+            .id(CAPTURE_TITLE_ID)
+            .size(scaled(BODY))
+            .on_input(Message::CaptureTitleChanged)
+            .on_submit(Message::SaveCapture),
+        labeled(
+            s.project_label(),
+            pick(
+                projects,
+                capture.proyecto,
+                s.agenda_add_to(),
+                false,
+                Message::CaptureProyectoChanged,
+            ),
+        ),
+        labeled(
+            s.due_date_label(),
+            with_date_panel(
+                row![date, date_button(DateField::Capture, tareas.picker)],
+                DateField::Capture,
+                &capture.due_date,
+                tareas.picker,
+                tareas.today,
+            ),
+        ),
+    ]
+    .spacing(16);
+    let form = column![
+        section_title(s.new_task()),
+        container(scroll(fields)).max_height(frame.body_max_height()),
+    ];
+    let form = with_error(form.spacing(16), capture.error.as_deref()).push(footer(
+        None,
+        Message::CloseCapture,
+        primary(s.create_tarea(), Message::SaveCapture),
+    ));
+    frame.present(440.0, Message::CloseCapture, form)
 }
 
 /// Dots inside rings: the selected colour closes its ring.
@@ -300,6 +430,20 @@ fn date_field<'a>(
         .on_submit(on_submit)
 }
 
+/// Controls of a date with its month below while it is open.
+fn with_date_panel<'a>(
+    controls: Row<'a, Message>,
+    date: DateField,
+    value: &str,
+    picker: Option<Picker>,
+    today: &str,
+) -> Element<'a, Message> {
+    column![controls.spacing(6).align_y(iced::Center)]
+        .push(date_panel(date, value, picker, today))
+        .spacing(8)
+        .into()
+}
+
 fn subtask_row<'a>(sub: &'a Subtarea, index: usize, total: usize) -> Element<'a, Message> {
     let id = sub.id();
     let fill = if sub.done() { 1.0 } else { 0.0 };
@@ -365,8 +509,7 @@ pub(super) fn task_editor_dialog<'a>(
     frame: DialogFrame<'a>,
     editor: &'a TaskEditor,
     subtareas: &'a [Subtarea],
-    title_input_id: &'static str,
-    tag_input_id: &'static str,
+    tareas: TaskPanel<'a>,
 ) -> Element<'a, Message> {
     let s = strings();
     let priorities = segmented(Priority::ALL.into_iter().map(|priority| {
@@ -376,33 +519,29 @@ pub(super) fn task_editor_dialog<'a>(
             Message::TaskEditorPriorityChanged(priority),
         )
     }));
-    let recurrences = pick(
-        Recurrence::ALL
-            .into_iter()
-            .map(|recurrence| Choice::new(recurrence, s.recurrence(recurrence)))
-            .collect(),
-        Some(editor.recurrence),
-        "",
-        false,
-        Message::TaskEditorRecurrenceChanged,
+    let recurrences = recurrence_control(editor.recurrence, Message::TaskEditorRecurrenceChanged);
+    let due = with_date_panel(
+        row![
+            date_field(
+                &editor.due_date,
+                Message::TaskEditorDueDateChanged,
+                Message::SaveTaskEditor
+            ),
+            date_button(DateField::TaskDue, tareas.picker),
+            outline(s.today(), Message::TaskEditorSetDueToday),
+            outline(s.tomorrow(), Message::TaskEditorSetDueTomorrow),
+            quiet(s.clear_filters(), muted(), Message::TaskEditorClearDue),
+        ],
+        DateField::TaskDue,
+        &editor.due_date,
+        tareas.picker,
+        tareas.today,
     );
-    let due = row![
-        date_field(
-            &editor.due_date,
-            Message::TaskEditorDueDateChanged,
-            Message::SaveTaskEditor
-        ),
-        outline(s.today(), Message::TaskEditorSetDueToday),
-        outline(s.tomorrow(), Message::TaskEditorSetDueTomorrow),
-        quiet(s.clear_filters(), muted(), Message::TaskEditorClearDue),
-    ]
-    .spacing(6)
-    .align_y(iced::Center);
 
     let mut tags = column![
         row![
             field(s.tag_placeholder(), &editor.tag_input)
-                .id(tag_input_id)
+                .id(tareas.editor_tag_input_id)
                 .on_input(Message::TaskEditorTagInputChanged)
                 .on_submit(Message::TaskEditorAddTag),
             add_button(Message::TaskEditorAddTag),
@@ -426,7 +565,7 @@ pub(super) fn task_editor_dialog<'a>(
         labeled(
             s.tarea_title(),
             field(s.tarea_title(), &editor.title)
-                .id(title_input_id)
+                .id(tareas.editor_title_input_id)
                 .size(scaled(BODY))
                 .on_input(Message::TaskEditorTitleChanged)
                 .on_submit(Message::SaveTaskEditor)
@@ -455,6 +594,46 @@ pub(super) fn task_editor_dialog<'a>(
     frame.present(540.0, Message::CloseTaskEditor, form)
 }
 
+/// Last day of an appointment that repeats.
+fn repeat_until<'a>(editor: &'a CitaEditor, tareas: TaskPanel<'a>) -> Element<'a, Message> {
+    let input = date_field(
+        &editor.until,
+        Message::CitaEditorUntilChanged,
+        Message::SaveCitaEditor,
+    );
+    labeled(
+        strings().repeat_until_label(),
+        with_date_panel(
+            row![input, date_button(DateField::CitaUntil, tareas.picker)],
+            DateField::CitaUntil,
+            &editor.until,
+            tareas.picker,
+            tareas.today,
+        ),
+    )
+}
+
+fn reminder_pick<'a>(current: Option<u16>) -> Element<'a, Message> {
+    let mut options = vec![None];
+    options.extend(REMINDER_MINUTES.map(Some));
+    // A backup can bring a notice that is not in the list.
+    if !options.contains(&current) {
+        options.push(current);
+        options.sort();
+    }
+    let options = options
+        .into_iter()
+        .map(|notice| Choice::new(notice, strings().reminder_option(notice)))
+        .collect();
+    pick(
+        options,
+        Some(current),
+        "",
+        false,
+        Message::CitaEditorReminderChanged,
+    )
+}
+
 pub(super) fn cita_editor_dialog<'a>(
     frame: DialogFrame<'a>,
     editor: &'a CitaEditor,
@@ -468,35 +647,58 @@ pub(super) fn cita_editor_dialog<'a>(
     } else {
         s.new_appointment_title()
     };
-    let date = row![
-        date_field(
-            &editor.date,
-            Message::CitaEditorDateChanged,
-            Message::SaveCitaEditor
-        )
-        .id(ids.cita_date_input_id),
-        outline(s.today(), Message::CitaEditorSetDateToday),
-        outline(s.tomorrow(), Message::CitaEditorSetDateTomorrow),
+    let picker = ids.picker;
+    let date = with_date_panel(
+        row![
+            date_field(
+                &editor.date,
+                Message::CitaEditorDateChanged,
+                Message::SaveCitaEditor
+            )
+            .id(ids.cita_date_input_id),
+            date_button(DateField::CitaDate, picker),
+            outline(s.today(), Message::CitaEditorSetDateToday),
+            outline(s.tomorrow(), Message::CitaEditorSetDateTomorrow),
+        ],
+        DateField::CitaDate,
+        &editor.date,
+        picker,
+        ids.today,
+    );
+    let start = row![
+        field("09:00", &editor.start_time)
+            .id(ids.cita_start_input_id)
+            .on_input(Message::CitaEditorStartTimeChanged)
+            .on_submit(Message::SaveCitaEditor),
+        time_button(TimeField::CitaStart, picker),
+    ];
+    let end = row![
+        field("10:00", &editor.end_time)
+            .id(ids.cita_end_input_id)
+            .on_input(Message::CitaEditorEndTimeChanged)
+            .on_submit(Message::SaveCitaEditor),
+        time_button(TimeField::CitaEnd, picker),
+    ];
+    let clock = match picker {
+        Some(Picker::Time(TimeField::CitaStart)) => Some(time_panel(&editor.start_time)),
+        Some(Picker::Time(TimeField::CitaEnd)) => Some(time_panel(&editor.end_time)),
+        _ => None,
+    };
+    let times = column![
+        row![
+            labeled(
+                s.appointment_start_label(),
+                start.spacing(6).align_y(iced::Center)
+            ),
+            labeled(
+                s.appointment_end_label(),
+                end.spacing(6).align_y(iced::Center)
+            ),
+        ]
+        .spacing(12)
     ]
-    .spacing(6)
-    .align_y(iced::Center);
-    let times = row![
-        labeled(
-            s.appointment_start_label(),
-            field("09:00", &editor.start_time)
-                .id(ids.cita_start_input_id)
-                .on_input(Message::CitaEditorStartTimeChanged)
-                .on_submit(Message::SaveCitaEditor)
-        ),
-        labeled(
-            s.appointment_end_label(),
-            field("10:00", &editor.end_time)
-                .id(ids.cita_end_input_id)
-                .on_input(Message::CitaEditorEndTimeChanged)
-                .on_submit(Message::SaveCitaEditor)
-        ),
-    ]
-    .spacing(12);
+    .push(clock)
+    .spacing(8);
 
     let mut fields = column![
         field(s.appointment_title_placeholder(), &editor.title)
@@ -507,13 +709,24 @@ pub(super) fn cita_editor_dialog<'a>(
         labeled(s.appointment_date_label(), date),
         times,
         labeled(
-            s.appointment_location_label(),
-            field(s.appointment_location_placeholder(), &editor.location)
-                .id(ids.cita_location_input_id)
-                .on_input(Message::CitaEditorLocationChanged)
-                .on_submit(Message::SaveCitaEditor)
+            s.recurrence_label(),
+            recurrence_control(editor.recurrence, Message::CitaEditorRecurrenceChanged)
         ),
     ]
+    .push(
+        editor
+            .recurrence
+            .is_recurring()
+            .then(|| repeat_until(editor, ids)),
+    )
+    .push(labeled(s.reminder_label(), reminder_pick(editor.reminder)))
+    .push(labeled(
+        s.appointment_location_label(),
+        field(s.appointment_location_placeholder(), &editor.location)
+            .id(ids.cita_location_input_id)
+            .on_input(Message::CitaEditorLocationChanged)
+            .on_submit(Message::SaveCitaEditor),
+    ))
     .spacing(16);
 
     if entornos.len() > 1 {

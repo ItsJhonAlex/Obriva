@@ -1,9 +1,13 @@
 pub mod agenda;
 pub mod calendar;
+pub mod edge_scroll;
 pub mod history;
 pub mod kanban_drag;
 pub mod layout;
 pub mod menu;
+pub mod navigation;
+pub mod palette;
+pub mod picker;
 pub mod ring;
 pub mod shortcuts;
 pub mod sidebar;
