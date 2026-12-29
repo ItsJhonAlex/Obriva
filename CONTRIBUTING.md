@@ -18,7 +18,7 @@ By participating in this project you agree to keep discussions respectful and co
 
 ## Prerequisites
 
-- **Rust:** a stable toolchain with support for **edition 2024** (Rust 1.85 or newer). Install it with [rustup](https://rustup.rs/).
+- **Rust:** a stable toolchain with support for **edition 2024** and `File::try_lock` (Rust 1.89 or newer). Install it with [rustup](https://rustup.rs/).
 - **Components:** `rustfmt` and `clippy`:
 
   ```bash

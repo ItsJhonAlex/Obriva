@@ -12,7 +12,8 @@ use super::components::{
 };
 use crate::message::Message;
 use crate::settings::{
-    AppSettings, BackupEntry, LanguageSetting, StartupView, ThemeSettingPref, WorkspaceStats,
+    AppSettings, BackupEntry, DAILY_BACKUPS_KEPT, LanguageSetting, StartupView, ThemeSettingPref,
+    WorkspaceStats,
 };
 use crate::theme::*;
 
@@ -25,6 +26,7 @@ pub struct SettingsPanel<'a> {
     pub viewport: Viewport,
     pub look_active: bool,
     pub stats: WorkspaceStats,
+    pub unreadable_citas: usize,
     pub db_path: &'a str,
     pub notice: Option<&'a SettingsNotice>,
     pub backups: &'a [BackupEntry],
@@ -218,21 +220,23 @@ fn data_section<'a>(panel: SettingsPanel<'a>) -> Element<'a, Message> {
     // Paths have no spaces to wrap at.
     let path = label(panel.db_path, CONTROL, text_color()).wrapping(Wrapping::WordOrGlyph);
 
-    section(
-        s.settings_data(),
-        vec![
-            meta_line(counts),
-            labeled(s.settings_database(), path),
-            row![
-                primary(s.settings_create_backup(), Message::CreateJsonBackup),
-                outline(s.settings_open_folder(), Message::OpenDataFolder),
-            ]
-            .spacing(8)
-            .into(),
-            backup_list(panel),
-            import_from_path(panel),
-        ],
-    )
+    let mut rows = vec![meta_line(counts)];
+    if panel.unreadable_citas > 0 {
+        rows.push(caption(s.settings_unreadable_citas(panel.unreadable_citas)).into());
+    }
+    rows.extend([
+        labeled(s.settings_database(), path),
+        row![
+            primary(s.settings_create_backup(), Message::CreateJsonBackup),
+            outline(s.settings_open_folder(), Message::OpenDataFolder),
+        ]
+        .spacing(8)
+        .into(),
+        caption(s.settings_auto_backup_hint(DAILY_BACKUPS_KEPT)).into(),
+        backup_list(panel),
+        import_from_path(panel),
+    ]);
+    section(s.settings_data(), rows)
 }
 
 fn format_size(bytes: u64) -> String {

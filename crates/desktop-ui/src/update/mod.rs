@@ -182,6 +182,7 @@ impl TaskflowApp {
             | Message::BackupsListed(_)
             | Message::SettingsSaved(_)
             | Message::BackupCreated(_)
+            | Message::DailyBackupFinished(_)
             | Message::BackupImported { .. }
             | Message::DataFolderOpened(_) => self.handle_settings_message(message),
             Message::Undo
@@ -198,7 +199,10 @@ impl TaskflowApp {
             Message::WindowReady => {
                 self.motion
                     .set_reduced(crate::material::system_reduces_motion());
-                crate::app::apply_material(&self.look)
+                Task::batch([
+                    crate::app::apply_material(&self.look),
+                    self.start_daily_backup(),
+                ])
             }
             Message::Frame(now) => {
                 self.motion.tick(now);

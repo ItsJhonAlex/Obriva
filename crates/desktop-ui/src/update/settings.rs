@@ -2,7 +2,7 @@ use crate::app::TaskflowApp;
 use crate::message::Message;
 use crate::settings::{
     data_dir, import_json_backup, list_json_backups, local_timestamp, save_settings, settings_path,
-    write_backup,
+    write_backup, write_daily_backup,
 };
 use crate::view::settings::SettingsNotice;
 use iced::Task;
@@ -77,10 +77,22 @@ impl TaskflowApp {
             }
             Message::BackupCreated(result) => {
                 self.settings_notice = Some(match result {
-                    Ok(filename) => SettingsNotice::BackupSaved(filename),
+                    Ok(filename) => {
+                        self.daily_backup_error = None;
+                        SettingsNotice::BackupSaved(filename)
+                    }
                     Err(()) => SettingsNotice::BackupFailed,
                 });
                 self.refresh_backups()
+            }
+            Message::DailyBackupFinished(ok) => {
+                self.daily_backup_error =
+                    (!ok).then(|| crate::theme::strings().daily_backup_failed().to_owned());
+                if self.settings_open {
+                    self.refresh_backups()
+                } else {
+                    Task::none()
+                }
             }
             Message::DismissSettingsNotice => {
                 self.settings_notice = None;
@@ -167,6 +179,25 @@ impl TaskflowApp {
         Task::perform(
             async move { list_json_backups(&dir) },
             Message::BackupsListed,
+        )
+    }
+
+    /// Saves the automatic backup of `today` in the background.
+    ///
+    /// An empty workspace is skipped, and so is one whose data failed to load:
+    /// either would push good backups out of the rotation.
+    pub(crate) fn start_daily_backup(&self) -> Task<Message> {
+        if !self.persist_enabled || self.workspace.entornos().is_empty() {
+            return Task::none();
+        }
+        let Some(dir) = self.settings_data_dir() else {
+            return Task::none();
+        };
+        let workspace = self.workspace.clone();
+        let today = self.today.clone();
+        Task::perform(
+            async move { write_daily_backup(&dir, &workspace, &today).is_ok() },
+            Message::DailyBackupFinished,
         )
     }
 

@@ -1,8 +1,13 @@
-use std::collections::HashMap;
+mod instance;
+
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
+
+pub use instance::{InstanceLock, InstanceLockError, acquire_instance_lock, instance_lock_path};
 use taskflow_core::{
     AccentColor, Cita, CitaId, DEFAULT_KANBAN_COLUMNS, Entorno, EntornoId, KanbanColumn,
     KanbanColumnDef, KanbanColumnId, Priority, Proyecto, ProyectoId, Recurrence, Subtarea,
@@ -34,33 +39,87 @@ impl Default for UiPrefs {
 pub struct LoadedApp {
     pub workspace: Workspace,
     pub prefs: UiPrefs,
+    /// Appointments that could not be read. They stay in the database.
+    pub unreadable_citas: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoadError {
     Corrupt,
+    /// A newer Obriva wrote this database. Nothing was changed.
+    NewerSchema,
+    /// The copy that precedes a migration failed, so nothing was migrated.
+    MigrationBackup,
 }
 
 impl LoadError {
     pub fn message(self) -> &'static str {
         match self {
             Self::Corrupt => "No se pudieron cargar los datos guardados. Se inició vacío.",
+            Self::NewerSchema => "Los datos son de una versión más nueva de Obriva.",
+            Self::MigrationBackup => "No se pudo crear la copia previa a la actualización.",
         }
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveError {
     Io,
     Database,
+    /// A newer Obriva wrote this database. Nothing was changed.
+    NewerSchema,
 }
 
 impl SaveError {
     pub fn message(self) -> &'static str {
         match self {
             Self::Io | Self::Database => "No se pudieron guardar los cambios.",
+            Self::NewerSchema => "Los datos son de una versión más nueva de Obriva.",
         }
     }
+}
+
+/// Internal failure, mapped to `LoadError` or `SaveError` at the boundary.
+#[derive(Debug)]
+enum StoreError {
+    Database,
+    NewerSchema,
+    MigrationBackup,
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::Database
+    }
+}
+
+impl From<StoreError> for LoadError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Database => Self::Corrupt,
+            StoreError::NewerSchema => Self::NewerSchema,
+            StoreError::MigrationBackup => Self::MigrationBackup,
+        }
+    }
+}
+
+impl From<StoreError> for SaveError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Database | StoreError::MigrationBackup => Self::Database,
+            StoreError::NewerSchema => Self::NewerSchema,
+        }
+    }
+}
+
+/// Folder next to the database that holds every kind of backup.
+pub const BACKUPS_DIR: &str = "backups";
+
+fn backups_dir(db_path: &Path) -> PathBuf {
+    db_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(BACKUPS_DIR)
 }
 
 pub fn default_db_path() -> PathBuf {
@@ -110,12 +169,13 @@ pub fn load(path: &Path) -> Result<LoadedApp, LoadError> {
         return Ok(LoadedApp {
             workspace: Workspace::new(),
             prefs: UiPrefs::default(),
+            unreadable_citas: 0,
         });
     }
 
     let connection = Connection::open(path).map_err(|_| LoadError::Corrupt)?;
     let _ = connection.pragma_update(None, "foreign_keys", "ON");
-    read_app(&connection).map_err(|_| LoadError::Corrupt)
+    Ok(read_app(&connection, &backups_dir(path))?)
 }
 
 pub fn save(path: &Path, workspace: &Workspace, prefs: &UiPrefs) -> Result<(), SaveError> {
@@ -125,11 +185,136 @@ pub fn save(path: &Path, workspace: &Workspace, prefs: &UiPrefs) -> Result<(), S
 
     let mut connection = Connection::open(path).map_err(|_| SaveError::Database)?;
     let _ = connection.pragma_update(None, "foreign_keys", "ON");
-    write_app(&mut connection, workspace, prefs).map_err(|_| SaveError::Database)
+    Ok(write_app(
+        &mut connection,
+        workspace,
+        prefs,
+        &backups_dir(path),
+    )?)
 }
 
-fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
-    ensure_schema(connection)?;
+const SELECT_CITAS: &str =
+    "SELECT id, entorno_id, proyecto_id, title, date, start_time, end_time, location, notes, color
+     FROM citas ORDER BY date, start_time, end_time, id";
+const CITA_COLUMNS: usize = 10;
+
+/// Reads a `SELECT_CITAS` row. `None` means that its title, date or times are
+/// not valid, so the app cannot show it.
+fn parse_cita(row: &Row<'_>) -> rusqlite::Result<Option<Cita>> {
+    let start_raw: String = row.get(5)?;
+    let end_raw: String = row.get(6)?;
+    let Some(start_time) = TimeOfDay::parse(&start_raw) else {
+        return Ok(None);
+    };
+    let Some(end_time) = TimeOfDay::parse(&end_raw) else {
+        return Ok(None);
+    };
+    if end_time <= start_time {
+        return Ok(None);
+    }
+    let date: String = row.get(4)?;
+    if !taskflow_core::is_valid_iso_date(&date) {
+        return Ok(None);
+    }
+    let title: String = row.get(3)?;
+    if title.trim().is_empty() {
+        return Ok(None);
+    }
+    let color = AccentColor::from_key(&row.get::<_, String>(9)?);
+    Ok(Some(Cita::restore(
+        CitaId::new(row.get::<_, i64>(0)? as u64),
+        EntornoId::new(row.get::<_, i64>(1)? as u64),
+        row.get::<_, Option<i64>>(2)?
+            .map(|id| ProyectoId::new(id as u64)),
+        title,
+        date,
+        start_time,
+        end_time,
+        row.get(7)?,
+        row.get(8)?,
+        color,
+    )))
+}
+
+/// Raw values of the appointments that `parse_cita` rejects.
+fn read_unreadable_citas(connection: &Connection) -> rusqlite::Result<Vec<Vec<Value>>> {
+    let mut statement = connection.prepare(SELECT_CITAS)?;
+    let mut rows = statement.query([])?;
+    let mut unreadable = Vec::new();
+    while let Some(row) = rows.next()? {
+        if parse_cita(row)?.is_none() {
+            unreadable.push(
+                (0..CITA_COLUMNS)
+                    .map(|index| row.get(index))
+                    .collect::<rusqlite::Result<Vec<Value>>>()?,
+            );
+        }
+    }
+    Ok(unreadable)
+}
+
+/// Puts back the appointments that the app could not read, so that a save does
+/// not delete data the user never saw. As with any other appointment, they go
+/// away with their space and lose the link to a deleted project.
+fn restore_unreadable_citas(
+    connection: &Connection,
+    workspace: &Workspace,
+    unreadable: Vec<Vec<Value>>,
+) -> rusqlite::Result<()> {
+    if unreadable.is_empty() {
+        return Ok(());
+    }
+    let entornos: HashSet<i64> = workspace
+        .entornos()
+        .iter()
+        .map(|entorno| entorno.id().get() as i64)
+        .collect();
+    let proyectos: HashSet<i64> = workspace
+        .proyectos()
+        .iter()
+        .map(|proyecto| proyecto.id().get() as i64)
+        .collect();
+    let taken: HashSet<i64> = workspace
+        .citas()
+        .iter()
+        .map(|cita| cita.id().get() as i64)
+        .collect();
+    let mut next_id = unreadable
+        .iter()
+        .filter_map(|cita| match cita[0] {
+            Value::Integer(id) => Some(id),
+            _ => None,
+        })
+        .chain(taken.iter().copied())
+        .max()
+        .unwrap_or(0)
+        + 1;
+
+    let mut insert = connection.prepare(
+        "INSERT INTO citas (
+            id, entorno_id, proyecto_id, title, date, start_time, end_time, location, notes, color
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+    )?;
+    for mut cita in unreadable {
+        if !matches!(cita[1], Value::Integer(id) if entornos.contains(&id)) {
+            continue;
+        }
+        if matches!(cita[2], Value::Integer(id) if !proyectos.contains(&id)) {
+            cita[2] = Value::Null;
+        }
+        // The workspace does not know about these rows, so it can hand out the
+        // same id to a new appointment.
+        if matches!(cita[0], Value::Integer(id) if taken.contains(&id)) {
+            cita[0] = Value::Integer(next_id);
+            next_id += 1;
+        }
+        insert.execute(rusqlite::params_from_iter(cita))?;
+    }
+    Ok(())
+}
+
+fn read_app(connection: &Connection, backups: &Path) -> Result<LoadedApp, StoreError> {
+    ensure_schema(connection, backups)?;
 
     let mut entornos = Vec::new();
     {
@@ -287,49 +472,14 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
         .unwrap_or_default();
 
     let mut citas = Vec::new();
+    let mut unreadable_citas = 0;
     {
-        let mut statement = connection.prepare(
-            "SELECT id, entorno_id, proyecto_id, title, date, start_time, end_time, location, notes, color
-             FROM citas ORDER BY date, start_time, end_time, id",
-        )?;
-        let rows = statement.query_map([], |row| {
-            let start_raw: String = row.get(5)?;
-            let end_raw: String = row.get(6)?;
-            let Some(start_time) = TimeOfDay::parse(&start_raw) else {
-                return Ok(None);
-            };
-            let Some(end_time) = TimeOfDay::parse(&end_raw) else {
-                return Ok(None);
-            };
-            if end_time <= start_time {
-                return Ok(None);
-            }
-            let date: String = row.get(4)?;
-            if !taskflow_core::is_valid_iso_date(&date) {
-                return Ok(None);
-            }
-            let title: String = row.get(3)?;
-            if title.trim().is_empty() {
-                return Ok(None);
-            }
-            let color = AccentColor::from_key(&row.get::<_, String>(9)?);
-            Ok(Some(Cita::restore(
-                CitaId::new(row.get::<_, i64>(0)? as u64),
-                EntornoId::new(row.get::<_, i64>(1)? as u64),
-                row.get::<_, Option<i64>>(2)?
-                    .map(|id| ProyectoId::new(id as u64)),
-                title,
-                date,
-                start_time,
-                end_time,
-                row.get(7)?,
-                row.get(8)?,
-                color,
-            )))
-        })?;
+        let mut statement = connection.prepare(SELECT_CITAS)?;
+        let rows = statement.query_map([], parse_cita)?;
         for row in rows {
-            if let Some(cita) = row? {
-                citas.push(cita);
+            match row? {
+                Some(cita) => citas.push(cita),
+                None => unreadable_citas += 1,
             }
         }
     }
@@ -343,6 +493,7 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
             citas,
         ),
         prefs,
+        unreadable_citas,
     })
 }
 
@@ -350,9 +501,11 @@ fn write_app(
     connection: &mut Connection,
     workspace: &Workspace,
     prefs: &UiPrefs,
-) -> rusqlite::Result<()> {
-    ensure_schema(connection)?;
-    let transaction = connection.transaction()?;
+    backups: &Path,
+) -> Result<(), StoreError> {
+    ensure_schema(connection, backups)?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let unreadable_citas = read_unreadable_citas(&transaction)?;
     transaction.execute("DELETE FROM citas", [])?;
     transaction.execute("DELETE FROM subtareas", [])?;
     transaction.execute("DELETE FROM tareas", [])?;
@@ -469,6 +622,7 @@ fn write_app(
             ))?;
         }
     }
+    restore_unreadable_citas(&transaction, workspace, unreadable_citas)?;
 
     transaction.execute(
         "INSERT INTO app_state (
@@ -488,7 +642,8 @@ fn write_app(
             prefs.sidebar_size,
         ),
     )?;
-    transaction.commit()
+    transaction.commit()?;
+    Ok(())
 }
 
 const SCHEMA_VERSION: i32 = 8;
@@ -497,12 +652,73 @@ fn schema_version(connection: &Connection) -> rusqlite::Result<i32> {
     connection.query_row("PRAGMA user_version", [], |row| row.get(0))
 }
 
-fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
+/// Brings the database to `SCHEMA_VERSION`. A newer database is rejected: a
+/// save would drop whatever this version does not know about.
+fn ensure_schema(connection: &Connection, backups: &Path) -> Result<(), StoreError> {
     let current = schema_version(connection)?;
-    if current >= SCHEMA_VERSION {
+    if current > SCHEMA_VERSION {
+        return Err(StoreError::NewerSchema);
+    }
+    if current == SCHEMA_VERSION {
         return Ok(());
     }
 
+    let has_tables: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table')",
+        [],
+        |row| row.get(0),
+    )?;
+    let backup = if has_tables {
+        Some(
+            backup_before_migration(connection, backups, current)
+                .map_err(|_| StoreError::MigrationBackup)?,
+        )
+    } else {
+        None
+    };
+
+    // All or nothing: a failed step leaves the previous schema in place.
+    let migrated = Transaction::new_unchecked(connection, TransactionBehavior::Immediate).and_then(
+        |transaction| {
+            migrate_schema(&transaction, current)?;
+            transaction.commit()
+        },
+    );
+    if migrated.is_err()
+        && let Some(backup) = backup
+        && schema_version(connection).is_ok_and(|version| version == current)
+    {
+        // The database is as it was, so do not pile up a copy on every launch.
+        let _ = fs::remove_file(backup);
+    }
+    Ok(migrated?)
+}
+
+/// Copies the database to `backups/obriva-pre-migration-v<version>.db`.
+fn backup_before_migration(
+    connection: &Connection,
+    backups: &Path,
+    version: i32,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    fs::create_dir_all(backups)?;
+    let name = format!("obriva-pre-migration-v{version}");
+    let mut path = backups.join(format!("{name}.db"));
+    let mut suffix = 2;
+    while path.exists() {
+        path = backups.join(format!("{name}-{suffix}.db"));
+        suffix += 1;
+    }
+    let tmp = path.with_extension("db.tmp");
+    if tmp.exists() {
+        fs::remove_file(&tmp)?;
+    }
+    let target = tmp.to_str().ok_or("backup path is not valid UTF-8")?;
+    connection.execute("VACUUM INTO ?1", [target])?;
+    fs::rename(&tmp, &path)?;
+    Ok(path)
+}
+
+fn migrate_schema(connection: &Connection, current: i32) -> rusqlite::Result<()> {
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS entornos (
             id INTEGER PRIMARY KEY,
@@ -837,7 +1053,8 @@ mod tests {
 
     #[test]
     fn loads_legacy_tareas_as_checklist() {
-        let path = temp_db("legacy-tareas");
+        let root = temp_root("legacy-tareas");
+        let path = root.join("obriva.db");
         {
             let connection = rusqlite::Connection::open(&path).unwrap();
             connection
@@ -886,7 +1103,7 @@ mod tests {
             TaskBoard::Checklist
         );
 
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -995,6 +1212,225 @@ mod rich_migration_tests {
         std::env::temp_dir().join(format!("obriva_{name}_{nanos}.db"))
     }
 
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = temp_db(name).with_extension("dir");
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A small database stamped as schema 5, before appointments existed.
+    fn create_v5_database(path: &Path) {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Casa").unwrap();
+        ws.create_tarea(p, "Leche").unwrap();
+        save(path, &ws, &UiPrefs::default()).unwrap();
+        Connection::open(path)
+            .unwrap()
+            .execute_batch(
+                "DROP TABLE citas;
+                 ALTER TABLE tareas DROP COLUMN recurrence;
+                 ALTER TABLE tareas DROP COLUMN recurrence_day;
+                 PRAGMA user_version = 5;",
+            )
+            .unwrap();
+    }
+
+    fn table_exists(connection: &Connection, name: &str) -> bool {
+        connection
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+                [name],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn rejects_a_newer_schema_without_touching_it() {
+        let dir = temp_dir("newer_schema");
+        let path = dir.join("obriva.db");
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Casa").unwrap();
+        ws.create_tarea(p, "Leche").unwrap();
+        save(&path, &ws, &UiPrefs::default()).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(&format!(
+                "ALTER TABLE tareas ADD COLUMN future TEXT;
+                 UPDATE tareas SET future = 'keep me';
+                 PRAGMA user_version = {};",
+                SCHEMA_VERSION + 1
+            ))
+            .unwrap();
+        let before = fs::read(&path).unwrap();
+
+        assert_eq!(load(&path).unwrap_err(), LoadError::NewerSchema);
+        assert_eq!(
+            save(&path, &Workspace::new(), &UiPrefs::default()).unwrap_err(),
+            SaveError::NewerSchema
+        );
+
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copies_the_database_before_migrating_it() {
+        let dir = temp_dir("pre_migration");
+        let path = dir.join("obriva.db");
+        create_v5_database(&path);
+
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.workspace.tareas().len(), 1);
+
+        let backups = dir.join(BACKUPS_DIR);
+        let copy = backups.join("obriva-pre-migration-v5.db");
+        {
+            let connection = Connection::open(&copy).unwrap();
+            assert_eq!(schema_version(&connection).unwrap(), 5);
+            assert!(!table_exists(&connection, "citas"));
+            let title: String = connection
+                .query_row("SELECT title FROM tareas", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(title, "Leche");
+        }
+
+        // An up-to-date database is not copied again.
+        load(&path).unwrap();
+        save(&path, &loaded.workspace, &loaded.prefs).unwrap();
+        assert_eq!(fs::read_dir(&backups).unwrap().count(), 1);
+
+        // A second migration from the same version keeps the first copy.
+        fs::remove_file(&path).unwrap();
+        create_v5_database(&path);
+        load(&path).unwrap();
+        assert!(backups.join("obriva-pre-migration-v5-2.db").is_file());
+        assert!(copy.is_file());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn does_not_migrate_when_the_copy_fails() {
+        let dir = temp_dir("pre_migration_blocked");
+        let path = dir.join("obriva.db");
+        create_v5_database(&path);
+        fs::write(dir.join(BACKUPS_DIR), "a file where the folder should be").unwrap();
+
+        assert_eq!(load(&path).unwrap_err(), LoadError::MigrationBackup);
+
+        let connection = Connection::open(&path).unwrap();
+        assert_eq!(schema_version(&connection).unwrap(), 5);
+        assert!(!table_exists(&connection, "citas"));
+        drop(connection);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_migration_leaves_the_previous_schema() {
+        let dir = temp_dir("failed_migration");
+        let path = dir.join("obriva.db");
+        create_v5_database(&path);
+        // `citas` is created before this view makes `ALTER TABLE` fail.
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE tareas RENAME TO tareas_real;
+                 CREATE VIEW tareas AS SELECT id, title FROM tareas_real;",
+            )
+            .unwrap();
+
+        assert_eq!(load(&path).unwrap_err(), LoadError::Corrupt);
+
+        let connection = Connection::open(&path).unwrap();
+        assert_eq!(schema_version(&connection).unwrap(), 5);
+        assert!(!table_exists(&connection, "citas"));
+        assert_eq!(fs::read_dir(dir.join(BACKUPS_DIR)).unwrap().count(), 0);
+        drop(connection);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_keeps_unreadable_citas() {
+        let path = temp_db("unreadable_citas");
+        let mut ws = Workspace::new();
+        let personal = ws.create_entorno("Personal").unwrap();
+        let trabajo = ws.create_entorno("Trabajo").unwrap();
+        let casa = ws.create_proyecto(personal, "Casa").unwrap();
+        save(&path, &ws, &UiPrefs::default()).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        conn.execute(
+            "INSERT INTO citas (id, entorno_id, proyecto_id, title, date, start_time, end_time, location, notes, color)
+             VALUES (1, ?1, ?2, 'Dentista', '2026-12-30', '9:00', '10:00', 'Centro', 'Llevar orden', 'blue'),
+                    (2, ?3, NULL, 'Otra', 'mañana', '09:00', '10:00', '', '', 'default')",
+            (personal.get() as i64, casa.get() as i64, trabajo.get() as i64),
+        )
+        .unwrap();
+        let rows = || -> Vec<(i64, Option<i64>, String, String, String)> {
+            conn.prepare("SELECT id, proyecto_id, title, start_time, notes FROM citas ORDER BY id")
+                .unwrap()
+                .query_map([], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let original = rows();
+
+        let mut loaded = load(&path).unwrap();
+        assert_eq!(loaded.unreadable_citas, 2);
+        assert!(loaded.workspace.citas().is_empty());
+        save(&path, &loaded.workspace, &loaded.prefs).unwrap();
+        assert_eq!(rows(), original);
+
+        // A new appointment takes id 1; the unreadable one moves out of the way.
+        let nueva = loaded
+            .workspace
+            .add_cita(taskflow_core::CitaDetails {
+                entorno_id: personal,
+                proyecto_id: None,
+                title: "Nueva".to_owned(),
+                date: "2026-12-30".to_owned(),
+                start_time: "11:00".to_owned(),
+                end_time: "12:00".to_owned(),
+                location: String::new(),
+                notes: String::new(),
+                color: AccentColor::Default,
+            })
+            .unwrap();
+        assert_eq!(nueva.get(), 1);
+        loaded.workspace.delete_proyecto(casa).unwrap();
+        loaded.workspace.delete_entorno(trabajo).unwrap();
+        save(&path, &loaded.workspace, &loaded.prefs).unwrap();
+        save(&path, &loaded.workspace, &loaded.prefs).unwrap();
+
+        assert_eq!(
+            rows(),
+            vec![
+                (1, None, "Nueva".into(), "11:00".into(), String::new()),
+                (
+                    3,
+                    None,
+                    "Dentista".into(),
+                    "9:00".into(),
+                    "Llevar orden".into()
+                ),
+            ]
+        );
+
+        drop(conn);
+        let _ = fs::remove_file(&path);
+    }
+
     #[test]
     fn round_trips_rich_task_fields() {
         let path = temp_db("rich_roundtrip");
@@ -1030,7 +1466,8 @@ mod rich_migration_tests {
 
     #[test]
     fn migrates_v1_database_without_losing_existing_tasks() {
-        let path = temp_db("v1_migration");
+        let dir = temp_dir("v1_migration");
+        let path = dir.join("obriva.db");
         {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
@@ -1084,7 +1521,7 @@ mod rich_migration_tests {
             .unwrap();
         assert_eq!(version, SCHEMA_VERSION);
 
-        let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -71,7 +71,7 @@ Get-FileHash -Algorithm SHA256 .\obriva-windows-x64.zip
 
 ### 3. Build from source
 
-You need a stable Rust toolchain that supports **edition 2024** (Rust 1.85 or newer). On Windows, use the MSVC toolchain.
+You need a stable Rust toolchain that supports **edition 2024** and `File::try_lock` (Rust 1.89 or newer). On Windows, use the MSVC toolchain.
 
 ```bash
 git clone https://github.com/ItsJhonAlex/Obriva.git
@@ -146,15 +146,19 @@ Settings and the database stay outside the add-on install folder:
 | --- | --- |
 | Obriva database | `%APPDATA%\Obriva\obriva.db` |
 | App settings | `%APPDATA%\Obriva\settings.json` |
-| JSON backups | `%APPDATA%\Obriva\backups\` |
+| Backups | `%APPDATA%\Obriva\backups\` |
+| Single-instance lock | `%APPDATA%\Obriva\obriva.lock` |
 | Legacy TaskFlow database | `%APPDATA%\TaskFlow\taskflow.db` |
 
 - If `obriva.db` does not exist and `taskflow.db` does, Obriva copies the legacy file into the Obriva folder and keeps the original in place. If the copy fails, it keeps reading the legacy file so no data is lost.
 - If `APPDATA` is not set, Obriva falls back to `./Obriva/obriva.db`.
-- Older databases are migrated automatically when opened, including `board` / `kanban_column`, Kanban column definitions, task details, subtasks, appointments, and monthly recurrence day. The current schema version is **8**.
+- Older databases are migrated automatically when opened, including `board` / `kanban_column`, Kanban column definitions, task details, subtasks, appointments, and monthly recurrence day. The current schema version is **8**. The previous database is first copied to `backups\obriva-pre-migration-v<version>.db`; if that copy fails, nothing is migrated.
+- A database written by a newer version of Obriva is not opened or changed. Update Obriva to use it.
 - If the database cannot be loaded, Obriva starts empty, shows an error, and does **not** overwrite the original file.
+- Appointments with an invalid title, date, or time are not shown, but they stay in the database. Settings shows how many there are.
+- Only one Obriva runs at a time. Starting it again brings the open window to the front.
 
-To back up your data, use **Settings → backups**, or copy `obriva.db` while Obriva is closed.
+Obriva saves one automatic backup per day (`obriva-auto-<date>.json`) and keeps the last 7. To make your own, use **Settings → Data & backups**, or copy `obriva.db` while Obriva is closed. Backups you create are never deleted automatically.
 
 ## Architecture
 

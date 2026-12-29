@@ -9,7 +9,11 @@ use taskflow_core::{Priority, Recurrence, TaskBoard, Workspace};
 use crate::i18n::Language;
 
 pub const SETTINGS_FILE: &str = "settings.json";
-pub const BACKUPS_DIR: &str = "backups";
+pub use taskflow_store::BACKUPS_DIR;
+
+const DAILY_BACKUP_PREFIX: &str = "obriva-auto";
+/// Automatic backups kept, one per day. Other backups are never deleted.
+pub const DAILY_BACKUPS_KEPT: usize = 7;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum LanguageSetting {
@@ -997,6 +1001,49 @@ fn write_named_backup(
     Ok(path)
 }
 
+/// Writes `obriva-auto-<YYYYMMDD>.json` unless `day` (`YYYY-MM-DD`) already has
+/// one, then deletes the oldest automatic backups.
+pub fn write_daily_backup(
+    data_dir: &Path,
+    workspace: &Workspace,
+    day: &str,
+) -> std::io::Result<()> {
+    let day = day.replace('-', "");
+    let dir = data_dir.join(BACKUPS_DIR);
+    if !dir
+        .join(format!("{DAILY_BACKUP_PREFIX}-{day}.json"))
+        .is_file()
+    {
+        write_named_backup(data_dir, workspace, DAILY_BACKUP_PREFIX, &day)?;
+    }
+    prune_daily_backups(&dir);
+    Ok(())
+}
+
+/// Best effort: a backup that cannot be deleted now is retried the next day.
+fn prune_daily_backups(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| is_daily_backup(name))
+        .collect();
+    // The date in the name sorts chronologically.
+    names.sort_unstable_by(|a, b| b.cmp(a));
+    for name in names.iter().skip(DAILY_BACKUPS_KEPT) {
+        let _ = fs::remove_file(dir.join(name));
+    }
+}
+
+fn is_daily_backup(name: &str) -> bool {
+    name.strip_prefix(DAILY_BACKUP_PREFIX)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .and_then(|rest| rest.strip_suffix(".json"))
+        .is_some_and(|day| day.len() == 8 && day.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 /// Opens a folder in the system file manager.
 pub fn open_folder(path: &Path) -> std::io::Result<()> {
     fs::create_dir_all(path)?;
@@ -1149,6 +1196,62 @@ mod tests {
         assert_eq!(value["entornos"][0]["name"], "Personal");
         assert_eq!(value["proyectos"][0]["name"], "Obriva");
         assert_eq!(value["tareas"][0]["title"], "Write backup");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn daily_backup_is_written_once_per_day_and_can_be_restored() {
+        let dir = temp_dir("daily");
+        let mut morning = Workspace::new();
+        morning.create_entorno("Morning").unwrap();
+        write_daily_backup(&dir, &morning, "2026-12-29").unwrap();
+
+        let mut later = morning.clone();
+        later.create_entorno("Later").unwrap();
+        write_daily_backup(&dir, &later, "2026-12-29").unwrap();
+
+        let backups = list_json_backups(&dir);
+        assert_eq!(backups.len(), 1);
+        assert_eq!(backups[0].filename, "obriva-auto-20261229.json");
+        let raw = fs::read_to_string(&backups[0].path).unwrap();
+        assert_eq!(parse_json_backup(&raw).unwrap(), morning);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn daily_backups_rotate_without_touching_other_files() {
+        let dir = temp_dir("daily-rotation");
+        let mut workspace = Workspace::new();
+        workspace.create_entorno("Personal").unwrap();
+        write_backup(&dir, &workspace, "20200101-000000").unwrap();
+        let backups = dir.join(BACKUPS_DIR);
+        for name in [
+            "obriva-pre-import-20200101-000000.json",
+            "obriva-pre-migration-v7.db",
+            "obriva-auto-notes.json",
+        ] {
+            fs::write(backups.join(name), "keep").unwrap();
+        }
+
+        for day in 1..=9 {
+            write_daily_backup(&dir, &workspace, &format!("2026-12-{day:02}")).unwrap();
+        }
+
+        let mut names: Vec<String> = fs::read_dir(&backups)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        let mut expected: Vec<String> = (3..=9)
+            .map(|day| format!("obriva-auto-202612{day:02}.json"))
+            .collect();
+        expected.extend([
+            "obriva-auto-notes.json".to_owned(),
+            "obriva-backup-20200101-000000.json".to_owned(),
+            "obriva-pre-import-20200101-000000.json".to_owned(),
+            "obriva-pre-migration-v7.db".to_owned(),
+        ]);
+        assert_eq!(names, expected);
         let _ = fs::remove_dir_all(&dir);
     }
 

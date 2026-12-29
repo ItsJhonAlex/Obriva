@@ -178,6 +178,8 @@ pub struct TaskflowApp {
     pub(crate) look_file_active: bool,
     pub(crate) db_path_label: String,
     pub(crate) persist_error: Option<String>,
+    pub(crate) daily_backup_error: Option<String>,
+    pub(crate) unreadable_citas: usize,
     pub(crate) confirming_delete_entorno: Option<EntornoId>,
     pub(crate) confirming_delete_cita: Option<CitaId>,
     pub(crate) kanban_drag: KanbanDrag,
@@ -232,12 +234,16 @@ impl TaskflowApp {
     fn from_storage() -> Self {
         let path = default_db_path();
         match load(&path) {
-            Ok(loaded) => Self::from_loaded(loaded.workspace, loaded.prefs, None),
-            Err(_) => {
+            Ok(loaded) => {
+                let mut app = Self::from_loaded(loaded.workspace, loaded.prefs, None);
+                app.unreadable_citas = loaded.unreadable_citas;
+                app
+            }
+            Err(error) => {
                 let mut app = Self::from_loaded(
                     Workspace::new(),
                     UiPrefs::default(),
-                    Some(theme::strings().persist_load_failed()),
+                    Some(theme::strings().persist_load_error(error)),
                 );
                 app.persist_enabled = false;
                 app
@@ -324,6 +330,8 @@ impl TaskflowApp {
             look_file_active: false,
             db_path_label: default_db_path().display().to_string(),
             persist_error: persist_error.map(str::to_owned),
+            daily_backup_error: None,
+            unreadable_citas: 0,
             confirming_delete_entorno: None,
             confirming_delete_cita: None,
             kanban_drag: KanbanDrag::default(),
@@ -358,10 +366,11 @@ impl TaskflowApp {
             return;
         };
         let current = self.persist_snapshot();
-        if save(&path, &current.workspace, &current.prefs).is_err() {
-            self.persist_error = Some(theme::strings().persist_save_failed().to_owned());
+        if let Err(error) = save(&path, &current.workspace, &current.prefs) {
+            self.persist_error = Some(theme::strings().persist_save_error(error).to_owned());
             return;
         }
+        self.persist_error = None;
         self.last_persisted = current;
     }
 
@@ -405,20 +414,22 @@ impl TaskflowApp {
 
     pub(crate) fn reload_look_if_changed(&mut self) -> Task<Message> {
         let current_day = today_iso();
+        let mut daily_backup = Task::none();
         if self.today != current_day {
             self.today = current_day;
+            daily_backup = self.start_daily_backup();
         }
         let Some(path) = self.look_path.clone() else {
-            return Task::none();
+            return daily_backup;
         };
         if self.look_check_in_flight {
-            return Task::none();
+            return daily_backup;
         }
         self.look_check_in_flight = true;
         let previous = self.look_stamp;
         let cli = self.cli.clone();
         let system_dark = system_prefers_dark();
-        Task::perform(
+        let look_check = Task::perform(
             async move {
                 let stamp = look_stamp(&path);
                 if stamp == previous {
@@ -431,7 +442,8 @@ impl TaskflowApp {
                 }
             },
             Message::LookChecked,
-        )
+        );
+        Task::batch([daily_backup, look_check])
     }
 
     pub(crate) fn apply_look_check(&mut self, check: LookCheck) -> Task<Message> {
@@ -521,6 +533,7 @@ impl TaskflowApp {
                 | Message::BackupsListed(_)
                 | Message::SettingsSaved(_)
                 | Message::BackupCreated(_)
+                | Message::DailyBackupFinished(_)
                 | Message::DataFolderOpened(_)
         );
         let before = (!history_navigation && !skip_history).then(|| self.workspace.clone());
@@ -536,6 +549,7 @@ impl TaskflowApp {
                 | Message::BackupsListed(_)
                 | Message::SettingsSaved(_)
                 | Message::BackupCreated(_)
+                | Message::DailyBackupFinished(_)
                 | Message::DataFolderOpened(_)
         );
         let task = self.handle_message(message);
@@ -553,6 +567,9 @@ impl TaskflowApp {
         let current = self.persist_snapshot();
         if should_write(false, &current, &self.last_persisted) {
             self.persist();
+        } else if self.persist_enabled {
+            // For example, the change that failed to save was undone.
+            self.persist_error = None;
         }
         task
     }
@@ -653,6 +670,7 @@ impl TaskflowApp {
                     viewport,
                     look_active: self.look_file_active,
                     stats: crate::settings::workspace_stats(&self.workspace),
+                    unreadable_citas: self.unreadable_citas,
                     db_path: &self.db_path_label,
                     notice: self.settings_notice.as_ref(),
                     backups: &self.backups,
@@ -746,7 +764,9 @@ impl TaskflowApp {
                     (menu.id, x, y)
                 }),
             },
-            self.persist_error.as_deref(),
+            self.persist_error
+                .as_deref()
+                .or(self.daily_backup_error.as_deref()),
         )
     }
 
@@ -1354,6 +1374,53 @@ mod tests {
                 .any(|entry| entry.filename == "stale.json"),
             "update() should leave backup listing to a later task"
         );
+    }
+
+    #[test]
+    fn save_error_goes_away_after_the_next_successful_save() {
+        let dir = std::env::temp_dir().join(format!("obriva-app-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let blocker = dir.join("not-a-folder");
+        std::fs::write(&blocker, "file").unwrap();
+
+        let mut app = test_app();
+        app.persist_enabled = true;
+        app.db_path = Some(blocker.join("obriva.db"));
+        app.entorno_name_draft = "Personal".to_owned();
+        let _ = app.update(Message::CreateEntorno);
+        assert!(app.persist_error.is_some());
+
+        let db_path = dir.join("obriva.db");
+        app.db_path = Some(db_path.clone());
+        let _ = app.update(Message::ToggleSidebar);
+        assert_eq!(app.persist_error, None);
+        assert_eq!(load(&db_path).unwrap().workspace, app.workspace);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_error_stays_while_saving_is_disabled() {
+        let mut app =
+            TaskflowApp::from_loaded(Workspace::new(), UiPrefs::default(), Some("load failed"));
+        app.persist_enabled = false;
+        app.db_path = None;
+        let _ = app.update(Message::ToggleSidebar);
+        assert_eq!(app.persist_error.as_deref(), Some("load failed"));
+    }
+
+    #[test]
+    fn daily_backup_skips_empty_and_unloaded_workspaces() {
+        let mut app = test_app();
+        app.db_path = Some(std::env::temp_dir().join("obriva-never-written.db"));
+        app.persist_enabled = true;
+        assert_eq!(app.start_daily_backup().units(), 0, "empty workspace");
+
+        app.workspace.create_entorno("Personal").unwrap();
+        assert_eq!(app.start_daily_backup().units(), 1);
+
+        app.persist_enabled = false;
+        assert_eq!(app.start_daily_backup().units(), 0, "data failed to load");
     }
 
     #[test]

@@ -3,6 +3,7 @@ use taskflow_core::{
     CreateTareaError, DueFilter, DueStatus, KanbanColumn, KanbanColumnError, Priority, Recurrence,
     SubtareaError, UpdateTareaError,
 };
+use taskflow_store::{LoadError, SaveError};
 use taskflow_ui::sidebar::SidebarPosition;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,18 +232,70 @@ impl Strings {
         )
     }
 
-    pub fn persist_load_failed(self) -> &'static str {
+    pub fn already_running(self) -> &'static str {
         self.pick(
-            "Saved data could not be loaded. Started empty.",
-            "No se pudieron cargar los datos guardados. Se inició vacío.",
+            "Obriva is already open. Close it before starting it again.",
+            "Obriva ya está abierto. Ciérralo antes de iniciarlo de nuevo.",
         )
     }
 
-    pub fn persist_save_failed(self) -> &'static str {
+    pub fn persist_load_error(self, error: LoadError) -> &'static str {
+        match error {
+            LoadError::Corrupt => self.pick(
+                "Saved data could not be loaded. Started empty.",
+                "No se pudieron cargar los datos guardados. Se inició vacío.",
+            ),
+            LoadError::NewerSchema => self.pick(
+                "Your data was saved by a newer version of Obriva. Update Obriva to open it. Your data has not been changed, and anything you do now will not be saved.",
+                "Tus datos se guardaron con una versión más nueva de Obriva. Actualiza Obriva para abrirlos. Tus datos no se modificaron y lo que hagas ahora no se guardará.",
+            ),
+            LoadError::MigrationBackup => self.pick(
+                "Your data needs an update, but the backup that comes first could not be created. Check the free disk space and restart Obriva. Your data has not been changed, and anything you do now will not be saved.",
+                "Hay que actualizar tus datos, pero no se pudo crear la copia previa. Revisa el espacio libre en disco y reinicia Obriva. Tus datos no se modificaron y lo que hagas ahora no se guardará.",
+            ),
+        }
+    }
+
+    pub fn persist_save_error(self, error: SaveError) -> &'static str {
+        match error {
+            SaveError::Io | SaveError::Database => self.pick(
+                "Changes could not be saved.",
+                "No se pudieron guardar los cambios.",
+            ),
+            SaveError::NewerSchema => self.pick(
+                "Changes could not be saved: a newer version of Obriva updated your data. Close this version and open the newer one.",
+                "No se pudieron guardar los cambios: una versión más nueva de Obriva actualizó tus datos. Cierra esta versión y abre la nueva.",
+            ),
+        }
+    }
+
+    pub fn daily_backup_failed(self) -> &'static str {
         self.pick(
-            "Changes could not be saved.",
-            "No se pudieron guardar los cambios.",
+            "Today's automatic backup could not be created.",
+            "No se pudo crear la copia automática de hoy.",
         )
+    }
+
+    pub fn settings_auto_backup_hint(self, kept: usize) -> String {
+        match self.language {
+            Language::En => format!(
+                "Obriva saves one automatic backup per day and keeps the last {kept}. Backups you create are never deleted."
+            ),
+            Language::Es => format!(
+                "Obriva guarda una copia automática por día y conserva las últimas {kept}. Las copias que creas tú nunca se borran."
+            ),
+        }
+    }
+
+    pub fn settings_unreadable_citas(self, count: usize) -> String {
+        match self.language {
+            Language::En => format!(
+                "Appointments that could not be read: {count}. They are not shown, but they remain in the database."
+            ),
+            Language::Es => format!(
+                "Citas que no se pudieron leer: {count}. No se muestran, pero siguen en la base de datos."
+            ),
+        }
     }
 
     pub fn delete_entorno_detail(self, name: &str, proyecto_count: usize) -> String {

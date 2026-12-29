@@ -7,6 +7,7 @@ mod app;
 mod cli;
 mod i18n;
 mod icon;
+mod instance;
 mod look;
 mod material;
 mod message;
@@ -31,6 +32,14 @@ pub fn main() -> iced::Result {
 
     let look_path = look::look_json_path();
     let look = look::load_look(look_path.as_deref(), &cli, material::system_prefers_dark());
+
+    // Before anything opens the database. The lock lasts until `main` returns.
+    let _instance = match instance::claim(i18n::Strings::new(look.language)) {
+        instance::Claim::Owned(lock) => Some(lock),
+        instance::Claim::Unavailable => None,
+        instance::Claim::AlreadyRunning => return Ok(()),
+    };
+
     // Widgets set the font of the active look themselves; this default only
     // covers text that iced creates on its own.
     let font = theme::font_of(&look);

@@ -42,3 +42,11 @@ Perfiles:
 ## Persistencia
 
 La base por defecto es `%APPDATA%\Obriva\obriva.db`. Junto a ella viven `settings.json` y la carpeta `backups/`. Si `APPDATA` no existe, se usa `./Obriva/obriva.db`. Si esa base no existe y está `%APPDATA%\TaskFlow\taskflow.db`, se copia al directorio de Obriva. Las bases antiguas se migran al abrir hasta el esquema 8. Si la carga falla, la app no debe reescribir el archivo original.
+
+Protecciones que hay que conservar:
+
+- `obriva.lock` permite una sola instancia. Cada guardado reescribe toda la base, así que otro proceso que escriba (por ejemplo, el MCP) debe tomar antes `acquire_instance_lock`.
+- `load` y `save` rechazan esquemas más nuevos que el actual sin modificar el archivo.
+- Las migraciones corren en una sola transacción, después de copiar la base a `backups/obriva-pre-migration-v<versión>.db`.
+- `save` conserva las citas que `load` no pudo leer.
+- El backup diario (`obriva-auto-<fecha>.json`, últimos 7) no se crea si el workspace está vacío o si falló la carga. La rotación no toca otros archivos.

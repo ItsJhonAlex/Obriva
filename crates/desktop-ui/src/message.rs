@@ -185,6 +185,8 @@ pub enum Message {
     BackupsListed(Vec<BackupEntry>),
     SettingsSaved(bool),
     BackupCreated(Result<String, ()>),
+    /// The automatic backup of the day finished; false when it failed.
+    DailyBackupFinished(bool),
     BackupImported {
         path: std::path::PathBuf,
         result: Result<ImportedBackup, BackupImportError>,
