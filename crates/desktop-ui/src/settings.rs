@@ -18,16 +18,18 @@ pub enum LanguageSetting {
     FollowLook,
     English,
     Spanish,
+    Korean,
 }
 
 impl LanguageSetting {
-    pub const ALL: [Self; 3] = [Self::FollowLook, Self::English, Self::Spanish];
+    pub const ALL: [Self; 4] = [Self::FollowLook, Self::English, Self::Spanish, Self::Korean];
 
     fn key(self) -> &'static str {
         match self {
             Self::FollowLook => "look",
             Self::English => "en",
             Self::Spanish => "es",
+            Self::Korean => "ko",
         }
     }
 
@@ -35,6 +37,7 @@ impl LanguageSetting {
         match value.trim().to_ascii_lowercase().as_str() {
             "en" | "english" => Self::English,
             "es" | "spanish" => Self::Spanish,
+            "ko" | "ko-kr" | "ko_kr" | "korean" => Self::Korean,
             _ => Self::FollowLook,
         }
     }
@@ -45,6 +48,7 @@ impl LanguageSetting {
             Self::FollowLook => look_language,
             Self::English => Language::En,
             Self::Spanish => Language::Es,
+            Self::Korean => Language::Ko,
         }
     }
 }
@@ -1048,6 +1052,19 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn korean_language_preference_round_trips() {
+        assert_eq!(LanguageSetting::Korean.key(), "ko");
+        assert_eq!(LanguageSetting::from_key("ko"), LanguageSetting::Korean);
+        assert_eq!(LanguageSetting::from_key("ko-KR"), LanguageSetting::Korean);
+        assert_eq!(LanguageSetting::Korean.resolve(Language::En), Language::Ko);
+        assert_eq!(
+            LanguageSetting::FollowLook.resolve(Language::Ko),
+            Language::Ko
+        );
+        assert!(LanguageSetting::ALL.contains(&LanguageSetting::Korean));
     }
 
     #[test]
