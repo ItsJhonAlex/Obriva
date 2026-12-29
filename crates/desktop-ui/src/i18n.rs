@@ -65,10 +65,6 @@ impl Strings {
         self.pick("Projects", "Proyectos")
     }
 
-    pub fn tareas(self) -> &'static str {
-        self.pick("Tasks", "Tareas")
-    }
-
     pub fn checklist(self) -> &'static str {
         "Checklist"
     }
@@ -284,8 +280,12 @@ impl Strings {
         self.pick("Clear", "Limpiar")
     }
 
-    pub fn all(self) -> &'static str {
-        self.pick("All", "Todas")
+    pub fn any_priority(self) -> &'static str {
+        self.pick("Any priority", "Cualquier prioridad")
+    }
+
+    pub fn any_tag(self) -> &'static str {
+        self.pick("Any tag", "Cualquier etiqueta")
     }
 
     pub fn no_matching_tasks(self) -> &'static str {
@@ -397,6 +397,25 @@ impl Strings {
         format!("{name} {year}")
     }
 
+    /// Compact date such as "Dec 28" / "28 dic", with the year only when it is
+    /// not the current one.
+    pub fn short_date(self, iso_date: &str, today: &str) -> String {
+        let Some((year, month, day)) = taskflow_core::parse_iso_date(iso_date) else {
+            return iso_date.to_owned();
+        };
+        let name = self.calendar_month_title(year, month as u8);
+        let month_name: String = name.chars().take(3).collect();
+        let date = match self.language {
+            Language::En => format!("{month_name} {day}"),
+            Language::Es => format!("{day} {}", month_name.to_lowercase()),
+        };
+        if taskflow_core::parse_iso_date(today).is_some_and(|(current, _, _)| current == year) {
+            date
+        } else {
+            format!("{date} {year}")
+        }
+    }
+
     /// Weekday headers, Monday first.
     pub fn calendar_weekdays(self) -> [&'static str; 7] {
         match self.language {
@@ -445,10 +464,7 @@ impl Strings {
     }
 
     pub fn calendar_quick_add_placeholder(self) -> &'static str {
-        self.pick(
-            "Add a task for the selected day and press Enter",
-            "Agrega una tarea para el día seleccionado y presiona Enter",
-        )
+        self.pick("Add a task for this day", "Agrega una tarea para este día")
     }
 
     pub fn calendar_quick_add(self) -> &'static str {
@@ -463,20 +479,48 @@ impl Strings {
         self.pick("Today / Agenda", "Hoy / Agenda")
     }
 
-    pub fn agenda_title(self) -> &'static str {
-        self.pick("Today & Agenda", "Hoy y agenda")
+    // Pieces of the Agenda summary, e.g. "2 vencidas · 3 para hoy".
+
+    pub fn summary_overdue(self, count: usize) -> String {
+        match (self.language, count) {
+            (Language::En, n) => format!("{n} overdue"),
+            (Language::Es, 1) => "1 vencida".to_owned(),
+            (Language::Es, n) => format!("{n} vencidas"),
+        }
     }
 
-    pub fn agenda_overdue(self) -> &'static str {
-        self.pick("Overdue", "Vencidas")
+    pub fn summary_today(self, count: usize) -> String {
+        match self.language {
+            Language::En => format!("{count} due today"),
+            Language::Es => format!("{count} para hoy"),
+        }
     }
 
-    pub fn agenda_upcoming(self) -> &'static str {
-        self.pick("Upcoming", "Próximas")
+    pub fn summary_citas_today(self, count: usize) -> String {
+        format!(
+            "{} {}",
+            self.appointment_count(count),
+            self.pick("today", "hoy")
+        )
     }
 
-    pub fn agenda_unscheduled(self) -> &'static str {
-        self.pick("No date", "Sin fecha")
+    pub fn summary_upcoming(self, count: usize) -> String {
+        match (self.language, count) {
+            (Language::En, n) => format!("{n} upcoming"),
+            (Language::Es, 1) => "1 próxima".to_owned(),
+            (Language::Es, n) => format!("{n} próximas"),
+        }
+    }
+
+    pub fn summary_unscheduled(self, count: usize) -> String {
+        match self.language {
+            Language::En => format!("{count} without a date"),
+            Language::Es => format!("{count} sin fecha"),
+        }
+    }
+
+    pub fn summary_clear(self) -> &'static str {
+        self.pick("Nothing pending", "Nada pendiente")
     }
 
     pub fn agenda_scope(self, scope: AgendaScope) -> &'static str {
@@ -557,9 +601,7 @@ impl Strings {
         option: crate::settings::LanguageSetting,
     ) -> &'static str {
         match option {
-            crate::settings::LanguageSetting::FollowLook => {
-                self.pick("Default (look / system)", "Predeterminado (look / sistema)")
-            }
+            crate::settings::LanguageSetting::FollowLook => self.pick("Automatic", "Automático"),
             crate::settings::LanguageSetting::English => "English",
             crate::settings::LanguageSetting::Spanish => "Español",
         }
@@ -571,9 +613,7 @@ impl Strings {
 
     pub fn settings_theme_option(self, option: crate::settings::ThemeSettingPref) -> &'static str {
         match option {
-            crate::settings::ThemeSettingPref::FollowLook => {
-                self.pick("System / follow look", "Sistema / seguir look")
-            }
+            crate::settings::ThemeSettingPref::FollowLook => self.pick("Automatic", "Automático"),
             crate::settings::ThemeSettingPref::Light => self.pick("Light", "Claro"),
             crate::settings::ThemeSettingPref::Dark => self.pick("Dark", "Oscuro"),
         }
@@ -581,8 +621,8 @@ impl Strings {
 
     pub fn settings_look_active_note(self) -> &'static str {
         self.pick(
-            "A look.json (rustyfiles look) is active. \"System / follow look\" and \"Default\" use it; explicit choices override it.",
-            "Hay un look.json (look de rustyfiles) activo. \"Sistema / seguir look\" y \"Predeterminado\" lo usan; las opciones explícitas lo reemplazan.",
+            "A look.json (rustyfiles look) is active. \"Automatic\" uses it; the other options override it.",
+            "Hay un look.json (look de rustyfiles) activo. \"Automático\" lo usa; las otras opciones lo reemplazan.",
         )
     }
 
@@ -1135,13 +1175,6 @@ impl Strings {
         }
     }
 
-    pub fn calendar_tasks_section(self) -> &'static str {
-        match self.language {
-            Language::Es => "Tareas",
-            Language::En => "Tasks",
-        }
-    }
-
     pub fn new_appointment(self) -> &'static str {
         match self.language {
             Language::Es => "+ Nueva cita",
@@ -1249,13 +1282,6 @@ impl Strings {
         }
     }
 
-    pub fn agenda_citas_today(self) -> &'static str {
-        match self.language {
-            Language::Es => "Citas hoy",
-            Language::En => "Appointments today",
-        }
-    }
-
     pub fn cita_error(self, error: CitaError) -> &'static str {
         match (self.language, error) {
             (Language::En, CitaError::EmptyTitle) => "The appointment title cannot be empty.",
@@ -1338,6 +1364,29 @@ mod tests {
         assert_eq!(es.add_column(), "+ Nueva columna");
         assert_eq!(en.subtasks_label(), "Subtasks");
         assert_eq!(es.subtasks_label(), "Subtareas");
+    }
+
+    #[test]
+    fn short_dates_are_localized_and_hide_the_current_year() {
+        let en = Strings::new(Language::En);
+        let es = Strings::new(Language::Es);
+        assert_eq!(en.short_date("2026-12-28", "2026-12-01"), "Dec 28");
+        assert_eq!(es.short_date("2026-12-28", "2026-12-01"), "28 dic");
+        assert_eq!(en.short_date("2027-01-05", "2026-12-01"), "Jan 5 2027");
+        assert_eq!(es.short_date("2027-01-05", "2026-12-01"), "5 ene 2027");
+        assert_eq!(es.short_date("mañana", "2026-12-01"), "mañana");
+    }
+
+    #[test]
+    fn agenda_summary_agrees_in_number() {
+        let en = Strings::new(Language::En);
+        let es = Strings::new(Language::Es);
+        assert_eq!(es.summary_overdue(1), "1 vencida");
+        assert_eq!(es.summary_overdue(2), "2 vencidas");
+        assert_eq!(es.summary_upcoming(1), "1 próxima");
+        assert_eq!(es.summary_citas_today(1), "1 cita hoy");
+        assert_eq!(en.summary_citas_today(2), "2 appointments today");
+        assert_eq!(en.summary_unscheduled(3), "3 without a date");
     }
 
     #[test]

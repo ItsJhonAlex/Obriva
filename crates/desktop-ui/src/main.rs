@@ -10,6 +10,7 @@ mod icon;
 mod look;
 mod material;
 mod message;
+mod motion;
 mod persist;
 mod settings;
 mod shortcuts;
@@ -19,7 +20,6 @@ mod view;
 
 use app::TaskflowApp;
 use cli::parse_args;
-use iced::Font;
 
 pub fn main() -> iced::Result {
     prefer_fast_windows_gpu_backend();
@@ -31,7 +31,9 @@ pub fn main() -> iced::Result {
 
     let look_path = look::look_json_path();
     let look = look::load_look(look_path.as_deref(), &cli, material::system_prefers_dark());
-    let font = font_from_look(&look);
+    // Widgets set the font of the active look themselves; this default only
+    // covers text that iced creates on its own.
+    let font = theme::font_of(&look);
 
     let boot_cli = cli;
     let boot_look = look;
@@ -46,6 +48,7 @@ pub fn main() -> iced::Result {
     .title(TaskflowApp::title)
     .subscription(TaskflowApp::subscription)
     .theme(TaskflowApp::iced_theme)
+    .style(TaskflowApp::window_style)
     .default_font(font)
     .window(iced::window::Settings {
         icon: icon::window_icon(),
@@ -54,13 +57,6 @@ pub fn main() -> iced::Result {
     .window_size((1024.0, 680.0))
     .transparent(true)
     .run()
-}
-
-fn font_from_look(look: &look::Look) -> Font {
-    match &look.font {
-        Some(name) => Font::with_name(Box::leak(name.clone().into_boxed_str())),
-        None => Font::DEFAULT,
-    }
 }
 
 /// iced's wgpu compositor defaults to `Backends::all()`, which also probes the

@@ -4,7 +4,10 @@ use taskflow_core::{
     TareaId, TaskBoard, TaskFilter, collect_tags,
 };
 
+use taskflow_ui::layout::Viewport;
+
 use crate::app::{CitaEditor, TaskEditor};
+use crate::motion::Motion;
 
 #[derive(Clone, Copy)]
 pub struct EntornoPanel<'a> {
@@ -86,6 +89,8 @@ pub struct TaskPanel<'a> {
     pub dragging: Option<TareaId>,
     pub hover_column: Option<KanbanColumnId>,
     pub cursor: Point,
+    pub motion: &'a Motion,
+    pub viewport: Viewport,
     pub filter: &'a TaskFilter,
     pub search_input_id: &'static str,
     pub today: &'a str,

@@ -12,6 +12,7 @@ use taskflow_store::{UiPrefs, default_db_path, load, save};
 use taskflow_ui::agenda::AgendaState;
 use taskflow_ui::calendar::CalendarState;
 use taskflow_ui::kanban_drag::KanbanDrag;
+use taskflow_ui::layout::Viewport;
 use taskflow_ui::menu::{
     ContextMenu, entorno_item_menu_origin, kanban_item_menu_origin, proyecto_item_menu_origin,
     task_item_menu_origin,
@@ -23,6 +24,7 @@ use crate::cli::CliArgs;
 use crate::look::{Look, LookCheck, load_look, look_json_path, look_stamp};
 use crate::material::system_prefers_dark;
 use crate::message::Message;
+use crate::motion::Motion;
 use crate::persist::{PersistSnapshot, should_write, sidebar_position_from_key, snapshot};
 use crate::theme;
 use crate::view;
@@ -103,6 +105,16 @@ pub struct KanbanColumnMenu {
     pub y: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Dialog {
+    DeleteEntorno,
+    DeleteCita,
+    EditEntorno,
+    EditProyecto,
+    Tarea,
+    Cita,
+}
+
 pub struct TaskflowApp {
     pub(crate) sidebar: Sidebar,
     pub(crate) cursor: Point,
@@ -169,10 +181,13 @@ pub struct TaskflowApp {
     pub(crate) confirming_delete_entorno: Option<EntornoId>,
     pub(crate) confirming_delete_cita: Option<CitaId>,
     pub(crate) kanban_drag: KanbanDrag,
+    pub(crate) motion: Motion,
     last_persisted: PersistSnapshot,
     pub(crate) persist_enabled: bool,
     pub(crate) db_path: Option<std::path::PathBuf>,
     pub(crate) look: Look,
+    /// Derived from `look` each time it is applied.
+    widget_theme: iced::Theme,
     look_path: Option<std::path::PathBuf>,
     pub(crate) base_look: Look,
     look_stamp: Option<(std::time::SystemTime, u64)>,
@@ -206,6 +221,7 @@ impl TaskflowApp {
         app.look_file_active = look_file_active;
         app.base_look = base_look;
         app.apply_startup_settings();
+        app.widget_theme = crate::look::iced_theme(&look);
         app.look = look;
         app.look_path = look_path;
         app.look_stamp = stamp;
@@ -311,10 +327,12 @@ impl TaskflowApp {
             confirming_delete_entorno: None,
             confirming_delete_cita: None,
             kanban_drag: KanbanDrag::default(),
+            motion: Motion::default(),
             last_persisted,
             persist_enabled: true,
             db_path: Some(default_db_path()),
             look: theme::current(),
+            widget_theme: crate::look::iced_theme(&theme::current()),
             look_path: None,
             base_look: theme::current(),
             look_stamp: None,
@@ -352,7 +370,16 @@ impl TaskflowApp {
     }
 
     pub fn iced_theme(&self) -> iced::Theme {
-        crate::look::map_theme(self.look.theme)
+        self.widget_theme.clone()
+    }
+
+    /// Background of the whole window. It keeps the host alpha so that the
+    /// Windows material can show through.
+    pub fn window_style(&self, _theme: &iced::Theme) -> iced::theme::Style {
+        iced::theme::Style {
+            background_color: theme::window_bg(),
+            text_color: theme::text_color(),
+        }
     }
 
     /// Applies the startup view and the Agenda completed-tasks default from Settings.
@@ -371,6 +398,7 @@ impl TaskflowApp {
 
     pub(crate) fn apply_look(&mut self, look: Look) -> Task<Message> {
         theme::install(look.clone());
+        self.widget_theme = crate::look::iced_theme(&look);
         self.look = look;
         apply_material(&self.look)
     }
@@ -423,10 +451,57 @@ impl TaskflowApp {
         }
     }
 
+    /// Which dialog is open, so `update` can tell when a new one appears.
+    fn open_dialog(&self) -> Option<Dialog> {
+        if self.confirming_delete_entorno.is_some() {
+            Some(Dialog::DeleteEntorno)
+        } else if self.confirming_delete_cita.is_some() {
+            Some(Dialog::DeleteCita)
+        } else if self.editing_entorno.is_some() {
+            Some(Dialog::EditEntorno)
+        } else if self.editing_proyecto.is_some() {
+            Some(Dialog::EditProyecto)
+        } else if self.task_editor.is_some() {
+            Some(Dialog::Tarea)
+        } else if self.cita_editor.is_some() {
+            Some(Dialog::Cita)
+        } else {
+            None
+        }
+    }
+
+    /// Starts the ring animation of every task that `message` completed.
+    fn animate_completions(&mut self, before: &Workspace) {
+        let now = std::time::Instant::now();
+        for tarea in self.workspace.tareas() {
+            let was_open = before
+                .tarea(tarea.id())
+                .is_some_and(|previous| !before.is_tarea_completed(previous));
+            if was_open && self.workspace.is_tarea_completed(tarea) {
+                self.motion.complete(tarea.id(), now);
+            }
+        }
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        if matches!(message, Message::CursorMoved { .. }) {
+        // Neither can change the workspace, and both arrive many times per
+        // second: skip the snapshots below.
+        if matches!(message, Message::CursorMoved { .. } | Message::Frame(_)) {
             return self.handle_message(message);
         }
+        let dialog_before = self.open_dialog();
+        let task = self.update_workspace(message);
+        let dialog = self.open_dialog();
+        if dialog.is_some() && dialog != dialog_before {
+            self.motion.open_dialog(std::time::Instant::now());
+        }
+        task
+    }
+
+    fn update_workspace(&mut self, message: Message) -> Task<Message> {
+        // Restoring a backup can complete many tasks at once; that is not
+        // something the user did to a ring.
+        let restores_backup = matches!(message, Message::BackupImported { .. });
         // Snapshot before dispatching so every mutation (spaces, projects,
         // tasks, subtasks, Kanban columns, Agenda, Calendar, imports) lands in
         // the undo history. Undo / redo themselves move between snapshots.
@@ -466,6 +541,9 @@ impl TaskflowApp {
         if let Some(before) = before
             && self.workspace != before
         {
+            if !restores_backup {
+                self.animate_completions(&before);
+            }
             self.history.record(before);
         }
         if skip_persist {
@@ -479,6 +557,8 @@ impl TaskflowApp {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        let (content_width, content_height) = self.sidebar.content_size();
+        let viewport = Viewport::of_panel(content_width, content_height, theme::text_scale());
         view::layout::main_layout(
             &self.sidebar,
             self.menu.as_ref(),
@@ -548,6 +628,8 @@ impl TaskflowApp {
                 dragging: self.kanban_drag.dragged(),
                 hover_column: self.kanban_drag.hovered(),
                 cursor: self.cursor,
+                motion: &self.motion,
+                viewport,
                 filter: &self.task_filter,
                 search_input_id: SEARCH_INPUT_ID,
                 today: &self.today,
@@ -566,6 +648,7 @@ impl TaskflowApp {
                 settings_open: self.settings_open,
                 settings: view::settings::SettingsPanel {
                     settings: &self.settings,
+                    viewport,
                     look_active: self.look_file_active,
                     stats: crate::settings::workspace_stats(&self.workspace),
                     db_path: &self.db_path_label,
@@ -578,6 +661,8 @@ impl TaskflowApp {
                 },
                 calendar: view::calendar::CalendarPanel {
                     workspace: &self.workspace,
+                    motion: &self.motion,
+                    viewport,
                     state: &self.calendar,
                     filter: &self.task_filter,
                     search_input_id: SEARCH_INPUT_ID,
@@ -587,6 +672,8 @@ impl TaskflowApp {
                 },
                 agenda: view::agenda::AgendaPanel {
                     workspace: &self.workspace,
+                    motion: &self.motion,
+                    viewport,
                     state: &self.agenda,
                     filter: &self.task_filter,
                     search_input_id: SEARCH_INPUT_ID,
@@ -671,7 +758,21 @@ impl TaskflowApp {
             iced::time::every(std::time::Duration::from_millis(400)).map(|_| Message::LookTick);
         let opened = window::open_events().map(|_| Message::WindowReady);
 
-        Subscription::batch([resize, event::listen_with(on_runtime_event), look, opened])
+        // Frames are only requested while something moves, so an idle window
+        // does not redraw.
+        let frames = if self.motion.is_active() {
+            window::frames().map(Message::Frame)
+        } else {
+            Subscription::none()
+        };
+
+        Subscription::batch([
+            resize,
+            event::listen_with(on_runtime_event),
+            look,
+            opened,
+            frames,
+        ])
     }
 }
 
@@ -1066,6 +1167,96 @@ mod tests {
         assert!(app.workspace.cita(id).is_none());
         assert_eq!(app.confirming_delete_cita, None);
         assert!(app.cita_editor.is_none());
+    }
+
+    /// App with one Kanban task in the first column of the selected project.
+    fn app_with_kanban_task() -> (TaskflowApp, TareaId) {
+        let mut app = test_app();
+        let entorno = app.workspace.create_entorno("Personal").unwrap();
+        let proyecto = app.workspace.create_proyecto(entorno, "Obriva").unwrap();
+        app.workspace
+            .set_proyecto_board(proyecto, taskflow_core::TaskBoard::Kanban)
+            .unwrap();
+        let id = app
+            .workspace
+            .create_kanban_tarea(proyecto, "Card", taskflow_core::KanbanColumn::Todo)
+            .unwrap();
+        app.selected_entorno = Some(entorno);
+        app.selected_proyecto = Some(proyecto);
+        (app, id)
+    }
+
+    fn finish_animations(app: &mut TaskflowApp) {
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let _ = app.update(Message::Frame(later));
+        assert!(!app.motion.is_active(), "frames must stop at rest");
+    }
+
+    #[test]
+    fn completing_a_task_fills_its_ring_but_undo_and_redo_do_not() {
+        let mut app = test_app();
+        let entorno = app.workspace.create_entorno("Personal").unwrap();
+        let proyecto = app.workspace.create_proyecto(entorno, "Obriva").unwrap();
+        let id = app.workspace.create_tarea(proyecto, "Task").unwrap();
+        app.selected_entorno = Some(entorno);
+        app.selected_proyecto = Some(proyecto);
+
+        let _ = app.update(Message::ToggleTarea(id));
+        assert!(app.motion.is_completing(id));
+        let recorded = app.history.undo_len();
+        finish_animations(&mut app);
+        assert_eq!(app.history.undo_len(), recorded, "frames are not edits");
+
+        let _ = app.update(Message::Undo);
+        assert!(!app.motion.is_active());
+        let _ = app.update(Message::Redo);
+        assert!(app.workspace.tarea(id).unwrap().done());
+        assert!(!app.motion.is_active());
+
+        let _ = app.update(Message::ToggleTarea(id));
+        assert!(!app.workspace.tarea(id).unwrap().done());
+        assert!(!app.motion.is_active(), "reopening a task is instant");
+    }
+
+    #[test]
+    fn only_a_card_that_changes_column_settles() {
+        let (mut app, id) = app_with_kanban_task();
+        let proyecto = app.selected_proyecto.unwrap();
+        let columns: Vec<KanbanColumnId> = app
+            .workspace
+            .kanban_columns_of(proyecto)
+            .iter()
+            .map(|column| column.id())
+            .collect();
+
+        let _ = app.update(Message::HoverKanbanColumn(columns[0]));
+        let _ = app.update(Message::StartKanbanDrag(id));
+        let _ = app.update(Message::PointerReleased);
+        assert!(!app.motion.is_active(), "a click is not a drop");
+
+        let _ = app.update(Message::StartKanbanDrag(id));
+        let _ = app.update(Message::HoverKanbanColumn(columns[1]));
+        let _ = app.update(Message::PointerReleased);
+        assert_eq!(
+            app.workspace.tarea(id).unwrap().column_id(),
+            Some(columns[1])
+        );
+        assert!(app.motion.settle_tint(id) > 0.0);
+        finish_animations(&mut app);
+        assert_eq!(app.motion.settle_tint(id), 0.0);
+    }
+
+    #[test]
+    fn a_dialog_rises_once_when_it_opens() {
+        let (mut app, id) = app_with_kanban_task();
+        let _ = app.update(Message::OpenTaskEditor(id));
+        assert!(app.motion.dialog_offset() > 0.0);
+        finish_animations(&mut app);
+
+        let _ = app.update(Message::TaskEditorTitleChanged("Renamed".to_owned()));
+        assert!(!app.motion.is_active(), "typing must not replay it");
+        let _ = app.update(Message::CloseTaskEditor);
+        assert!(!app.motion.is_active());
     }
 
     #[test]

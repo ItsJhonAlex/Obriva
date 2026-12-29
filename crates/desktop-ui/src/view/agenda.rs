@@ -1,72 +1,104 @@
-use iced::widget::{
-    button, checkbox, column, container, mouse_area, rich_text, row, scrollable, space, span, text,
-    text_input,
-};
-use iced::{Border, Color, Element, Fill, Length};
+use iced::widget::{button, column, container, row};
+use iced::{Color, Element, Fill, Length};
 use taskflow_core::{
-    AccentColor, AgendaBucket, AgendaCita, AgendaCounts, AgendaGroup, AgendaScope, DueStatus,
-    Priority, Proyecto, Tarea, Workspace, collect_tags,
+    AccentColor, AgendaBucket, AgendaCita, AgendaCounts, AgendaGroup, AgendaItem, AgendaScope,
+    Cita, ProyectoId, Tarea, Workspace, collect_tags,
 };
 use taskflow_ui::agenda::{AgendaState, RescheduleTarget, quick_reschedule_for};
+use taskflow_ui::layout::{READING_WIDTH, Viewport};
 
-use super::search::progress_bar;
+use super::components::{
+    Choice, Due, Meta, TaskRow, bar, caption, edit_action, empty_state, error_text, field,
+    icon_button, label, linked_title, meta_line, outline, page_title, pick, primary, quiet, scroll,
+    segmented, strong, task_meta, task_row, with_hover_actions,
+};
 use crate::message::Message;
+use crate::motion::Motion;
 use crate::theme::*;
+
+/// Below this width the scopes collapse into a drop-down.
+const SCOPE_ROW_WIDTH: f32 = 660.0;
+/// Below this width the quick-add controls move under the field.
+const QUICK_ADD_ROW_WIDTH: f32 = 560.0;
+/// Longest project name shown in the quick-add list.
+const PROJECT_NAME_CHARS: usize = 32;
+/// Hour column shared by every appointment row.
+const HOUR_COLUMN: f32 = 48.0;
 
 #[derive(Clone, Copy)]
 pub struct AgendaPanel<'a> {
     pub workspace: &'a Workspace,
+    pub motion: &'a Motion,
+    pub viewport: Viewport,
     pub state: &'a AgendaState,
     pub filter: &'a taskflow_core::TaskFilter,
     pub search_input_id: &'static str,
     pub quick_input_id: &'static str,
     pub today: &'a str,
-    pub active_project: Option<taskflow_core::ProyectoId>,
+    pub active_project: Option<ProyectoId>,
 }
 
 pub(super) fn agenda_view<'a>(panel: AgendaPanel<'a>) -> Element<'a, Message> {
-    let counts = panel.workspace.agenda_counts(panel.today);
+    let s = strings();
+    let show_completed = panel.state.show_completed();
+    // Completed tasks stay until their ring closes, even when they are hidden.
     let groups = panel.workspace.agenda_groups_with_citas(
         panel.today,
         panel.state.scope(),
-        panel.state.show_completed(),
-        |tarea| panel.filter.matches(tarea, panel.today),
+        true,
+        |tarea| {
+            keeps_visible(panel.workspace, panel.motion, tarea, show_completed)
+                && panel.filter.matches(tarea, panel.today)
+        },
         |cita| cita.matches_query(&panel.filter.query),
     );
 
-    let mut body = column![
-        agenda_header(panel.today, counts, !panel.workspace.entornos().is_empty()),
-        quick_add(panel),
-        scope_bar(panel.state),
-        search_filter_bar_for_agenda(panel),
-    ]
-    .spacing(10)
-    .width(Fill)
-    .height(Fill);
-
     let list: Element<'a, Message> = if groups.is_empty() {
-        let message = if panel.filter.is_active() {
-            strings().no_matching_tasks()
-        } else {
-            strings().agenda_empty()
-        };
-        text(message).size(scaled(14.0)).color(muted()).into()
+        empty_state(
+            if panel.filter.is_active() {
+                s.no_matching_tasks()
+            } else {
+                s.agenda_empty()
+            },
+            None,
+        )
     } else {
-        let mut list = column([]).spacing(12).width(Fill);
+        let mut list = column([]).spacing(20).width(Fill);
         for group in groups {
             list = list.push(agenda_group(group, panel));
         }
         list.into()
     };
 
-    body = body.push(scrollable(list).height(Fill).width(Fill));
-    body.into()
+    container(
+        column![
+            agenda_header(panel),
+            quick_add(panel),
+            scope_bar(panel),
+            super::search::filter_bar(
+                panel.filter,
+                panel.search_input_id,
+                agenda_tags(panel.workspace, panel.today),
+                panel.viewport,
+            ),
+            scroll(list).height(Fill),
+        ]
+        .spacing(16)
+        .width(Fill)
+        .height(Fill),
+    )
+    .max_width(scaled(READING_WIDTH))
+    .into()
 }
 
-fn search_filter_bar_for_agenda<'a>(panel: AgendaPanel<'a>) -> Element<'a, Message> {
-    // Same search & filter bar as the project boards, with tags from every project.
-    let tags = agenda_tags(panel.workspace, panel.today);
-    super::search::filter_bar(panel.filter, panel.search_input_id, tags)
+/// Whether a task belongs in a view that may be hiding completed ones.
+pub(super) fn keeps_visible(
+    workspace: &Workspace,
+    motion: &Motion,
+    tarea: &Tarea,
+    show_completed: bool,
+) -> bool {
+    show_completed || !workspace.is_tarea_completed(tarea) || motion.is_completing(tarea.id())
 }
 
 fn agenda_tags(workspace: &Workspace, today: &str) -> Vec<String> {
@@ -75,501 +107,367 @@ fn agenda_tags(workspace: &Workspace, today: &str) -> Vec<String> {
     collect_tags(&tareas)
 }
 
-fn agenda_header<'a>(
-    today: &'a str,
-    counts: AgendaCounts,
-    has_spaces: bool,
-) -> Element<'a, Message> {
-    let mut top = row![
-        text(strings().agenda_title())
-            .size(scaled(22.0))
-            .color(text_color()),
-        space().width(Fill),
-        text(today).size(scaled(13.0)).color(muted()),
+fn agenda_header<'a>(panel: AgendaPanel<'a>) -> Element<'a, Message> {
+    let s = strings();
+    let new_cita = (!panel.workspace.entornos().is_empty()).then(|| {
+        outline(
+            s.new_appointment(),
+            Message::OpenNewCita(panel.today.to_owned()),
+        )
+    });
+    row![
+        column![
+            page_title(s.calendar_day_heading(panel.today)),
+            summary(panel.workspace.agenda_counts(panel.today)),
+        ]
+        .spacing(4)
+        .width(Fill),
+    ]
+    .push(new_cita)
+    .spacing(12)
+    .align_y(iced::Center)
+    .into()
+}
+
+/// Counts in one sentence, without the ones that are zero.
+fn summary<'a>(counts: AgendaCounts) -> Element<'a, Message> {
+    let s = strings();
+    let mut items = Vec::new();
+    if counts.overdue > 0 {
+        items.push(Meta::new(s.summary_overdue(counts.overdue)).colored(danger()));
+    }
+    if counts.today > 0 {
+        items.push(Meta::new(s.summary_today(counts.today)));
+    }
+    if counts.citas_today > 0 {
+        items.push(Meta::new(s.summary_citas_today(counts.citas_today)));
+    }
+    if counts.upcoming > 0 {
+        items.push(Meta::new(s.summary_upcoming(counts.upcoming)));
+    }
+    if counts.unscheduled > 0 {
+        items.push(Meta::new(s.summary_unscheduled(counts.unscheduled)));
+    }
+    if items.is_empty() {
+        items.push(Meta::new(s.summary_clear()));
+    }
+    meta_line(items)
+}
+
+fn scope_bar<'a>(panel: AgendaPanel<'a>) -> Element<'a, Message> {
+    let s = strings();
+    let current = panel.state.scope();
+    let scopes = if panel.viewport.fits(SCOPE_ROW_WIDTH) {
+        segmented(AgendaScope::ALL.into_iter().map(|scope| {
+            (
+                s.agenda_scope(scope),
+                scope == current,
+                Message::SetAgendaScope(scope),
+            )
+        }))
+    } else {
+        pick(
+            AgendaScope::ALL
+                .into_iter()
+                .map(|scope| Choice::new(scope, s.agenda_scope(scope)))
+                .collect(),
+            Some(current),
+            "",
+            false,
+            Message::SetAgendaScope,
+        )
+    };
+    row![
+        scopes,
+        completed_toggle(panel.state.show_completed(), Message::ToggleAgendaCompleted),
     ]
     .spacing(8)
     .align_y(iced::Center)
-    .width(Fill);
-    if has_spaces {
-        top = top.push(
-            button(
-                text(strings().new_appointment())
-                    .size(scaled(12.0))
-                    .color(accent_text()),
-            )
-            .padding([5, 10])
-            .on_press(Message::OpenNewCita(today.to_owned()))
-            .style(|_, status| primary_button_style(status)),
-        );
-    }
-
-    column![
-        top,
-        row![
-            summary_chip(strings().agenda_overdue(), counts.overdue, danger()),
-            summary_chip(strings().today(), counts.today, accent_color()),
-            summary_chip(
-                strings().agenda_citas_today(),
-                counts.citas_today,
-                accent_swatch(AccentColor::Teal),
-            ),
-            summary_chip(strings().agenda_upcoming(), counts.upcoming, muted()),
-            summary_chip(strings().agenda_unscheduled(), counts.unscheduled, muted()),
-        ]
-        .spacing(6)
-        .wrap(),
-    ]
-    .spacing(8)
-    .width(Fill)
     .into()
 }
 
-fn summary_chip<'a>(label: &'static str, count: usize, tint: Color) -> Element<'a, Message> {
-    container(
-        text(format!("{label} · {count}"))
-            .size(scaled(11.5))
-            .color(if count > 0 { tint } else { muted() }),
-    )
-    .padding([3, 8])
-    .style(move |_| container::Style {
-        background: Some(
-            if count > 0 {
-                tinted_bg(tint)
-            } else {
-                menu_bg()
-            }
-            .into(),
-        ),
-        border: Border {
-            color: menu_border(),
-            width: 1.0,
-            radius: 10.0.into(),
-        },
-        ..container::Style::default()
-    })
-    .into()
+/// Shows or hides completed tasks in Agenda and Calendar.
+pub(super) fn completed_toggle<'a>(shown: bool, message: Message) -> Element<'a, Message> {
+    let s = strings();
+    let name = if shown {
+        s.agenda_hide_completed()
+    } else {
+        s.agenda_show_completed()
+    };
+    quiet(name, muted(), message).into()
 }
 
-fn scope_bar(state: &AgendaState) -> Element<'static, Message> {
-    let mut pills: Vec<Element<'static, Message>> = Vec::new();
-    for scope in AgendaScope::ALL {
-        let selected = state.scope() == scope;
-        pills.push(
-            button(text(strings().agenda_scope(scope)).size(scaled(11.5)))
-                .padding([3, 8])
-                .on_press(Message::SetAgendaScope(scope))
-                .style(move |_, status| pill_button_style(selected, Some(accent_color()), status))
-                .into(),
-        );
-    }
-    let show_completed = state.show_completed();
-    pills.push(
-        button(
-            text(if show_completed {
-                strings().agenda_hide_completed()
-            } else {
-                strings().agenda_show_completed()
-            })
-            .size(scaled(11.5)),
-        )
-        .padding([3, 8])
-        .on_press(Message::ToggleAgendaCompleted)
-        .style(move |_, status| pill_button_style(show_completed, None, status))
-        .into(),
-    );
-    row(pills).spacing(5).wrap().into()
-}
+// --- Quick add -----------------------------------------------------------
 
-fn quick_add<'a>(panel: AgendaPanel<'a>) -> Element<'a, Message> {
-    let projects: Vec<&'a Proyecto> = panel
-        .workspace
+/// Projects that can receive a quick task, named with their space when there
+/// is more than one.
+pub(super) fn quick_add_projects(workspace: &Workspace) -> Vec<(ProyectoId, String)> {
+    let multi_space = workspace.entornos().len() > 1;
+    workspace
         .proyectos()
         .iter()
         .filter(|project| !project.is_archived())
-        .collect();
-    let ids: Vec<_> = projects.iter().map(|p| p.id()).collect();
-    let target = panel.state.quick_add_target(panel.active_project, &ids);
-
-    let mut form = column![
-        row![
-            text_input(
-                strings().agenda_quick_add_placeholder(),
-                panel.state.quick_title()
-            )
-            .id(panel.quick_input_id)
-            .on_input(Message::AgendaQuickTitleChanged)
-            .on_submit(Message::AgendaQuickAdd)
-            .padding([6, 10])
-            .size(scaled(13.0))
-            .width(Fill),
-            button(
-                text(strings().agenda_quick_add())
-                    .size(scaled(12.5))
-                    .color(accent_text())
-            )
-            .padding([6, 12])
-            .on_press(Message::AgendaQuickAdd)
-            .style(|_, status| primary_button_style(status)),
-        ]
-        .spacing(8)
-        .align_y(iced::Center)
-        .width(Fill),
-    ]
-    .spacing(6)
-    .width(Fill);
-
-    if projects.is_empty() {
-        form = form.push(
-            text(strings().agenda_no_projects())
-                .size(scaled(12.0))
-                .color(muted()),
-        );
-    } else {
-        let mut picker: Vec<Element<'a, Message>> = vec![
-            text(strings().agenda_add_to())
-                .size(scaled(11.5))
-                .color(muted())
-                .into(),
-        ];
-        let multi_space = panel.workspace.entornos().len() > 1;
-        for project in projects {
-            let selected = target == Some(project.id());
-            let label = if multi_space {
-                let space_name = panel
-                    .workspace
-                    .entorno(project.entorno_id())
-                    .map(|e| e.name())
-                    .unwrap_or("");
-                format!("{space_name} / {}", project.name())
-            } else {
-                project.name().to_owned()
+        .map(|project| {
+            let space = workspace
+                .entorno(project.entorno_id())
+                .filter(|_| multi_space);
+            let mut name = match space {
+                Some(space) => format!("{} / {}", space.name(), project.name()),
+                None => project.name().to_owned(),
             };
-            picker.push(
-                button(text(label).size(scaled(11.5)))
-                    .padding([3, 8])
-                    .on_press(Message::SetAgendaQuickProject(project.id()))
-                    .style(move |_, status| {
-                        pill_button_style(selected, Some(accent_color()), status)
-                    })
-                    .into(),
-            );
-        }
-        form = form.push(row(picker).spacing(5).align_y(iced::Center).wrap());
-    }
-
-    if let Some(error) = panel.state.quick_error() {
-        form = form.push(text(error).size(scaled(12.0)).color(danger()));
-    }
-    form.into()
+            if name.chars().count() > PROJECT_NAME_CHARS {
+                name = name.chars().take(PROJECT_NAME_CHARS - 1).collect();
+                name.push('…');
+            }
+            (project.id(), name)
+        })
+        .collect()
 }
+
+/// One-line task creation used by Agenda and Calendar.
+pub(super) struct QuickAdd<'a> {
+    pub projects: Vec<(ProyectoId, String)>,
+    pub target: Option<ProyectoId>,
+    pub placeholder: &'static str,
+    pub draft: &'a str,
+    pub input_id: &'static str,
+    pub error: Option<&'a str>,
+    pub action: &'static str,
+    pub single_row: bool,
+    pub on_input: fn(String) -> Message,
+    pub on_project: fn(ProyectoId) -> Message,
+    pub on_submit: Message,
+}
+
+pub(super) fn quick_add_form<'a>(form: QuickAdd<'a>) -> Element<'a, Message> {
+    if form.projects.is_empty() {
+        return caption(strings().agenda_no_projects()).into();
+    }
+    let input = field(form.placeholder, form.draft)
+        .id(form.input_id)
+        .on_input(form.on_input)
+        .on_submit(form.on_submit.clone());
+    let projects = pick(
+        form.projects
+            .into_iter()
+            .map(|(id, name)| Choice::new(id, name))
+            .collect(),
+        form.target,
+        strings().agenda_add_to(),
+        false,
+        form.on_project,
+    );
+    let submit = primary(form.action, form.on_submit);
+
+    let content: Element<'a, Message> = if form.single_row {
+        row![input, projects, submit]
+            .spacing(6)
+            .align_y(iced::Center)
+            .into()
+    } else {
+        column![
+            input,
+            row![container(projects).width(Fill).clip(true), submit]
+                .spacing(6)
+                .align_y(iced::Center)
+        ]
+        .spacing(6)
+        .into()
+    };
+    match form.error {
+        Some(error) => column![content, error_text(error)].spacing(6).into(),
+        None => content,
+    }
+}
+
+fn quick_add<'a>(panel: AgendaPanel<'a>) -> Element<'a, Message> {
+    let s = strings();
+    let projects = quick_add_projects(panel.workspace);
+    let ids: Vec<ProyectoId> = projects.iter().map(|(id, _)| *id).collect();
+    quick_add_form(QuickAdd {
+        target: panel.state.quick_add_target(panel.active_project, &ids),
+        projects,
+        placeholder: s.agenda_quick_add_placeholder(),
+        draft: panel.state.quick_title(),
+        input_id: panel.quick_input_id,
+        error: panel.state.quick_error(),
+        action: s.agenda_quick_add(),
+        single_row: panel.viewport.fits(QUICK_ADD_ROW_WIDTH),
+        on_input: Message::AgendaQuickTitleChanged,
+        on_project: Message::SetAgendaQuickProject,
+        on_submit: Message::AgendaQuickAdd,
+    })
+}
+
+// --- Groups --------------------------------------------------------------
 
 fn agenda_group<'a>(group: AgendaGroup<'a>, panel: AgendaPanel<'a>) -> Element<'a, Message> {
     let bucket = group.bucket;
+    let overdue = bucket == AgendaBucket::Overdue;
     let collapsed = panel.state.is_collapsed(bucket);
-    let accent = bucket_color(bucket);
-    let arrow = if collapsed { "▸" } else { "▾" };
+    let count = group.citas.len() + group.items.len();
+    let ink = if overdue { danger() } else { text_color() };
 
     let header = button(
         row![
-            text(arrow).size(scaled(12.0)).color(accent),
-            text(strings().agenda_bucket(bucket))
-                .size(scaled(13.0))
-                .color(accent),
-            text((group.citas.len() + group.items.len()).to_string())
-                .size(scaled(11.5))
-                .color(muted()),
+            label(if collapsed { "▸" } else { "▾" }, META, muted()),
+            strong(strings().agenda_bucket(bucket), BODY, ink),
+            caption(count.to_string()),
         ]
-        .spacing(6)
+        .spacing(8)
         .align_y(iced::Center),
     )
-    .padding([4, 6])
+    .padding([4, 8])
     .on_press(Message::ToggleAgendaGroup(bucket))
-    .style(|_, status| menu_button_style(Color::TRANSPARENT, status));
+    .style(|_, status| ghost_button(Color::TRANSPARENT, RADIUS_CONTROL, status));
 
-    let mut section = column![header].spacing(4).width(Fill);
+    let mut section = column![header].spacing(2).width(Fill);
     if !collapsed {
         for cita in group.citas {
-            section = section.push(agenda_cita_row(cita));
+            section = section.push(agenda_cita_row(cita, panel.today));
         }
         for item in group.items {
-            section = section.push(agenda_row(item, panel.today));
+            section = section.push(agenda_row(item, panel));
         }
     }
-
-    if bucket == AgendaBucket::Overdue {
-        container(section)
-            .width(Fill)
-            .padding(6)
-            .style(move |_| container::Style {
-                background: Some(tinted_bg(danger()).into()),
-                border: Border {
-                    color: danger(),
-                    width: 1.0,
-                    radius: 8.0.into(),
-                },
-                ..container::Style::default()
-            })
-            .into()
+    // One red line is enough to say "overdue"; the rows stay calm. The other
+    // groups keep its space so that every row starts at the same place.
+    let line = if overdue {
+        danger()
     } else {
-        container(section).width(Fill).into()
-    }
+        Color::TRANSPARENT
+    };
+    row![bar(line, Fill), section]
+        .spacing(6)
+        .height(Length::Shrink)
+        .into()
 }
 
-fn bucket_color(bucket: AgendaBucket) -> Color {
-    match bucket {
-        AgendaBucket::Overdue => danger(),
-        AgendaBucket::Today => accent_color(),
-        _ => text_color(),
-    }
+/// Project name with its colour. Pressing it opens the project.
+pub(super) fn project_meta<'a>(
+    name: &'a str,
+    icon: Option<&'a str>,
+    color: AccentColor,
+    message: Message,
+) -> Meta<'a> {
+    let text = match icon {
+        Some(icon) => format!("{icon} {name}"),
+        None => name.to_owned(),
+    };
+    Meta::new(text).marked(accent_swatch(color)).linked(message)
 }
 
-fn agenda_row<'a>(item: taskflow_core::AgendaItem<'a>, today: &'a str) -> Element<'a, Message> {
-    let tarea = item.tarea;
-    let id = tarea.id();
-    let title_color = if item.completed {
-        muted()
-    } else {
-        text_color()
+fn agenda_row<'a>(item: AgendaItem<'a>, panel: AgendaPanel<'a>) -> Element<'a, Message> {
+    let s = strings();
+    let id = item.tarea.id();
+    let mut meta = vec![project_meta(
+        item.project_name,
+        item.project_icon,
+        item.project_color,
+        Message::OpenAgendaProject(item.project_id),
+    )];
+    let due = match item.bucket {
+        // The header of these groups already says the date.
+        AgendaBucket::Today | AgendaBucket::Tomorrow => Due::Hidden,
+        _ => Due::of(item.completed),
     };
+    meta.extend(task_meta(item.tarea, panel.today, due));
 
-    let title = mouse_area(
-        rich_text![
-            span::<(), iced::Font>(tarea.title())
-                .strikethrough(item.completed)
-                .color(title_color)
-        ]
-        .size(scaled(14.0)),
-    )
-    .on_press(Message::OpenTaskEditor(id))
-    .interaction(iced::mouse::Interaction::Pointer);
-
-    let mut badges: Vec<Element<'a, Message>> = Vec::new();
-    let project_tint = accent_swatch(item.project_color);
-    let project_label = match item.project_icon {
-        Some(icon) => format!("{icon} {}", item.project_name),
-        None => item.project_name.to_owned(),
-    };
-    badges.push(
-        button(
-            text(project_label)
-                .size(scaled(11.0))
-                .color(project_tint),
+    let reschedule = quick_reschedule_for(item.bucket, item.completed).map(|target| {
+        let name = match target {
+            RescheduleTarget::Today => s.today(),
+            RescheduleTarget::Tomorrow => s.tomorrow(),
+        };
+        (
+            format!("→ {name}"),
+            Message::RescheduleAgendaTask(id, target),
         )
-        .padding([2, 6])
-        .on_press(Message::OpenAgendaProject(item.project_id))
-        .style(move |_, status| pill_button_style(false, Some(project_tint), status))
-        .into(),
-    );
-    if tarea.priority() != Priority::None {
-        let color = priority_color(tarea.priority());
-        badges.push(chip(
-            strings().priority(tarea.priority()).to_owned(),
-            color,
-            Some(tinted_bg(color)),
-        ));
-    }
-    if let Some(due) = tarea.due_date() {
-        let status = tarea.due_status(today);
-        let color = due_color(status);
-        let bg = match status {
-            DueStatus::Overdue | DueStatus::Today => Some(tinted_bg(color)),
-            _ => None,
-        };
-        badges.push(chip(due.to_owned(), color, bg));
-    }
-    if tarea.recurrence().is_recurring() {
-        let color = accent_color();
-        badges.push(chip(
-            format!("↻ {}", strings().recurrence(tarea.recurrence())),
-            color,
-            Some(tinted_bg(color)),
-        ));
-    }
-    for tag in tarea.tags() {
-        badges.push(chip(format!("#{tag}"), muted(), None));
-    }
-    if let Some((done, total)) = tarea.subtask_progress() {
-        let color = if done == total {
-            accent_swatch(AccentColor::Green)
-        } else {
-            accent_color()
-        };
-        badges.push(chip(
-            format!("✓ {done}/{total}"),
-            color,
-            Some(tinted_bg(color)),
-        ));
+    });
+    let mut trailing = None;
+    let mut actions = Vec::new();
+    match reschedule {
+        // Moving overdue work to today is the point of that list, so the
+        // button does not wait for the pointer.
+        Some((name, message)) if item.bucket == AgendaBucket::Overdue => {
+            trailing = Some(outline(name, message).padding([4, 10]).into());
+        }
+        Some((name, message)) => {
+            actions.push(quiet(name, text_color(), message).padding([4, 8]).into());
+            actions.push(edit_action(id));
+        }
+        None => actions.push(edit_action(id)),
     }
 
-    let mut content = column![title, row(badges).spacing(5).wrap()]
-        .spacing(4)
-        .width(Fill);
-    if let Some((done, total)) = tarea.subtask_progress() {
-        content = content.push(
-            container(progress_bar(done, total, 4.0)).width(iced::Length::Fixed(140.0)),
-        );
+    task_row(TaskRow {
+        tarea: item.tarea,
+        completed: item.completed,
+        motion: panel.motion,
+        on_toggle: Message::ToggleAgendaTask(id),
+        meta,
+        trailing,
+        actions,
+    })
+}
+
+/// Colour of an appointment: its own, else the one of its project.
+pub(super) fn cita_tint(cita: &Cita, project_color: Option<AccentColor>) -> Color {
+    let own = Some(cita.color()).filter(|color| !color.is_default());
+    accent_swatch(own.or(project_color).unwrap_or(cita.color()))
+}
+
+/// Appointment row used by Agenda and Calendar: hours, colour bar, details.
+/// `lead` goes before the location and the project.
+pub(super) fn cita_row<'a>(
+    cita: &'a Cita,
+    project: Option<(&'a str, AccentColor)>,
+    lead: Option<Meta<'a>>,
+) -> Element<'a, Message> {
+    let id = cita.id();
+    let mut meta: Vec<Meta<'a>> = lead.into_iter().collect();
+    if !cita.location().is_empty() {
+        meta.push(Meta::new(cita.location()));
+    }
+    if let Some((name, color)) = project {
+        meta.push(Meta::new(name).marked(accent_swatch(color)));
+    }
+    let mut details = column![linked_title(
+        cita.title(),
+        false,
+        BODY,
+        Message::OpenEditCita(id)
+    )]
+    .spacing(3)
+    .width(Fill);
+    if !meta.is_empty() {
+        details = details.push(meta_line(meta));
     }
 
-    let mut actions = row![].spacing(4).align_y(iced::Center);
-    if let Some(target) = quick_reschedule_for(item.bucket, item.completed) {
-        let label = match target {
-            RescheduleTarget::Today => strings().today(),
-            RescheduleTarget::Tomorrow => strings().tomorrow(),
-        };
-        actions = actions.push(
-            button(
-                row![
-                    text("→").size(scaled(11.0)).color(muted()),
-                    text(label).size(scaled(11.5)).color(text_color()),
-                ]
-                .spacing(4),
-            )
-            .padding([3, 7])
-            .on_press(Message::RescheduleAgendaTask(id, target))
-            .style(|_, status| menu_button_style(content_bg(), status)),
-        );
-    }
-    actions = actions.push(
-        button(text(strings().edit()).size(scaled(11.5)).color(muted()))
-            .padding([3, 7])
-            .on_press(Message::OpenTaskEditor(id))
-            .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
-    );
-
-    let completion: Element<'a, Message> = checkbox(item.completed)
-        .on_toggle(move |_| Message::ToggleAgendaTask(id))
-        .into();
-
-    container(
-        row![completion, content, actions]
+    let hours = column![
+        strong(cita.start_time().to_string(), CONTROL, text_color()),
+        label(cita.end_time().to_string(), META, subtle()),
+    ]
+    .width(Length::Fixed(scaled(HOUR_COLUMN)));
+    let tint = cita_tint(cita, project.map(|(_, color)| color));
+    let base = container(
+        row![hours, bar(tint, scaled(32.0)), details]
             .spacing(10)
             .align_y(iced::Center),
     )
     .width(Fill)
-    .padding([6, 8])
-    .style(|_| container::Style {
-        background: Some(menu_bg().into()),
-        border: Border {
-            color: menu_border(),
-            width: 1.0,
-            radius: 6.0.into(),
-        },
-        ..container::Style::default()
-    })
-    .into()
+    .padding([6, 11]);
+
+    with_hover_actions(
+        base,
+        vec![
+            icon_button("✎", muted(), Message::OpenEditCita(id)).into(),
+            icon_button("×", danger(), Message::DeleteCitaDirect(id)).into(),
+        ],
+        false,
+    )
 }
 
-fn chip<'a>(label: String, fg: Color, bg: Option<Color>) -> Element<'a, Message> {
-    let border_color = bg.map(|_| fg).unwrap_or_else(menu_border);
-    let background = bg.unwrap_or_else(content_bg);
-    container(text(label).size(scaled(11.0)).color(fg))
-        .padding([2, 6])
-        .style(move |_| container::Style {
-            background: Some(background.into()),
-            border: Border {
-                color: border_color,
-                width: 1.0,
-                radius: 10.0.into(),
-            },
-            ..container::Style::default()
-        })
-        .into()
-}
-
-fn agenda_cita_row<'a>(item: AgendaCita<'a>) -> Element<'a, Message> {
-    let cita = item.cita;
-    let id = cita.id();
-    let tint = if cita.color().is_default() {
-        item.project_color
-            .filter(|c| !c.is_default())
-            .map(accent_swatch)
-            .unwrap_or_else(accent_color)
-    } else {
-        accent_swatch(cita.color())
-    };
-
-    let title = mouse_area(
-        text(cita.title()).size(scaled(14.0)).color(text_color()),
-    )
-    .on_press(Message::OpenEditCita(id))
-    .interaction(iced::mouse::Interaction::Pointer);
-
-    let mut badges: Vec<Element<'a, Message>> = vec![
-        container(text(cita.time_range()).size(scaled(11.0)).color(tint))
-            .padding([2, 6])
-            .style(move |_| container::Style {
-                background: Some(tinted_bg(tint).into()),
-                border: Border {
-                    color: tint,
-                    width: 1.0,
-                    radius: 5.0.into(),
-                },
-                ..container::Style::default()
-            })
-            .into(),
-    ];
-
-    if matches!(item.bucket, AgendaBucket::ThisWeek | AgendaBucket::Later) {
-        badges.push(chip(cita.date().to_owned(), muted(), None));
-    }
-
-    if !cita.location().is_empty() {
-        badges.push(chip(cita.location().to_owned(), muted(), None));
-    }
-
-    if let Some(project_name) = item.project_name {
-        let proj_tint = item
-            .project_color
-            .map(accent_swatch)
-            .unwrap_or_else(muted);
-        badges.push(chip(
-            project_name.to_owned(),
-            proj_tint,
-            Some(tinted_bg(proj_tint)),
-        ));
-    }
-
-    let bar = container(space())
-        .width(Length::Fixed(4.0))
-        .height(Length::Fixed(scaled(30.0)))
-        .style(move |_| container::Style {
-            background: Some(tint.into()),
-            border: Border {
-                radius: 2.0.into(),
-                ..Border::default()
-            },
-            ..container::Style::default()
-        });
-
-    container(
-        row![
-            bar,
-            column![title, row(badges).spacing(5).align_y(iced::Center).wrap()]
-                .spacing(4)
-                .width(Fill),
-            button(text("✎").size(scaled(12.5)).color(muted()))
-                .padding([3, 7])
-                .on_press(Message::OpenEditCita(id))
-                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
-            button(text("×").size(scaled(14.0)).color(danger()))
-                .padding([2, 7])
-                .on_press(Message::DeleteCitaDirect(id))
-                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
-        ]
-        .spacing(8)
-        .align_y(iced::Center)
-        .width(Fill),
-    )
-    .width(Fill)
-    .padding([6, 8])
-    .style(|_| container::Style {
-        background: Some(menu_bg().into()),
-        border: Border {
-            color: menu_border(),
-            width: 1.0,
-            radius: 6.0.into(),
-        },
-        ..container::Style::default()
-    })
-    .into()
+fn agenda_cita_row<'a>(item: AgendaCita<'a>, today: &str) -> Element<'a, Message> {
+    let date = matches!(item.bucket, AgendaBucket::ThisWeek | AgendaBucket::Later)
+        .then(|| Meta::new(strings().short_date(item.cita.date(), today)));
+    cita_row(item.cita, item.project_name.zip(item.project_color), date)
 }

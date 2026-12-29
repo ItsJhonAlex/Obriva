@@ -2,7 +2,7 @@ use std::fmt;
 
 pub const MIN_SIZE: f32 = 168.0;
 pub const DEFAULT_SIZE: f32 = 260.0;
-pub const COLLAPSED_SIZE: f32 = 40.0;
+pub const COLLAPSED_SIZE: f32 = 56.0;
 pub const DIVIDER_THICKNESS: f32 = 6.0;
 pub const CONTENT_MIN_SIZE: f32 = 220.0;
 pub const DEFAULT_WINDOW_WIDTH: f32 = 1024.0;
@@ -78,6 +78,25 @@ impl Sidebar {
 
     pub fn stored_size(&self) -> f32 {
         self.size
+    }
+
+    /// Thickness of the line or resize handle between sidebar and content.
+    pub fn divider_size(&self) -> f32 {
+        if self.expanded {
+            DIVIDER_THICKNESS
+        } else {
+            1.0
+        }
+    }
+
+    /// Outer size (width, height) of the content panel next to the sidebar.
+    pub fn content_size(&self) -> (f32, f32) {
+        let taken = self.visible_size() + self.divider_size();
+        if self.position.is_vertical_bar() {
+            ((self.window_width - taken).max(0.0), self.window_height)
+        } else {
+            (self.window_width, (self.window_height - taken).max(0.0))
+        }
     }
 
     pub fn restore(position: SidebarPosition, expanded: bool, size: f32) -> Self {
@@ -226,6 +245,30 @@ mod tests {
         sidebar.toggle();
 
         assert!(sidebar.visible_size() >= 32.0);
+    }
+
+    #[test]
+    fn content_size_excludes_sidebar_and_divider() {
+        let mut sidebar = Sidebar::default();
+        assert_eq!(
+            sidebar.content_size(),
+            (
+                DEFAULT_WINDOW_WIDTH - DEFAULT_SIZE - DIVIDER_THICKNESS,
+                DEFAULT_WINDOW_HEIGHT
+            )
+        );
+
+        sidebar.toggle();
+        assert_eq!(
+            sidebar.content_size().0,
+            DEFAULT_WINDOW_WIDTH - COLLAPSED_SIZE - 1.0
+        );
+
+        sidebar.toggle();
+        sidebar.set_position(SidebarPosition::Top);
+        let (width, height) = sidebar.content_size();
+        assert_eq!(width, DEFAULT_WINDOW_WIDTH);
+        assert!(height < DEFAULT_WINDOW_HEIGHT);
     }
 
     #[test]

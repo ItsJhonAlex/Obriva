@@ -1,23 +1,29 @@
-use iced::widget::{
-    button, column, container, mouse_area, row, scrollable, space, text,
-};
-use iced::{Border, Color, Element, Fill, Length};
+use iced::widget::{button, column, container, hover, mouse_area, row, space, stack, tooltip};
+use iced::{Color, Element, Fill, Length, Padding};
 use taskflow_core::{AccentColor, Proyecto};
-use taskflow_ui::sidebar::Sidebar;
+use taskflow_ui::sidebar::{Sidebar, SidebarPosition};
 
+use super::components::{
+    bar, caption, dot, hairline, icon_button, label, ring, scroll, section_title, strong,
+    today_mark,
+};
 use super::dialogs::create_proyecto_form;
 use super::panels::{EntornoPanel, ProjectPanel};
 use crate::message::Message;
 use crate::theme::*;
 
+const AVATAR: f32 = 22.0;
+
 /// Which sidebar navigation entries are highlighted.
 #[derive(Clone, Copy)]
-pub(super) struct NavSelection {
+struct NavSelection {
     /// Agenda, Calendar or Settings is showing (project rows are not highlighted).
-    agenda_open: bool,
-    agenda_selected: bool,
-    calendar_selected: bool,
-    settings_open: bool,
+    view_open: bool,
+    agenda: bool,
+    calendar: bool,
+    settings: bool,
+    /// Open overdue tasks, tasks due today and appointments today.
+    attention: usize,
 }
 
 pub(super) fn sidebar_panel<'a>(
@@ -26,344 +32,379 @@ pub(super) fn sidebar_panel<'a>(
     proyectos: ProjectPanel<'a>,
     tareas: super::panels::TaskPanel<'a>,
 ) -> Element<'a, Message> {
-    let settings_open = tareas.settings_open;
+    let settings = tareas.settings_open;
     let calendar_open = tareas.calendar.state.is_open();
-    let calendar_selected = !settings_open && calendar_open;
-    let agenda_selected = !settings_open && !calendar_open && tareas.agenda.state.is_open();
-    let agenda_open = settings_open || calendar_open || tareas.agenda.state.is_open();
+    let agenda_open = tareas.agenda.state.is_open();
     let nav = NavSelection {
-        agenda_open,
-        agenda_selected,
-        calendar_selected,
-        settings_open,
+        view_open: settings || calendar_open || agenda_open,
+        agenda: !settings && !calendar_open && agenda_open,
+        calendar: !settings && calendar_open,
+        settings,
+        attention: tareas
+            .agenda
+            .workspace
+            .agenda_counts(tareas.agenda.today)
+            .attention(),
     };
-    let agenda_badge = tareas
-        .agenda
-        .workspace
-        .agenda_counts(tareas.agenda.today)
-        .attention();
-    let size = sidebar.visible_size();
+
+    let content = if sidebar.expanded {
+        expanded_sidebar(sidebar, entornos, proyectos, nav)
+    } else {
+        collapsed_sidebar(sidebar, entornos, nav)
+    };
+    let size = Length::Fixed(sidebar.visible_size());
     let (width, height) = if sidebar.position.is_vertical_bar() {
-        (Length::Fixed(size), Fill)
+        (size, Fill)
     } else {
-        (Fill, Length::Fixed(size))
+        (Fill, size)
     };
 
-    let content: Element<'_, Message> = if sidebar.expanded {
-        expanded_sidebar(
-            sidebar,
-            entornos,
-            proyectos,
-            nav,
-            agenda_badge,
-        )
-    } else {
-        collapsed_sidebar(
-            sidebar,
-            entornos,
-            nav,
-            agenda_badge,
-        )
-    };
-
-    let panel = container(content)
-        .width(width)
-        .height(height)
-        .padding(if sidebar.expanded { 12 } else { 0 })
-        .style(|_| container::Style {
-            background: Some(sidebar_bg().into()),
-            text_color: Some(text_color()),
-            ..container::Style::default()
-        });
-
-    mouse_area(panel)
-        .on_right_press(Message::OpenSidebarMenu)
-        .into()
+    mouse_area(
+        container(content)
+            .width(width)
+            .height(height)
+            .padding(if sidebar.expanded { 12 } else { 8 })
+            .style(|_| fill_style(sidebar_bg(), 0.0)),
+    )
+    .on_right_press(Message::OpenSidebarMenu)
+    .into()
 }
 
-pub(super) fn expanded_sidebar<'a>(
+fn expanded_sidebar<'a>(
     sidebar: &'a Sidebar,
     entornos: EntornoPanel<'a>,
     proyectos: ProjectPanel<'a>,
     nav: NavSelection,
-    agenda_badge: usize,
 ) -> Element<'a, Message> {
-    let NavSelection {
-        agenda_open,
-        agenda_selected,
-        calendar_selected,
-        settings_open,
-    } = nav;
-    let switcher = entorno_switcher(entornos, true);
-    let settings = settings_entry(settings_open, true);
-    let body = column![
-        text(strings().app_name())
-            .size(scaled(18.0))
-            .color(text_color()),
-        agenda_entry(agenda_selected, agenda_badge, true),
-        calendar_entry(calendar_selected, true),
-        project_section(proyectos, agenda_open),
+    let s = strings();
+    let views = column![
+        wordmark(),
+        nav_entry(
+            NavEntry {
+                icon: NavIcon::Today,
+                name: s.agenda_nav(),
+                shortcut: "Ctrl+Shift+T",
+                selected: nav.agenda,
+                message: Message::OpenAgenda,
+            },
+            nav.attention,
+        ),
+        nav_entry(
+            NavEntry {
+                icon: NavIcon::Glyph("▦"),
+                name: s.calendar_nav(),
+                shortcut: "Ctrl+Shift+C",
+                selected: nav.calendar,
+                message: Message::OpenCalendar,
+            },
+            0,
+        ),
     ]
-    .spacing(10)
-    .width(Fill)
-    .height(Fill);
+    .spacing(2);
+    let settings = nav_entry(settings_entry(nav.settings), 0);
+    let projects = project_section(proyectos, nav.view_open);
 
     if sidebar.position.is_vertical_bar() {
-        column![body, settings, footer_divider(true), switcher]
-            .spacing(8)
-            .width(Fill)
-            .height(Fill)
-            .into()
+        column![
+            views,
+            projects,
+            settings,
+            hairline(false),
+            entorno_switcher(entornos)
+        ]
+        .spacing(10)
+        .into()
     } else {
-        row![body, settings, footer_divider(false), switcher]
-            .spacing(12)
-            .align_y(iced::Center)
-            .width(Fill)
-            .height(Fill)
-            .into()
+        row![
+            views.width(Length::Fixed(scaled(220.0))),
+            hairline(true),
+            projects,
+            hairline(true),
+            column![
+                settings,
+                space().height(Fill),
+                hairline(false),
+                entorno_switcher(entornos)
+            ]
+            .spacing(8)
+            .width(Length::Fixed(scaled(230.0))),
+        ]
+        .spacing(14)
+        .into()
     }
 }
 
-pub(super) fn collapsed_sidebar<'a>(
+fn collapsed_sidebar<'a>(
     sidebar: &Sidebar,
     entornos: EntornoPanel<'a>,
     nav: NavSelection,
-    agenda_badge: usize,
 ) -> Element<'a, Message> {
-    let NavSelection {
-        agenda_selected,
-        calendar_selected,
-        settings_open,
-        ..
-    } = nav;
-    let name = entornos.current_name();
-    let (badge, color) = entornos
-        .selected_entorno()
-        .map(|e| (entorno_badge_label(e.name(), e.icon()), e.color()))
-        .unwrap_or_else(|| (entorno_badge_label(&name, None), AccentColor::Default));
-    let avatar = entorno_avatar(badge, color);
-    let agenda = agenda_entry(agenda_selected, agenda_badge, false);
-    let calendar = calendar_entry(calendar_selected, false);
+    let s = strings();
+    let position = match sidebar.position {
+        SidebarPosition::Left => tooltip::Position::Right,
+        SidebarPosition::Right => tooltip::Position::Left,
+        SidebarPosition::Top => tooltip::Position::Bottom,
+        SidebarPosition::Bottom => tooltip::Position::Top,
+    };
+    let (badge, color) = current_avatar(entornos);
+
+    let brand = container(ring(1.0, None, 20.0)).padding([6, 0]);
+    let agenda = collapsed_entry(
+        NavEntry {
+            icon: NavIcon::Today,
+            name: s.agenda_nav(),
+            shortcut: "",
+            selected: nav.agenda,
+            message: Message::OpenAgenda,
+        },
+        nav.attention,
+        position,
+    );
+    let calendar = collapsed_entry(
+        NavEntry {
+            icon: NavIcon::Glyph("▦"),
+            name: s.calendar_nav(),
+            shortcut: "",
+            selected: nav.calendar,
+            message: Message::OpenCalendar,
+        },
+        0,
+        position,
+    );
+    let settings = collapsed_entry(settings_entry(nav.settings), 0, position);
+    let avatar = with_tooltip(
+        entorno_avatar(badge, color),
+        entornos.current_name(),
+        position,
+    );
 
     if sidebar.position.is_vertical_bar() {
-        container(
-            column![
-                agenda,
-                calendar,
-                space().height(Fill),
-                settings_entry(settings_open, false),
-                avatar
-            ]
-            .spacing(6)
-            .align_x(iced::Center),
-        )
+        column![
+            brand,
+            agenda,
+            calendar,
+            space().height(Fill),
+            settings,
+            container(avatar).padding([6, 0])
+        ]
+        .spacing(4)
         .width(Fill)
-        .height(Fill)
         .align_x(iced::Center)
-        .padding([8, 0])
         .into()
     } else {
-        container(
-            row![
-                agenda,
-                calendar,
-                space().width(Fill),
-                settings_entry(settings_open, false),
-                avatar
-            ]
-            .spacing(6)
-            .align_y(iced::Center),
-        )
-        .width(Fill)
+        row![
+            brand,
+            agenda,
+            calendar,
+            space().width(Fill),
+            settings,
+            container(avatar).padding([0, 6])
+        ]
+        .spacing(4)
         .height(Fill)
         .align_y(iced::Center)
-        .padding([0, 8])
         .into()
     }
 }
 
-/// "Today / Agenda" entry shown at the top of the sidebar, with a badge for
-/// open overdue + due-today tasks.
-pub(super) fn agenda_entry(
-    agenda_open: bool,
-    agenda_badge: usize,
-    expanded: bool,
+/// The closed ring next to the name.
+fn wordmark<'a>() -> Element<'a, Message> {
+    container(
+        row![ring(1.0, None, 18.0), section_title(strings().app_name())]
+            .spacing(10)
+            .align_y(iced::Center),
+    )
+    .padding(Padding::from([4, 10]).bottom(10))
+    .into()
+}
+
+#[derive(Clone, Copy)]
+enum NavIcon {
+    /// The brand ring with its centre marked.
+    Today,
+    Glyph(&'static str),
+}
+
+impl NavIcon {
+    fn view<'a>(self, size: f32, color: Color) -> Element<'a, Message> {
+        match self {
+            Self::Today => today_mark(color, size),
+            Self::Glyph(glyph) => label(glyph, size, color).font(font_symbols()).into(),
+        }
+    }
+}
+
+struct NavEntry {
+    icon: NavIcon,
+    name: &'static str,
+    shortcut: &'static str,
+    selected: bool,
+    message: Message,
+}
+
+fn settings_entry(selected: bool) -> NavEntry {
+    NavEntry {
+        icon: NavIcon::Glyph("⚙"),
+        name: strings().settings_nav(),
+        shortcut: "Ctrl+,",
+        selected,
+        message: Message::OpenSettings,
+    }
+}
+
+/// Accent bar of the selected row. It always takes the same space so that
+/// selecting a row does not move its text.
+fn selection_bar<'a>(selected: bool) -> Element<'a, Message> {
+    let color = if selected {
+        accent_mark()
+    } else {
+        Color::TRANSPARENT
+    };
+    bar(color, scaled(16.0))
+}
+
+fn row_name<'a>(name: &'a str, selected: bool) -> iced::widget::Text<'a> {
+    if selected {
+        strong(name, CONTROL, text_color())
+    } else {
+        label(name, CONTROL, text_color())
+    }
+}
+
+fn resting(selected: bool) -> Color {
+    if selected {
+        selected_bg()
+    } else {
+        Color::TRANSPARENT
+    }
+}
+
+fn nav_entry(entry: NavEntry, count: usize) -> Element<'static, Message> {
+    let NavEntry {
+        icon,
+        name,
+        shortcut,
+        selected,
+        message,
+    } = entry;
+    let mark = if selected { accent_ink() } else { muted() };
+    let mut content = row![
+        selection_bar(selected),
+        container(icon.view(CONTROL, mark)).center_x(scaled(18.0)),
+        row_name(name, selected).width(Fill),
+    ]
+    .spacing(8)
+    .align_y(iced::Center);
+    if count > 0 {
+        content = content.push(count_badge(count));
+    }
+    let base = button(content)
+        .width(Fill)
+        .padding([7, 6])
+        .on_press(message)
+        .style(move |_, status| ghost_button(resting(selected), RADIUS_CONTROL, status));
+
+    // The badge matters more than the shortcut, so they never overlap.
+    if count > 0 || shortcut.is_empty() {
+        return base.into();
+    }
+    hover(
+        base,
+        container(label(shortcut, MICRO, subtle()))
+            .padding([0, 10])
+            .align_right(Fill)
+            .center_y(Fill),
+    )
+}
+
+fn count_badge<'a>(count: usize) -> Element<'a, Message> {
+    container(strong(count.to_string(), MICRO, text_color()))
+        .padding([1, 7])
+        .style(|_| fill_style(selected_bg(), RADIUS_CONTROL))
+        .into()
+}
+
+fn collapsed_entry(
+    entry: NavEntry,
+    count: usize,
+    position: tooltip::Position,
 ) -> Element<'static, Message> {
-    let label: Element<'static, Message> = if expanded {
-        let mut content = row![
-            text("☀").size(scaled(13.0)).color(accent_color()),
-            text(strings().agenda_nav())
-                .size(scaled(13.0))
-                .color(text_color()),
-            space().width(Fill),
+    let NavEntry {
+        icon,
+        name,
+        selected,
+        message,
+        ..
+    } = entry;
+    let mark = if selected { accent_ink() } else { muted() };
+    let base = button(container(icon.view(BODY + 2.0, mark)).center(38.0))
+        .padding(0)
+        .on_press(message)
+        .style(move |_, status| ghost_button(resting(selected), RADIUS_CONTROL, status));
+    let content: Element<'static, Message> = if count > 0 {
+        stack![
+            base,
+            container(strong(count.to_string(), MICRO, text_color()))
+                .align_right(38.0)
+                .padding([1, 4])
         ]
-        .spacing(8)
-        .align_y(iced::Center)
-        .width(Fill);
-        if agenda_badge > 0 {
-            content = content.push(agenda_badge_chip(agenda_badge));
-        }
-        content.into()
-    } else {
-        let icon = text("☀").size(scaled(13.0)).color(accent_color());
-        if agenda_badge > 0 {
-            column![icon, agenda_badge_chip(agenda_badge)]
-                .spacing(2)
-                .align_x(iced::Center)
-                .into()
-        } else {
-            icon.into()
-        }
-    };
-
-    button(label)
-        .width(if expanded { Fill } else { Length::Shrink })
-        .padding(if expanded { [6, 8] } else { [4, 6] })
-        .on_press(Message::OpenAgenda)
-        .style(move |_, status| {
-            menu_button_style(
-                if agenda_open {
-                    selected_bg()
-                } else {
-                    Color::TRANSPARENT
-                },
-                status,
-            )
-        })
-        .into()
-}
-
-fn agenda_badge_chip(count: usize) -> Element<'static, Message> {
-    let tint = danger();
-    container(text(count.to_string()).size(scaled(10.5)).color(tint))
-        .padding([1, 6])
-        .style(move |_| container::Style {
-            background: Some(tinted_bg(tint).into()),
-            border: Border {
-                color: tint,
-                width: 1.0,
-                radius: 9.0.into(),
-            },
-            ..container::Style::default()
-        })
-        .into()
-}
-
-/// "Calendar / Calendario" entry shown right below Today / Agenda.
-pub(super) fn calendar_entry(calendar_open: bool, expanded: bool) -> Element<'static, Message> {
-    let label: Element<'static, Message> = if expanded {
-        row![
-            text("▦").size(scaled(13.0)).color(accent_color()),
-            text(strings().calendar_nav())
-                .size(scaled(13.0))
-                .color(text_color()),
-            space().width(Fill),
-            text("Ctrl+Shift+C").size(scaled(11.0)).color(muted()),
-        ]
-        .spacing(8)
-        .align_y(iced::Center)
-        .width(Fill)
         .into()
     } else {
-        text("▦").size(scaled(13.0)).color(accent_color()).into()
+        base.into()
     };
-
-    button(label)
-        .width(if expanded { Fill } else { Length::Shrink })
-        .padding(if expanded { [6, 8] } else { [4, 6] })
-        .on_press(Message::OpenCalendar)
-        .style(move |_, status| {
-            menu_button_style(
-                if calendar_open {
-                    selected_bg()
-                } else {
-                    Color::TRANSPARENT
-                },
-                status,
-            )
-        })
-        .into()
+    with_tooltip(content, name, position)
 }
 
-/// "Settings / Configuración" entry at the bottom of the sidebar.
-pub(super) fn settings_entry(settings_open: bool, expanded: bool) -> Element<'static, Message> {
-    let label: Element<'static, Message> = if expanded {
-        row![
-            text("⚙").size(scaled(13.0)).color(muted()),
-            text(strings().settings_nav())
-                .size(scaled(13.0))
-                .color(text_color()),
-            space().width(Fill),
-            text("Ctrl+,").size(scaled(11.0)).color(muted()),
-        ]
-        .spacing(8)
-        .align_y(iced::Center)
-        .width(Fill)
-        .into()
-    } else {
-        text("⚙").size(scaled(14.0)).color(muted()).into()
-    };
-
-    button(label)
-        .width(if expanded { Fill } else { Length::Shrink })
-        .padding(if expanded { [6, 8] } else { [4, 6] })
-        .on_press(Message::OpenSettings)
-        .style(move |_, status| {
-            menu_button_style(
-                if settings_open {
-                    selected_bg()
-                } else {
-                    Color::TRANSPARENT
-                },
-                status,
-            )
-        })
-        .into()
-}
-
-pub(super) fn footer_divider(vertical: bool) -> Element<'static, Message> {
-    container(space())
-        .width(if vertical { Fill } else { Length::Fixed(1.0) })
-        .height(if vertical { Length::Fixed(1.0) } else { Fill })
-        .style(|_| container::Style {
-            background: Some(divider_bg().into()),
-            ..container::Style::default()
-        })
-        .into()
-}
-
-pub(super) fn entorno_switcher<'a>(
-    entornos: EntornoPanel<'a>,
-    expanded: bool,
+fn with_tooltip<'a>(
+    content: impl Into<Element<'a, Message>>,
+    name: impl Into<std::borrow::Cow<'a, str>>,
+    position: tooltip::Position,
 ) -> Element<'a, Message> {
-    let name = entornos.current_name();
-    let (badge, color) = entornos
-        .selected_entorno()
-        .map(|e| (entorno_badge_label(e.name(), e.icon()), e.color()))
-        .unwrap_or_else(|| (entorno_badge_label(&name, None), AccentColor::Default));
+    tooltip(
+        content,
+        container(label(name, META, text_color()))
+            .padding([5, 9])
+            .style(|_| floating_style(RADIUS_CONTROL)),
+        position,
+    )
+    .gap(6)
+    .into()
+}
 
-    let content: Element<'_, Message> = if expanded {
+fn current_avatar(entornos: EntornoPanel<'_>) -> (String, AccentColor) {
+    entornos
+        .selected_entorno()
+        .map(|entorno| {
+            (
+                entorno_badge_label(entorno.name(), entorno.icon()),
+                entorno.color(),
+            )
+        })
+        .unwrap_or_else(|| {
+            (
+                entorno_badge_label(&entornos.current_name(), None),
+                AccentColor::Default,
+            )
+        })
+}
+
+fn entorno_switcher<'a>(entornos: EntornoPanel<'a>) -> Element<'a, Message> {
+    let (badge, color) = current_avatar(entornos);
+    let arrow = if entornos.menu_open { "▾" } else { "▴" };
+    button(
         row![
             entorno_avatar(badge, color),
-            text(name).size(scaled(13.0)).color(text_color()),
-            space().width(Fill),
-            text(if entornos.menu_open { "▾" } else { "▴" })
-                .size(scaled(12.0))
-                .color(muted()),
+            strong(entornos.current_name(), CONTROL, text_color()).width(Fill),
+            label(arrow, META, muted()),
         ]
-        .spacing(8)
-        .align_y(iced::Center)
-        .into()
-    } else {
-        entorno_avatar(badge, color)
-    };
-
-    button(content)
-        .width(if expanded { Fill } else { Length::Shrink })
-        .padding(if expanded { [8, 8] } else { [4, 2] })
-        .on_press(Message::ToggleEntornoMenu)
-        .style(|_, status| menu_button_style(Color::TRANSPARENT, status))
-        .into()
+        .spacing(10)
+        .align_y(iced::Center),
+    )
+    .width(Fill)
+    .padding(8)
+    .on_press(Message::ToggleEntornoMenu)
+    .style(|_, status| ghost_button(Color::TRANSPARENT, RADIUS_CONTROL, status))
+    .into()
 }
 
 pub(super) fn entorno_badge_label(name: &str, icon: Option<&str>) -> String {
@@ -377,175 +418,118 @@ pub(super) fn entorno_badge_label(name: &str, icon: Option<&str>) -> String {
         .to_string()
 }
 
-pub(super) fn entorno_avatar(label: String, color: AccentColor) -> Element<'static, Message> {
-    let bg = if color.is_default() {
-        selected_bg()
+/// Solid tile in the colour of the space.
+pub(super) fn entorno_avatar<'a>(badge: String, color: AccentColor) -> Element<'a, Message> {
+    let (background, ink) = if color.is_default() {
+        (selected_bg(), text_color())
     } else {
-        tinted_bg(accent_swatch(color))
+        let swatch = accent_swatch(color);
+        (swatch, crate::look::readable_on(swatch))
     };
-    let fg = if color.is_default() {
-        text_color()
-    } else {
-        accent_swatch(color)
-    };
-    container(text(label).size(scaled(12.0)).color(fg))
-        .width(Length::Fixed(22.0))
-        .height(Length::Fixed(22.0))
-        .center_x(Length::Fixed(22.0))
-        .center_y(Length::Fixed(22.0))
-        .style(move |_| container::Style {
-            background: Some(bg.into()),
-            text_color: Some(fg),
-            border: Border {
-                color: if color.is_default() {
-                    Color::TRANSPARENT
-                } else {
-                    fg
-                },
-                width: if color.is_default() { 0.0 } else { 1.0 },
-                radius: 6.0.into(),
-            },
-            ..container::Style::default()
-        })
+    container(strong(badge, META, ink).line_height(1.0))
+        .center(Length::Fixed(AVATAR))
+        .style(move |_| fill_style(background, 6.0))
         .into()
 }
 
-pub(super) fn project_section<'a>(
-    proyectos: ProjectPanel<'a>,
-    agenda_open: bool,
-) -> Element<'a, Message> {
+fn project_section<'a>(proyectos: ProjectPanel<'a>, view_open: bool) -> Element<'a, Message> {
+    let s = strings();
+    let note = |content: &'static str| container(caption(content)).padding([4, 10]);
     let items = proyectos.of_selected_entorno();
-    let list: Element<'_, Message> = if proyectos.selected_entorno.is_none() {
-        text(strings().select_or_create_entorno())
-            .size(scaled(13.0))
-            .color(muted())
-            .into()
-    } else if items.is_empty() {
-        text(strings().proyectos_will_appear())
-            .size(scaled(13.0))
-            .color(muted())
-            .into()
-    } else {
-        let mut column = column([]).spacing(2).width(Fill);
-        let archived: Vec<&'a Proyecto> = items
-            .iter()
-            .copied()
-            .filter(|proyecto| proyecto.is_archived())
-            .collect();
-        for proyecto in items.iter().copied().filter(|proyecto| !proyecto.is_archived()) {
-            column = column.push(project_item(proyecto, proyectos, agenda_open));
-        }
-        if items.iter().all(|proyecto| proyecto.is_archived()) {
-            column = column.push(
-                text(strings().proyectos_will_appear())
-                    .size(scaled(13.0))
-                    .color(muted()),
-            );
-        }
-        if !archived.is_empty() {
-            let selected_archived = !agenda_open
-                && archived
-                    .iter()
-                    .any(|proyecto| proyectos.selected == Some(proyecto.id()));
-            let expanded = proyectos.archived_expanded || selected_archived;
-            column = column.push(space().height(Length::Fixed(6.0)));
-            column = column.push(
-                button(
-                    row![
-                        text(if expanded { "▾" } else { "▸" })
-                            .size(scaled(11.0))
-                            .color(muted()),
-                        text(strings().archived_section(archived.len()))
-                            .size(scaled(12.0))
-                            .color(muted()),
-                    ]
-                    .spacing(6)
-                    .align_y(iced::Center),
-                )
-                .width(Fill)
-                .padding([4, 8])
-                .on_press(Message::ToggleArchivedProjects)
-                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
-            );
-            if expanded {
-                for proyecto in archived {
-                    column = column.push(project_item(proyecto, proyectos, agenda_open));
-                }
+    let (archived, active): (Vec<&Proyecto>, Vec<&Proyecto>) = items
+        .into_iter()
+        .partition(|proyecto| proyecto.is_archived());
+
+    let mut section = column![project_header(proyectos)].spacing(2).width(Fill);
+    if proyectos.selected_entorno.is_none() {
+        section = section.push(note(s.select_or_create_entorno()));
+    } else if active.is_empty() {
+        section = section.push(note(s.proyectos_will_appear()));
+    }
+    for proyecto in active {
+        section = section.push(project_item(proyecto, proyectos, view_open));
+    }
+
+    if !archived.is_empty() {
+        let selected_archived = !view_open
+            && archived
+                .iter()
+                .any(|proyecto| proyectos.selected == Some(proyecto.id()));
+        let expanded = proyectos.archived_expanded || selected_archived;
+        section = section.push(space().height(6)).push(
+            button(
+                row![
+                    label(if expanded { "▾" } else { "▸" }, META, muted()),
+                    caption(s.archived_section(archived.len())),
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            )
+            .width(Fill)
+            .padding([5, 10])
+            .on_press(Message::ToggleArchivedProjects)
+            .style(|_, status| ghost_button(Color::TRANSPARENT, RADIUS_CONTROL, status)),
+        );
+        if expanded {
+            for proyecto in archived {
+                section = section.push(project_item(proyecto, proyectos, view_open));
             }
         }
-        column.into()
-    };
-
-    let mut section = column![project_header(proyectos), list]
-        .spacing(8)
-        .width(Fill);
+    }
 
     if proyectos.selected_entorno.is_some() && proyectos.creating {
-        section = section.push(create_proyecto_form(proyectos));
+        section = section.push(container(create_proyecto_form(proyectos)).padding([8, 0]));
     }
 
-    scrollable(section).height(Fill).width(Fill).into()
+    scroll(section).height(Fill).into()
 }
 
-pub(super) fn project_header<'a>(proyectos: ProjectPanel<'a>) -> Element<'a, Message> {
-    let mut header = row![
-        text(strings().proyectos())
-            .size(scaled(12.0))
-            .color(muted()),
-        space().width(Fill),
-    ]
-    .spacing(8)
-    .align_y(iced::Center)
-    .width(Fill);
-
+fn project_header<'a>(proyectos: ProjectPanel<'a>) -> Element<'a, Message> {
+    let mut header = row![caption(strings().proyectos()).width(Fill)].align_y(iced::Center);
     if proyectos.selected_entorno.is_some() {
-        header = header.push(
-            button(text("+").size(scaled(16.0)).color(text_color()))
-                .padding([1, 7])
-                .on_press(Message::StartCreateProyecto)
-                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
-        );
+        header = header.push(icon_button("+", text_color(), Message::StartCreateProyecto));
     }
-
-    header.into()
+    container(header)
+        .height(Length::Fixed(scaled(28.0)))
+        .center_y(Length::Fixed(scaled(28.0)))
+        .padding(Padding::ZERO.left(10))
+        .into()
 }
 
-pub(super) fn project_item<'a>(
+fn project_item<'a>(
     proyecto: &'a Proyecto,
     proyectos: ProjectPanel<'a>,
-    agenda_open: bool,
+    view_open: bool,
 ) -> Element<'a, Message> {
-    let is_selected = !agenda_open && proyectos.selected == Some(proyecto.id());
-
-    let mut label_row = row([]).spacing(6).align_y(iced::Center);
-    if !proyecto.color().is_default() {
-        label_row = label_row.push(color_dot(accent_swatch(proyecto.color()), 8.0));
-    }
-    if let Some(icon) = proyecto.icon() {
-        let icon_color = if proyecto.color().is_default() {
-            muted()
-        } else {
-            accent_swatch(proyecto.color())
-        };
-        label_row = label_row.push(text(icon).size(scaled(12.0)).color(icon_color));
-    }
-    label_row = label_row.push(text(proyecto.name()).size(scaled(13.0)).color(text_color()));
+    let selected = !view_open && proyectos.selected == Some(proyecto.id());
+    let color = proyecto.color();
+    let mark: Element<'a, Message> = match proyecto.icon() {
+        Some(icon) => {
+            let ink = if color.is_default() {
+                muted()
+            } else {
+                accent_swatch(color)
+            };
+            label(icon, CONTROL, ink).into()
+        }
+        None if color.is_default() => dot(faded(subtle(), 0.6), 8.0),
+        None => dot(accent_swatch(color), 8.0),
+    };
 
     mouse_area(
-        button(label_row)
-            .width(Fill)
-            .padding([6, 8])
-            .on_press(Message::SelectProyecto(proyecto.id()))
-            .style(move |_, status| {
-                menu_button_style(
-                    if is_selected {
-                        selected_bg()
-                    } else {
-                        Color::TRANSPARENT
-                    },
-                    status,
-                )
-            }),
+        button(
+            row![
+                selection_bar(selected),
+                container(mark).center_x(scaled(18.0)),
+                row_name(proyecto.name(), selected).width(Fill),
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
+        )
+        .width(Fill)
+        .padding([7, 6])
+        .on_press(Message::SelectProyecto(proyecto.id()))
+        .style(move |_, status| ghost_button(resting(selected), RADIUS_CONTROL, status)),
     )
     .on_right_press(Message::OpenProyectoItemMenu(proyecto.id()))
     .into()

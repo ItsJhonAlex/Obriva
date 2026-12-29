@@ -1,19 +1,19 @@
-use iced::widget::{column, container, mouse_area, row, space, stack, text};
-use iced::{Border, Element, Fill, Length, mouse};
+use iced::widget::{column, container, hover, mouse_area, row, space, stack};
+use iced::{Color, Element, Fill, Length, mouse};
+use taskflow_ui::layout::content_padding;
 use taskflow_ui::menu::ContextMenu;
 use taskflow_ui::sidebar::{DIVIDER_THICKNESS, Sidebar, SidebarPosition};
 
 use super::checklist;
+use super::components::{empty_state, error_text, hairline, page_title};
 use super::dialogs::{
-    appearance_editor_backdrop, appearance_editor_dialog, cita_editor_backdrop, cita_editor_dialog,
-    confirm_delete_backdrop, confirm_delete_cita_backdrop, confirm_delete_cita_dialog,
-    confirm_delete_dialog, task_editor_backdrop, task_editor_dialog,
+    AppearanceEditor, DialogFrame, appearance_editor_dialog, cita_editor_dialog, confirm_dialog,
+    task_editor_dialog,
 };
 use super::kanban::kanban_drag_ghost;
 use super::menus::{
-    entorno_item_menu, entorno_menu, entorno_menu_backdrop, kanban_column_context_menu,
-    kanban_column_menu_backdrop, lado_submenu, menu_backdrop, menu_panel, proyecto_context_menu,
-    proyecto_item_menu_backdrop, tarea_context_menu, tarea_item_menu_backdrop,
+    backdrop, entorno_item_menu, entorno_menu, kanban_column_context_menu, lado_submenu,
+    menu_panel, proyecto_context_menu, tarea_context_menu,
 };
 pub use super::panels::{EntornoPanel, OverlayMenus, ProjectPanel, TaskPanel};
 use super::sidebar::sidebar_panel;
@@ -29,323 +29,267 @@ pub fn main_layout<'a>(
     menus: OverlayMenus,
     persist_error: Option<&'a str>,
 ) -> Element<'a, Message> {
-    let sidebar_panel = sidebar_panel(sidebar, entornos, proyectos, tareas);
-    let content = content_panel(entornos, proyectos, tareas, persist_error);
+    let panel = sidebar_panel(sidebar, entornos, proyectos, tareas);
+    let divider = divider(sidebar);
+    let content = content_panel(sidebar, entornos, proyectos, tareas, persist_error);
 
-    let body: Element<'_, Message> = if sidebar.position.is_vertical_bar() {
-        let divider = vertical_divider(sidebar);
-        match sidebar.position {
-            SidebarPosition::Left => row![sidebar_panel, divider, content]
-                .width(Fill)
-                .height(Fill)
-                .into(),
-            SidebarPosition::Right => row![content, divider, sidebar_panel]
-                .width(Fill)
-                .height(Fill)
-                .into(),
-            SidebarPosition::Top | SidebarPosition::Bottom => unreachable!(),
-        }
-    } else {
-        let divider = horizontal_divider(sidebar);
-        match sidebar.position {
-            SidebarPosition::Top => column![sidebar_panel, divider, content]
-                .width(Fill)
-                .height(Fill)
-                .into(),
-            SidebarPosition::Bottom => column![content, divider, sidebar_panel]
-                .width(Fill)
-                .height(Fill)
-                .into(),
-            SidebarPosition::Left | SidebarPosition::Right => unreachable!(),
-        }
+    let body: Element<'_, Message> = match sidebar.position {
+        SidebarPosition::Left => row![panel, divider, content].into(),
+        SidebarPosition::Right => row![content, divider, panel].into(),
+        SidebarPosition::Top => column![panel, divider, content].into(),
+        SidebarPosition::Bottom => column![content, divider, panel].into(),
+    };
+    let shell = container(body).width(Fill).height(Fill);
+
+    // The shell always stays the first layer: scroll positions and focus
+    // survive when a menu, a dialog or a dragged card appears on top.
+    let mut layers = stack![shell].width(Fill).height(Fill);
+    if let Some(overlay) = overlay(sidebar, menu, entornos, proyectos, tareas, menus) {
+        layers = layers.push(overlay);
+    }
+    layers.into()
+}
+
+/// The single layer on top of the shell: a dialog, a menu or a dragged card.
+fn overlay<'a>(
+    sidebar: &'a Sidebar,
+    menu: Option<&'a ContextMenu>,
+    entornos: EntornoPanel<'a>,
+    proyectos: ProjectPanel<'a>,
+    tareas: TaskPanel<'a>,
+    menus: OverlayMenus,
+) -> Option<Element<'a, Message>> {
+    let s = strings();
+    let frame = DialogFrame {
+        motion: tareas.motion,
+        window_height: sidebar.window_height,
     };
 
-    let shell = container(body)
-        .width(Fill)
-        .height(Fill)
-        .style(|_| container::Style {
-            background: Some(content_bg().into()),
-            text_color: Some(text_color()),
-            ..container::Style::default()
-        });
-
     if let Some((name, proyecto_count)) = entornos.confirm_delete {
-        stack![
-            shell,
-            confirm_delete_backdrop(),
-            confirm_delete_dialog(name, proyecto_count)
-        ]
-        .width(Fill)
-        .height(Fill)
-        .into()
-    } else if let Some(title) = tareas.confirm_delete_cita {
-        stack![
-            shell,
-            confirm_delete_cita_backdrop(),
-            confirm_delete_cita_dialog(title)
-        ]
-        .width(Fill)
-        .height(Fill)
-        .into()
-    } else if entornos.editing.is_some() {
-        stack![
-            shell,
-            appearance_editor_backdrop(Message::CancelEditEntorno),
-            appearance_editor_dialog(
-                strings().edit_entorno_title(),
-                strings().entorno_name(),
-                entornos.rename_input_id,
-                entornos.edit_draft,
-                entornos.edit_color,
-                entornos.edit_icon,
-                entornos.edit_error,
-                Message::EntornoRenameChanged,
-                Message::EntornoEditColorChanged,
-                Message::EntornoEditIconChanged,
-                Message::SaveEntornoRename,
-                Message::CancelEditEntorno,
-            )
-        ]
-        .width(Fill)
-        .height(Fill)
-        .into()
-    } else if proyectos.editing.is_some() {
-        stack![
-            shell,
-            appearance_editor_backdrop(Message::CancelEditProyecto),
-            appearance_editor_dialog(
-                strings().edit_proyecto_title(),
-                strings().proyecto_name(),
-                proyectos.rename_input_id,
-                proyectos.edit_draft,
-                proyectos.edit_color,
-                proyectos.edit_icon,
-                proyectos.edit_error,
-                Message::ProyectoRenameChanged,
-                Message::ProyectoEditColorChanged,
-                Message::ProyectoEditIconChanged,
-                Message::SaveProyectoRename,
-                Message::CancelEditProyecto,
-            )
-        ]
-        .width(Fill)
-        .height(Fill)
-        .into()
-    } else if let Some(editor) = tareas.task_editor {
+        return Some(confirm_dialog(
+            frame,
+            s.delete_entorno(),
+            s.delete_entorno_detail(name, proyecto_count),
+            Message::ConfirmDeleteEntorno,
+            Message::CancelDeleteEntorno,
+        ));
+    }
+    if let Some(title) = tareas.confirm_delete_cita {
+        return Some(confirm_dialog(
+            frame,
+            s.delete_appointment(),
+            s.delete_appointment_detail(title),
+            Message::ConfirmDeleteCita,
+            Message::CancelDeleteCita,
+        ));
+    }
+    if entornos.editing.is_some() {
+        return Some(appearance_editor_dialog(
+            frame,
+            AppearanceEditor {
+                title: s.edit_entorno_title(),
+                placeholder: s.entorno_name(),
+                input_id: entornos.rename_input_id,
+                name: entornos.edit_draft,
+                color: entornos.edit_color,
+                icon: entornos.edit_icon,
+                error: entornos.edit_error,
+                on_name: Message::EntornoRenameChanged,
+                on_color: Message::EntornoEditColorChanged,
+                on_icon: Message::EntornoEditIconChanged,
+                on_save: Message::SaveEntornoRename,
+                on_cancel: Message::CancelEditEntorno,
+            },
+        ));
+    }
+    if proyectos.editing.is_some() {
+        return Some(appearance_editor_dialog(
+            frame,
+            AppearanceEditor {
+                title: s.edit_proyecto_title(),
+                placeholder: s.proyecto_name(),
+                input_id: proyectos.rename_input_id,
+                name: proyectos.edit_draft,
+                color: proyectos.edit_color,
+                icon: proyectos.edit_icon,
+                error: proyectos.edit_error,
+                on_name: Message::ProyectoRenameChanged,
+                on_color: Message::ProyectoEditColorChanged,
+                on_icon: Message::ProyectoEditIconChanged,
+                on_save: Message::SaveProyectoRename,
+                on_cancel: Message::CancelEditProyecto,
+            },
+        ));
+    }
+    if let Some(editor) = tareas.task_editor {
         let subtareas = tareas
             .tareas
             .iter()
-            .find(|t| t.id() == editor.id)
+            .find(|tarea| tarea.id() == editor.id)
             .map(taskflow_core::Tarea::subtareas)
             .unwrap_or(&[]);
-        stack![
-            shell,
-            task_editor_backdrop(),
-            task_editor_dialog(
-                editor,
-                subtareas,
-                tareas.editor_title_input_id,
-                tareas.editor_tag_input_id,
-            )
-        ]
-        .width(Fill)
-        .height(Fill)
-        .into()
-    } else if let Some(editor) = tareas.cita_editor {
-        stack![
-            shell,
-            cita_editor_backdrop(),
-            cita_editor_dialog(
-                editor,
-                entornos.entornos,
-                proyectos.proyectos,
-                tareas.cita_title_input_id,
-                tareas.cita_date_input_id,
-                tareas.cita_start_input_id,
-                tareas.cita_end_input_id,
-                tareas.cita_location_input_id,
-            )
-        ]
-        .width(Fill)
-        .height(Fill)
-        .into()
-    } else if let Some(menu) = menu {
-        let mut layers = stack![shell, menu_backdrop()];
-        layers = layers.push(menu_panel(sidebar, menu));
+        return Some(task_editor_dialog(
+            frame,
+            editor,
+            subtareas,
+            tareas.editor_title_input_id,
+            tareas.editor_tag_input_id,
+        ));
+    }
+    if let Some(editor) = tareas.cita_editor {
+        return Some(cita_editor_dialog(
+            frame,
+            editor,
+            entornos.entornos,
+            proyectos.proyectos,
+            tareas,
+        ));
+    }
+    if let Some(menu) = menu {
+        let mut layers = stack![
+            backdrop(Message::CloseSidebarMenu),
+            menu_panel(sidebar, menu)
+        ];
         if menu.lado_open {
             layers = layers.push(lado_submenu(sidebar, menu));
         }
-        layers.width(Fill).height(Fill).into()
-    } else if entornos.menu_open {
+        return Some(layers.into());
+    }
+    if entornos.menu_open {
         let mut layers = stack![
-            shell,
-            entorno_menu_backdrop(),
+            backdrop(Message::CloseEntornoMenu),
             entorno_menu(sidebar, entornos)
         ];
         if let Some((x, y)) = menus.entorno_item {
             layers = layers.push(entorno_item_menu(x, y));
         }
-        layers.width(Fill).height(Fill).into()
-    } else if let Some((x, y)) = menus.proyecto_item {
-        stack![
-            shell,
-            proyecto_item_menu_backdrop(),
-            proyecto_context_menu(x, y, menus.proyecto_menu_id, menus.proyecto_archived,)
-        ]
-        .width(Fill)
-        .height(Fill)
-        .into()
-    } else if let Some((col_id, x, y)) = menus.kanban_column_menu {
-        let project_cols = tareas.columns_of_selected_proyecto();
-        stack![
-            shell,
-            kanban_column_menu_backdrop(),
-            kanban_column_context_menu(x, y, col_id, &project_cols)
-        ]
-        .width(Fill)
-        .height(Fill)
-        .into()
-    } else if let Some((x, y)) = menus.tarea_item {
-        let project_cols = tareas.columns_of_selected_proyecto();
-        stack![
-            shell,
-            tarea_item_menu_backdrop(),
-            tarea_context_menu(
-                x,
-                y,
-                menus.tarea_kanban_column,
-                &project_cols,
-                menus.tarea_order_bounds,
-            )
-        ]
-        .width(Fill)
-        .height(Fill)
-        .into()
-    } else if let Some(id) = tareas.dragging {
-        stack![shell, kanban_drag_ghost(tareas, id)]
+        return Some(layers.into());
+    }
+    if let Some((x, y)) = menus.proyecto_item {
+        return Some(
+            stack![
+                backdrop(Message::CloseProyectoItemMenu),
+                proyecto_context_menu(x, y, menus.proyecto_menu_id, menus.proyecto_archived)
+            ]
+            .into(),
+        );
+    }
+    if let Some((col_id, x, y)) = menus.kanban_column_menu {
+        let columns = tareas.columns_of_selected_proyecto();
+        return Some(
+            stack![
+                backdrop(Message::CloseKanbanColumnMenu),
+                kanban_column_context_menu(x, y, col_id, &columns)
+            ]
+            .into(),
+        );
+    }
+    if let Some((x, y)) = menus.tarea_item {
+        let columns = tareas.columns_of_selected_proyecto();
+        return Some(
+            stack![
+                backdrop(Message::CloseTareaItemMenu),
+                tarea_context_menu(
+                    x,
+                    y,
+                    menus.tarea_kanban_column,
+                    &columns,
+                    menus.tarea_order_bounds,
+                )
+            ]
+            .into(),
+        );
+    }
+    tareas.dragging.map(|id| kanban_drag_ghost(tareas, id))
+}
+
+/// One-pixel line with a wider invisible handle to resize the sidebar.
+fn divider(sidebar: &Sidebar) -> Element<'_, Message> {
+    let vertical = sidebar.position.is_vertical_bar();
+    if !sidebar.expanded {
+        return hairline(vertical);
+    }
+
+    let line = |color: Color, thickness: f32| {
+        let line = container(space()).style(move |_| fill_style(color, 0.0));
+        let gap = container(space())
             .width(Fill)
             .height(Fill)
-            .into()
-    } else {
-        shell.into()
-    }
-}
-
-pub(super) fn vertical_divider(sidebar: &Sidebar) -> Element<'_, Message> {
-    divider(sidebar, true)
-}
-
-pub(super) fn horizontal_divider(sidebar: &Sidebar) -> Element<'_, Message> {
-    divider(sidebar, false)
-}
-
-pub(super) fn divider(sidebar: &Sidebar, vertical: bool) -> Element<'_, Message> {
-    if !sidebar.expanded {
-        return space()
-            .width(if vertical { Length::Fixed(1.0) } else { Fill })
-            .height(if vertical { Fill } else { Length::Fixed(1.0) })
-            .into();
-    }
-
-    let color = if sidebar.dragging {
-        divider_active()
-    } else {
-        divider_bg()
+            .style(|_| fill_style(content_bg(), 0.0));
+        // The line touches the sidebar; the rest belongs to the content.
+        let handle: Element<'_, Message> = match sidebar.position {
+            SidebarPosition::Left => row![line.width(thickness).height(Fill), gap].into(),
+            SidebarPosition::Right => row![gap, line.width(thickness).height(Fill)].into(),
+            SidebarPosition::Top => column![line.width(Fill).height(thickness), gap].into(),
+            SidebarPosition::Bottom => column![gap, line.width(Fill).height(thickness)].into(),
+        };
+        let (width, height) = if vertical {
+            (Length::Fixed(DIVIDER_THICKNESS), Fill)
+        } else {
+            (Fill, Length::Fixed(DIVIDER_THICKNESS))
+        };
+        container(handle).width(width).height(height)
     };
 
-    let handle = container(space())
-        .width(if vertical {
-            Length::Fixed(DIVIDER_THICKNESS)
-        } else {
-            Fill
-        })
-        .height(if vertical {
-            Fill
-        } else {
-            Length::Fixed(DIVIDER_THICKNESS)
-        })
-        .style(move |_| container::Style {
-            background: Some(color.into()),
-            border: Border {
-                color,
-                width: 0.0,
-                radius: 0.0.into(),
-            },
-            ..container::Style::default()
-        });
-
-    let interaction = if vertical {
-        mouse::Interaction::ResizingHorizontally
+    let handle: Element<'_, Message> = if sidebar.dragging {
+        line(accent_mark(), 2.0).into()
     } else {
-        mouse::Interaction::ResizingVertically
+        hover(line(divider_bg(), 1.0), line(accent_mark(), 2.0))
     };
 
     mouse_area(handle)
         .on_press(Message::StartSidebarResize)
-        .interaction(interaction)
+        .interaction(if vertical {
+            mouse::Interaction::ResizingHorizontally
+        } else {
+            mouse::Interaction::ResizingVertically
+        })
         .into()
 }
 
-pub(super) fn content_panel<'a>(
+fn content_panel<'a>(
+    sidebar: &Sidebar,
     entornos: EntornoPanel<'a>,
     proyectos: ProjectPanel<'a>,
     tareas: TaskPanel<'a>,
     persist_error: Option<&'a str>,
 ) -> Element<'a, Message> {
-    let entorno = entornos
-        .selected
-        .and_then(|id| entornos.entornos.iter().find(|entorno| entorno.id() == id));
-    let proyecto = proyectos.selected_proyecto();
-
-    let body: Element<'_, Message> = match (entorno, proyecto) {
-        _ if tareas.settings_open => super::settings::settings_view(tareas.settings),
-        _ if tareas.calendar.state.is_open() => super::calendar::calendar_view(tareas.calendar),
-        _ if tareas.agenda.state.is_open() => super::agenda::agenda_view(tareas.agenda),
-        (_, Some(proyecto)) => checklist::task_board(proyecto, tareas),
-        (Some(entorno), None) if proyectos.of_selected_entorno().is_empty() => column![
-            text(entorno.name()).size(scaled(22.0)).color(text_color()),
-            text(strings().empty_entorno_proyectos())
-                .size(scaled(14.0))
-                .color(muted()),
-        ]
-        .spacing(8)
-        .into(),
-        (Some(entorno), None) => column![
-            text(entorno.name()).size(scaled(22.0)).color(text_color()),
-            text(strings().select_proyecto())
-                .size(scaled(14.0))
-                .color(muted()),
-        ]
-        .spacing(8)
-        .into(),
-        (None, None) => column![
-            text(strings().entornos())
-                .size(scaled(22.0))
-                .color(text_color()),
-            text(strings().start_hint())
-                .size(scaled(14.0))
-                .color(muted()),
-        ]
-        .spacing(8)
-        .into(),
-    };
+    let s = strings();
+    let body: Element<'_, Message> =
+        match (entornos.selected_entorno(), proyectos.selected_proyecto()) {
+            _ if tareas.settings_open => super::settings::settings_view(tareas.settings),
+            _ if tareas.calendar.state.is_open() => super::calendar::calendar_view(tareas.calendar),
+            _ if tareas.agenda.state.is_open() => super::agenda::agenda_view(tareas.agenda),
+            (_, Some(proyecto)) => checklist::task_board(proyecto, tareas),
+            (Some(entorno), None) => {
+                let hint = if proyectos.of_selected_entorno().is_empty() {
+                    s.empty_entorno_proyectos()
+                } else {
+                    s.select_proyecto()
+                };
+                column![page_title(entorno.name()), empty_state(hint, None)]
+                    .spacing(8)
+                    .into()
+            }
+            (None, None) => column![
+                page_title(s.entornos()),
+                empty_state(s.no_entorno(), Some(s.start_hint()))
+            ]
+            .spacing(8)
+            .into(),
+        };
 
     let content: Element<'_, Message> = if let Some(error) = persist_error {
-        column![text(error).size(scaled(13.0)).color(danger()), body]
-            .spacing(12)
-            .into()
+        column![error_text(error), body].spacing(12).into()
     } else {
         body
     };
 
+    let (vertical, horizontal) = content_padding(sidebar.content_size().0);
     container(content)
         .width(Fill)
         .height(Fill)
-        .padding(20)
-        .style(|_| container::Style {
-            background: Some(content_bg().into()),
-            text_color: Some(text_color()),
-            ..container::Style::default()
-        })
+        .padding([vertical, horizontal])
+        .style(|_| fill_style(content_bg(), 0.0))
         .into()
 }

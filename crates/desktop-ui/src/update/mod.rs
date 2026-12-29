@@ -188,9 +188,21 @@ impl TaskflowApp {
             | Message::UndoShortcut
             | Message::RedoShortcut
             | Message::HistoryFocusChecked { .. } => self.handle_history_message(message),
-            Message::LookTick => self.reload_look_if_changed(),
+            Message::LookTick => {
+                self.motion
+                    .set_reduced(crate::material::system_reduces_motion());
+                self.reload_look_if_changed()
+            }
             Message::LookChecked(check) => self.apply_look_check(check),
-            Message::WindowReady => crate::app::apply_material(&self.look),
+            Message::WindowReady => {
+                self.motion
+                    .set_reduced(crate::material::system_reduces_motion());
+                crate::app::apply_material(&self.look)
+            }
+            Message::Frame(now) => {
+                self.motion.tick(now);
+                Task::none()
+            }
         }
     }
 }

@@ -428,7 +428,6 @@ pub fn write_backup(
     Ok(path)
 }
 
-
 /// A JSON backup file found in \`<data_dir>/backups/\`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupEntry {
@@ -1020,7 +1019,7 @@ pub fn apply_settings_to_look(
     mut look: crate::look::Look,
     settings: &AppSettings,
 ) -> crate::look::Look {
-    use crate::look::{Look, LookTheme};
+    use crate::look::LookTheme;
 
     look.language = settings.language.resolve(look.language);
 
@@ -1033,18 +1032,8 @@ pub fn apply_settings_to_look(
         return look;
     }
 
-    // Switching theme: use the default palette for the target theme but keep
-    // typography, material and accent choices from the look file.
-    let mut switched = Look::for_theme(target, look.language);
-    switched.version = look.version;
-    switched.theme_setting = look.theme_setting;
-    switched.font = look.font.clone();
-    switched.text_percent = look.text_percent;
-    switched.material = look.material;
-    switched.glass = look.glass;
-    switched.accent = look.accent;
-    switched.colors.accent = look.accent;
-    switched
+    // Typography, material and the host accent survive a theme switch.
+    look.switched_to(target)
 }
 
 #[cfg(test)]
@@ -1345,12 +1334,19 @@ mod tests {
         }"#;
         let ws = parse_json_backup(old).expect("older backup imports");
         assert_eq!(ws.entornos().len(), 1);
-        assert_eq!(ws.entornos()[0].color(), taskflow_core::AccentColor::Default);
+        assert_eq!(
+            ws.entornos()[0].color(),
+            taskflow_core::AccentColor::Default
+        );
         assert_eq!(ws.entornos()[0].icon(), None);
         assert_eq!(ws.proyectos().len(), 2);
         // Default three columns seeded for each project.
         assert_eq!(ws.kanban_columns().len(), 6);
-        let card = ws.tareas().iter().find(|t| t.title() == "Old card").unwrap();
+        let card = ws
+            .tareas()
+            .iter()
+            .find(|t| t.title() == "Old card")
+            .unwrap();
         assert_eq!(card.column(), Some(taskflow_core::KanbanColumn::Doing));
         assert!(card.column_id().is_some());
         assert!(card.subtareas().is_empty());
@@ -1362,7 +1358,11 @@ mod tests {
             .unwrap();
         let column = ws.kanban_column(finished.column_id().unwrap()).unwrap();
         assert!(column.is_done());
-        let old_task = ws.tareas().iter().find(|t| t.title() == "Old task").unwrap();
+        let old_task = ws
+            .tareas()
+            .iter()
+            .find(|t| t.title() == "Old task")
+            .unwrap();
         assert!(old_task.done());
         assert_eq!(old_task.board(), TaskBoard::Checklist);
         assert_eq!(old_task.recurrence(), Recurrence::None);
@@ -1374,7 +1374,10 @@ mod tests {
             parse_json_backup("{not json"),
             Err(BackupImportError::InvalidJson(_))
         ));
-        assert_eq!(parse_json_backup("[1, 2]"), Err(BackupImportError::NotABackup));
+        assert_eq!(
+            parse_json_backup("[1, 2]"),
+            Err(BackupImportError::NotABackup)
+        );
         assert_eq!(
             parse_json_backup(r#"{ "entornos": [], "proyectos": [] }"#),
             Err(BackupImportError::MissingArray("tareas"))
@@ -1387,7 +1390,10 @@ mod tests {
             parse_json_backup(
                 r#"{ "entornos": [], "proyectos": [{ "id": 1, "entorno_id": 9, "name": "X" }], "tareas": [] }"#
             ),
-            Err(BackupImportError::DanglingReference { kind: "project", .. })
+            Err(BackupImportError::DanglingReference {
+                kind: "project",
+                ..
+            })
         ));
         assert!(matches!(
             parse_json_backup(
@@ -1427,7 +1433,11 @@ mod tests {
 
         let listed = list_json_backups(&dir);
         assert_eq!(listed.len(), 2);
-        assert!(listed.iter().any(|entry| entry.filename == imported.safety_backup));
+        assert!(
+            listed
+                .iter()
+                .any(|entry| entry.filename == imported.safety_backup)
+        );
         assert!(listed.iter().all(|entry| entry.size > 0));
 
         // A corrupt file is rejected before any safety backup is written.
@@ -1477,7 +1487,10 @@ mod tests {
         assert_eq!(restored.citas()[0].start_time().format(), "09:00");
         assert_eq!(restored.citas()[0].end_time().format(), "10:00");
         assert_eq!(restored.citas()[0].location(), "Meet");
-        assert_eq!(restored.citas()[0].color(), taskflow_core::AccentColor::Teal);
+        assert_eq!(
+            restored.citas()[0].color(),
+            taskflow_core::AccentColor::Teal
+        );
 
         let mut doc: serde_json::Value = serde_json::from_str(&json).unwrap();
         doc.as_object_mut().unwrap().remove("citas");

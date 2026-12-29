@@ -18,6 +18,8 @@ const SUBMENU_GAP: f32 = 4.0;
 const ENTORNO_SWITCHER_HEIGHT: f32 = 72.0;
 pub const ENTORNO_ITEM_HEIGHT: f32 = 36.0;
 const ENTORNO_MENU_CHROME: f32 = 42.0;
+/// Name field, colour row, two icon rows, button and the gaps between them.
+const ENTORNO_FORM_HEIGHT: f32 = 184.0;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ContextMenu {
@@ -65,7 +67,7 @@ pub fn entorno_menu_height(
 ) -> f32 {
     let list_rows = entorno_count.max(1) as f32;
     let form = if creating {
-        88.0 + if has_error { 26.0 } else { 0.0 }
+        ENTORNO_FORM_HEIGHT + if has_error { 26.0 } else { 0.0 }
     } else {
         0.0
     };
@@ -110,12 +112,7 @@ pub fn proyecto_item_menu_origin(
     )
 }
 
-pub fn task_item_menu_origin(
-    x: f32,
-    y: f32,
-    window_width: f32,
-    window_height: f32,
-) -> (f32, f32) {
+pub fn task_item_menu_origin(x: f32, y: f32, window_width: f32, window_height: f32) -> (f32, f32) {
     item_menu_origin(
         x,
         y,

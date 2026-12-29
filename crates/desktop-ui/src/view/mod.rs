@@ -1,6 +1,7 @@
 pub mod agenda;
 pub mod calendar;
 pub mod checklist;
+mod components;
 pub mod dialogs;
 pub mod kanban;
 pub mod layout;

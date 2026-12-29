@@ -104,6 +104,20 @@ pub fn system_prefers_dark() -> bool {
     }
 }
 
+/// True when the user turned off "Animation effects" in Windows. If the
+/// preference cannot be read, the short animations stay on.
+pub fn system_reduces_motion() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        windows_impl::system_reduces_motion()
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
 #[cfg(target_os = "windows")]
 mod windows_impl {
     use super::{AppliedMaterial, accept_owned_hwnd, fallback_material, resolve_material};
@@ -223,6 +237,26 @@ mod windows_impl {
             return true;
         }
         data == 0
+    }
+
+    pub fn system_reduces_motion() -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+        };
+        use windows::core::BOOL;
+
+        let mut enabled = BOOL(1);
+        // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL into `enabled`,
+        // which outlives the call.
+        let read = unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some(std::ptr::from_mut(&mut enabled).cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+        };
+        read.is_ok() && !enabled.as_bool()
     }
 }
 

@@ -27,9 +27,18 @@ impl TaskflowApp {
             Message::PointerReleased => {
                 self.sidebar.stop_drag();
                 if let Some((id, column)) = self.kanban_drag.finish() {
+                    let column_of = |workspace: &taskflow_core::Workspace| {
+                        workspace.tarea(id).and_then(|tarea| tarea.column_id())
+                    };
+                    let origin = column_of(&self.workspace);
                     let _ = self
                         .workspace
                         .move_kanban_tarea_to_column_on(id, column, &self.today);
+                    // A plain click also starts and ends a drag; only a card
+                    // that changed column has to settle.
+                    if column_of(&self.workspace) != origin {
+                        self.motion.settle(id, std::time::Instant::now());
+                    }
                 }
             }
             Message::WindowResized { width, height } => {

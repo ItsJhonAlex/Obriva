@@ -198,4 +198,6 @@ pub enum Message {
     LookTick,
     LookChecked(LookCheck),
     WindowReady,
+    /// A frame was drawn while an animation is running.
+    Frame(std::time::Instant),
 }

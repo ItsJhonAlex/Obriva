@@ -17,7 +17,8 @@ impl Default for CalendarState {
         let today = today_iso();
         Self {
             open: false,
-            visible_month: CalendarMonth::from_iso_date(&today).unwrap_or_else(CalendarMonth::current),
+            visible_month: CalendarMonth::from_iso_date(&today)
+                .unwrap_or_else(CalendarMonth::current),
             selected_date: today,
             show_completed: false,
             quick_add_draft: String::new(),

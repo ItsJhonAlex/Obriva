@@ -233,8 +233,14 @@ mod tests {
             press(ShortcutKey::KeyT, ctrl_shift),
             Some(Shortcut::OpenAgenda)
         );
-        assert_eq!(press(ShortcutKey::Comma, ctrl), Some(Shortcut::OpenSettings));
-        assert_eq!(press(ShortcutKey::KeyB, ctrl), Some(Shortcut::ToggleSidebar));
+        assert_eq!(
+            press(ShortcutKey::Comma, ctrl),
+            Some(Shortcut::OpenSettings)
+        );
+        assert_eq!(
+            press(ShortcutKey::KeyB, ctrl),
+            Some(Shortcut::ToggleSidebar)
+        );
         assert_eq!(press(ShortcutKey::KeyK, ctrl), Some(Shortcut::FocusSearch));
         assert_eq!(press(ShortcutKey::KeyF, ctrl), Some(Shortcut::FocusSearch));
     }
@@ -288,9 +294,15 @@ mod tests {
         );
 
         // Existing shortcuts keep working.
-        assert_eq!(press(ShortcutKey::KeyB, ctrl), Some(Shortcut::ToggleSidebar));
+        assert_eq!(
+            press(ShortcutKey::KeyB, ctrl),
+            Some(Shortcut::ToggleSidebar)
+        );
         assert_eq!(press(ShortcutKey::KeyK, ctrl), Some(Shortcut::FocusSearch));
-        assert_eq!(press(ShortcutKey::Comma, ctrl), Some(Shortcut::OpenSettings));
+        assert_eq!(
+            press(ShortcutKey::Comma, ctrl),
+            Some(Shortcut::OpenSettings)
+        );
         assert_eq!(
             press(ShortcutKey::KeyT, ctrl_shift),
             Some(Shortcut::OpenAgenda)
