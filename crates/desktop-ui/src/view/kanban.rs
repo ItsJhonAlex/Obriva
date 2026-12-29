@@ -8,6 +8,7 @@ use super::components::{
     quiet, ring, scroll_x, strong, task_meta, with_hover_actions,
 };
 use super::dialogs::create_tarea_form;
+use super::drag_handle::DragHandle;
 use super::panels::TaskPanel;
 use super::search::search_filter_bar;
 use crate::app::{KANBAN_BOARD_ID, kanban_column_scroll_id};
@@ -451,7 +452,9 @@ fn kanban_card<'a>(
             actions.push(icon_button("›", muted(), message).into());
         }
         actions.push(edit_action(id));
-        actions
+        // They cover much of the card, so it can also be dragged from them.
+        let actions = row(actions).spacing(2).align_y(iced::Center);
+        vec![DragHandle::new(actions, Message::StartKanbanDrag(id)).into()]
     };
 
     let card = mouse_area(with_hover_actions(base, actions, true))

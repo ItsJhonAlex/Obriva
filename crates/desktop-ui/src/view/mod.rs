@@ -3,6 +3,7 @@ pub mod calendar;
 pub mod checklist;
 mod components;
 pub mod dialogs;
+mod drag_handle;
 pub mod kanban;
 pub mod layout;
 pub mod menus;
