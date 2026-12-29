@@ -218,6 +218,17 @@ pub fn look_stamp(path: &Path) -> Option<(SystemTime, u64)> {
     Some((metadata.modified().ok()?, metadata.len()))
 }
 
+/// Result of checking `look.json` off the UI update thread.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LookCheck {
+    Unchanged,
+    Changed {
+        stamp: Option<(SystemTime, u64)>,
+        look: Box<Look>,
+        file_active: bool,
+    },
+}
+
 fn look_from_file(
     file: LookFile,
     fallback_language: Language,

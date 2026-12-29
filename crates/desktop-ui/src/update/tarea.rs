@@ -345,9 +345,9 @@ impl TaskflowApp {
             }
             Message::MoveKanbanTareaDirect(id, column_id) => {
                 if self.tarea_belongs_to_selected_proyecto(id) {
-                    let _ = self
-                        .workspace
-                        .move_kanban_tarea_to_column_on(id, column_id, &self.today);
+                    let _ =
+                        self.workspace
+                            .move_kanban_tarea_to_column_on(id, column_id, &self.today);
                 }
             }
             Message::MoveTareaOrder(id, delta) => {
@@ -388,11 +388,8 @@ impl TaskflowApp {
                     ) {
                         Ok(_) => self.cancel_kanban_column_add(),
                         Err(err) => {
-                            self.kanban_column_error = Some(
-                                crate::theme::strings()
-                                    .kanban_column_error(err)
-                                    .to_owned(),
-                            );
+                            self.kanban_column_error =
+                                Some(crate::theme::strings().kanban_column_error(err).to_owned());
                         }
                     }
                 }
@@ -437,11 +434,8 @@ impl TaskflowApp {
                     {
                         Ok(()) => self.cancel_kanban_column_rename(),
                         Err(err) => {
-                            self.kanban_column_rename_error = Some(
-                                crate::theme::strings()
-                                    .kanban_column_error(err)
-                                    .to_owned(),
-                            );
+                            self.kanban_column_rename_error =
+                                Some(crate::theme::strings().kanban_column_error(err).to_owned());
                         }
                     }
                 }

@@ -218,7 +218,7 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
     let mut tareas = Vec::new();
     {
         let mut statement = connection.prepare(
-            "SELECT id, proyecto_id, title, done, board, kanban_column, column_id, priority, due_date, notes, tags, recurrence
+            "SELECT id, proyecto_id, title, done, board, kanban_column, column_id, priority, due_date, notes, tags, recurrence, recurrence_day
              FROM tareas ORDER BY position, id",
         )?;
         let rows = statement.query_map([], |row| {
@@ -238,8 +238,11 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
             let tags_json: String = row.get(10)?;
             let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
             let recurrence = Recurrence::parse(&row.get::<_, String>(11)?);
+            let recurrence_day = row
+                .get::<_, Option<i64>>(12)?
+                .and_then(|day| u8::try_from(day).ok());
             let subs = subtareas_by_tarea.remove(&tarea_id_raw).unwrap_or_default();
-            Ok(Tarea::restore_with_recurrence(
+            Ok(Tarea::restore_with_recurrence_day(
                 TareaId::new(tarea_id_raw),
                 ProyectoId::new(row.get::<_, i64>(1)? as u64),
                 row.get(2)?,
@@ -253,6 +256,7 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
                 tags,
                 subs,
                 recurrence,
+                recurrence_day,
             ))
         })?;
         for row in rows {
@@ -291,37 +295,42 @@ fn read_app(connection: &Connection) -> rusqlite::Result<LoadedApp> {
         let rows = statement.query_map([], |row| {
             let start_raw: String = row.get(5)?;
             let end_raw: String = row.get(6)?;
-            let start_time = TimeOfDay::parse(&start_raw).ok_or_else(|| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    5,
-                    rusqlite::types::Type::Text,
-                    format!("invalid start_time: {start_raw}").into(),
-                )
-            })?;
-            let end_time = TimeOfDay::parse(&end_raw).ok_or_else(|| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    6,
-                    rusqlite::types::Type::Text,
-                    format!("invalid end_time: {end_raw}").into(),
-                )
-            })?;
+            let Some(start_time) = TimeOfDay::parse(&start_raw) else {
+                return Ok(None);
+            };
+            let Some(end_time) = TimeOfDay::parse(&end_raw) else {
+                return Ok(None);
+            };
+            if end_time <= start_time {
+                return Ok(None);
+            }
+            let date: String = row.get(4)?;
+            if !taskflow_core::is_valid_iso_date(&date) {
+                return Ok(None);
+            }
+            let title: String = row.get(3)?;
+            if title.trim().is_empty() {
+                return Ok(None);
+            }
             let color = AccentColor::from_key(&row.get::<_, String>(9)?);
-            Ok(Cita::restore(
+            Ok(Some(Cita::restore(
                 CitaId::new(row.get::<_, i64>(0)? as u64),
                 EntornoId::new(row.get::<_, i64>(1)? as u64),
                 row.get::<_, Option<i64>>(2)?
                     .map(|id| ProyectoId::new(id as u64)),
-                row.get(3)?,
-                row.get(4)?,
+                title,
+                date,
                 start_time,
                 end_time,
                 row.get(7)?,
                 row.get(8)?,
                 color,
-            ))
+            )))
         })?;
         for row in rows {
-            citas.push(row?);
+            if let Some(cita) = row? {
+                citas.push(cita);
+            }
         }
     }
 
@@ -398,8 +407,8 @@ fn write_app(
     {
         let mut insert = transaction.prepare(
             "INSERT INTO tareas (
-                id, proyecto_id, title, done, board, kanban_column, column_id, priority, due_date, notes, tags, position, recurrence
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                id, proyecto_id, title, done, board, kanban_column, column_id, priority, due_date, notes, tags, position, recurrence, recurrence_day
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         )?;
         for (position, tarea) in workspace.tareas().iter().enumerate() {
             let tags_json = serde_json::to_string(tarea.tags()).unwrap_or_else(|_| "[]".to_owned());
@@ -417,6 +426,7 @@ fn write_app(
                 tags_json,
                 position as i64,
                 tarea.recurrence().as_str(),
+                tarea.recurrence_day().map(i64::from),
             ))?;
         }
     }
@@ -481,7 +491,7 @@ fn write_app(
     transaction.commit()
 }
 
-const SCHEMA_VERSION: i32 = 7;
+const SCHEMA_VERSION: i32 = 8;
 
 fn schema_version(connection: &Connection) -> rusqlite::Result<i32> {
     connection.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -616,6 +626,7 @@ fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
         "recurrence",
         "TEXT NOT NULL DEFAULT 'none'",
     )?;
+    ensure_column(connection, "tareas", "recurrence_day", "INTEGER")?;
 
     if current < 3 {
         migrate_v2_to_v3_columns(connection)?;
@@ -1502,5 +1513,72 @@ mod rich_migration_tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn loads_workspace_when_one_cita_has_an_invalid_time() {
+        let path = temp_db("invalid-cita-time");
+        let mut workspace = Workspace::new();
+        let entorno = workspace.create_entorno("Personal").unwrap();
+        let proyecto = workspace.create_proyecto(entorno, "Casa").unwrap();
+        workspace.create_tarea(proyecto, "Leche").unwrap();
+        save(&path, &workspace, &UiPrefs::default()).unwrap();
+
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute(
+                "INSERT INTO citas (id, entorno_id, proyecto_id, title, date, start_time, end_time, location, notes, color)
+                 VALUES (1, ?1, ?2, 'Cita rota', '2026-12-28', '25:00', '26:00', '', '', 'default')",
+                rusqlite::params![entorno.get() as i64, proyecto.get() as i64],
+            )
+            .unwrap();
+        }
+
+        let loaded = load(&path).expect("an invalid appointment time must not mark the database corrupt");
+        assert_eq!(loaded.workspace.tareas().len(), 1);
+        assert_eq!(loaded.workspace.tareas()[0].title(), "Leche");
+        assert!(loaded.workspace.citas().is_empty());
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn persists_monthly_recurrence_day_across_february_clamp() {
+        use taskflow_core::TareaDetails;
+
+        let path = temp_db("monthly-anchor");
+        let mut workspace = Workspace::new();
+        let entorno = workspace.create_entorno("Personal").unwrap();
+        let proyecto = workspace.create_proyecto(entorno, "Pagos").unwrap();
+        let tarea = workspace.create_tarea(proyecto, "Alquiler").unwrap();
+        workspace
+            .update_tarea(
+                tarea,
+                TareaDetails {
+                    title: "Alquiler".into(),
+                    priority: Priority::High,
+                    due_date: Some("2026-01-31".into()),
+                    notes: String::new(),
+                    tags: Vec::new(),
+                    recurrence: Recurrence::Monthly,
+                },
+            )
+            .unwrap();
+        let february = workspace
+            .toggle_tarea_on(tarea, "2026-01-31")
+            .unwrap()
+            .unwrap();
+        save(&path, &workspace, &UiPrefs::default()).unwrap();
+
+        let mut loaded = load(&path).unwrap().workspace;
+        assert_eq!(loaded.tarea(february).unwrap().due_date(), Some("2026-02-28"));
+        assert_eq!(loaded.tarea(february).unwrap().recurrence_day(), Some(31));
+        let march = loaded
+            .toggle_tarea_on(february, "2026-02-28")
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.tarea(march).unwrap().due_date(), Some("2026-03-31"));
+
+        let _ = std::fs::remove_file(&path);
     }
 }

@@ -1,3 +1,4 @@
+#[cfg(not(windows))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -39,13 +40,48 @@ pub fn format_iso_date(year: i32, month: u32, day: u32) -> String {
 }
 
 pub fn today_iso() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .unwrap_or(0);
-    let days = secs.div_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
-    format_iso_date(year, month, day)
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct LocalSystemTime {
+            year: u16,
+            month: u16,
+            day_of_week: u16,
+            day: u16,
+            hour: u16,
+            minute: u16,
+            second: u16,
+            milliseconds: u16,
+        }
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetLocalTime(lp_system_time: *mut LocalSystemTime);
+        }
+
+        let mut now = LocalSystemTime {
+            year: 0,
+            month: 0,
+            day_of_week: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        unsafe { GetLocalTime(&mut now) };
+        format_iso_date(i32::from(now.year), u32::from(now.month), u32::from(now.day))
+    }
+    #[cfg(not(windows))]
+    {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_secs() as i64)
+            .unwrap_or(0);
+        let days = secs.div_euclid(86_400);
+        let (year, month, day) = civil_from_days(days);
+        format_iso_date(year, month, day)
+    }
 }
 
 pub fn add_days(iso_date: &str, delta_days: i64) -> Option<String> {
@@ -67,7 +103,14 @@ pub fn weekday_from_ymd(year: i32, month: u32, day: u32) -> u32 {
 /// Shifts an ISO date by `delta_months`, clamping the day to the target month's length
 /// (e.g. 2026-01-31 + 1 month -> 2026-02-28, 2028-01-31 + 1 month -> 2028-02-29).
 pub fn add_months_clamped(iso_date: &str, delta_months: i32) -> Option<String> {
-    let (year, month, day) = parse_iso_date(iso_date)?;
+    let (_, _, day) = parse_iso_date(iso_date)?;
+    add_months_on_day(iso_date, delta_months, day)
+}
+
+/// Shifts an ISO date by `delta_months` and places the result on `day`,
+/// clamping to the target month's length.
+pub fn add_months_on_day(iso_date: &str, delta_months: i32, day: u32) -> Option<String> {
+    let (year, month, _) = parse_iso_date(iso_date)?;
     let total_months = (year - 1) * 12 + (month as i32 - 1) + delta_months;
     if total_months < 0 {
         return None;
@@ -78,7 +121,7 @@ pub fn add_months_clamped(iso_date: &str, delta_months: i32) -> Option<String> {
         return None;
     }
     let max_day = days_in_month(new_year, new_month);
-    let new_day = day.min(max_day);
+    let new_day = day.clamp(1, max_day);
     Some(format_iso_date(new_year, new_month, new_day))
 }
 
@@ -112,7 +155,7 @@ fn days_in_month(year: i32, month: u32) -> u32 {
     }
 }
 
-pub(crate) fn month_length(year: i32, month: u32) -> u32 {
+pub fn month_length(year: i32, month: u32) -> u32 {
     days_in_month(year, month)
 }
 
@@ -173,6 +216,41 @@ mod tests {
         assert_eq!(add_days("2024-02-28", 1).as_deref(), Some("2024-02-29"));
         assert_eq!(add_days("2025-02-28", 1).as_deref(), Some("2025-03-01"));
         assert_eq!(add_days("2026-01-01", -1).as_deref(), Some("2025-12-31"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn today_iso_uses_the_local_calendar_date() {
+        #[repr(C)]
+        struct SystemTime {
+            year: u16,
+            month: u16,
+            day_of_week: u16,
+            day: u16,
+            hour: u16,
+            minute: u16,
+            second: u16,
+            milliseconds: u16,
+        }
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetLocalTime(lp_system_time: *mut SystemTime);
+        }
+
+        let mut now = SystemTime {
+            year: 0,
+            month: 0,
+            day_of_week: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        unsafe { GetLocalTime(&mut now) };
+        let local = format_iso_date(i32::from(now.year), u32::from(now.month), u32::from(now.day));
+        assert_eq!(today_iso(), local);
     }
 
     #[test]

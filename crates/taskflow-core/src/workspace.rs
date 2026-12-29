@@ -367,17 +367,43 @@ impl Workspace {
         id: KanbanColumnId,
         is_done: bool,
     ) -> Result<(), KanbanColumnError> {
+        self.set_kanban_column_done_on(id, is_done, &today_iso())
+    }
+
+    pub fn set_kanban_column_done_on(
+        &mut self,
+        id: KanbanColumnId,
+        is_done: bool,
+        today: &str,
+    ) -> Result<(), KanbanColumnError> {
         let index = self
             .kanban_columns
             .iter()
             .position(|col| col.id() == id)
             .ok_or(KanbanColumnError::NotFound)?;
+        let was_done = self.kanban_columns[index].is_done();
         self.kanban_columns[index].set_is_done(is_done);
         let legacy = self.kanban_columns[index].legacy_column();
+        let spawn_ids: Vec<TareaId> = if is_done && !was_done {
+            self.tareas
+                .iter()
+                .filter(|tarea| {
+                    tarea.board() == TaskBoard::Kanban
+                        && tarea.column_id() == Some(id)
+                        && tarea.recurrence().is_recurring()
+                })
+                .map(|tarea| tarea.id())
+                .collect()
+        } else {
+            Vec::new()
+        };
         for tarea in &mut self.tareas {
             if tarea.board() == TaskBoard::Kanban && tarea.column_id() == Some(id) {
                 tarea.move_to_column(legacy, Some(id));
             }
+        }
+        for tarea_id in spawn_ids {
+            self.spawn_next_recurrence(tarea_id, today);
         }
         Ok(())
     }
@@ -648,6 +674,7 @@ impl Workspace {
             notes,
             tags,
             recurrence,
+            recurrence_day,
             subtask_titles,
         ) = {
             let tarea = self.tareas.iter_mut().find(|t| t.id() == completed_id)?;
@@ -664,6 +691,7 @@ impl Workspace {
                 tarea.notes().to_owned(),
                 tarea.tags().to_vec(),
                 recurrence,
+                tarea.recurrence_day(),
                 tarea
                     .subtareas()
                     .iter()
@@ -676,7 +704,7 @@ impl Workspace {
             snapshot
         };
 
-        let next_due = recurrence.next_due_date(old_due.as_deref(), today);
+        let next_due = recurrence.next_due_date_on_day(old_due.as_deref(), today, recurrence_day);
         let new_id = TareaId::new(self.next_tarea_id);
         self.next_tarea_id += 1;
 
@@ -705,7 +733,7 @@ impl Workspace {
             }
         };
 
-        self.tareas.push(Tarea::restore_with_recurrence(
+        self.tareas.push(Tarea::restore_with_recurrence_day(
             new_id,
             proyecto_id,
             title,
@@ -719,6 +747,7 @@ impl Workspace {
             tags,
             fresh_subtareas,
             recurrence,
+            recurrence_day,
         ));
         Some(new_id)
     }
@@ -1603,7 +1632,7 @@ mod ordering_and_archive_tests {
         );
         // Daily
         assert_eq!(
-            Recurrence::Daily.next_due_date(Some("2026-12-31"), "2026-12-27"),
+            Recurrence::Daily.next_due_date(Some("2026-12-31"), "2026-12-31"),
             Some("2027-01-01".to_owned())
         );
         // Fallback to today when current_due is None
@@ -1615,10 +1644,10 @@ mod ordering_and_archive_tests {
         // 2026-12-21 is Mon, 2026-12-24 is Thu, 2026-12-25 is Fri, 2026-12-26 is Sat, 2026-12-27 is Sun, 2026-12-28 is Mon
         assert_eq!(
             Recurrence::Weekdays.next_due_date(Some("2026-12-21"), "2026-12-27"),
-            Some("2026-12-22".to_owned())
+            Some("2026-12-28".to_owned())
         );
         assert_eq!(
-            Recurrence::Weekdays.next_due_date(Some("2026-12-24"), "2026-12-27"),
+            Recurrence::Weekdays.next_due_date(Some("2026-12-24"), "2026-12-24"),
             Some("2026-12-25".to_owned())
         );
         assert_eq!(
@@ -1640,20 +1669,25 @@ mod ordering_and_archive_tests {
         );
         // Monthly: normal, Jan 31 -> Feb 28, leap year Jan 31 -> Feb 29, Dec -> Jan rollover
         assert_eq!(
-            Recurrence::Monthly.next_due_date(Some("2026-03-15"), "2026-12-27"),
+            Recurrence::Monthly.next_due_date(Some("2026-03-15"), "2026-03-15"),
             Some("2026-04-15".to_owned())
         );
         assert_eq!(
-            Recurrence::Monthly.next_due_date(Some("2026-01-31"), "2026-12-27"),
+            Recurrence::Monthly.next_due_date(Some("2026-01-31"), "2026-01-31"),
             Some("2026-02-28".to_owned())
         );
         assert_eq!(
-            Recurrence::Monthly.next_due_date(Some("2028-01-31"), "2026-12-27"),
+            Recurrence::Monthly.next_due_date(Some("2028-01-31"), "2028-01-31"),
             Some("2028-02-29".to_owned())
         );
         assert_eq!(
-            Recurrence::Monthly.next_due_date(Some("2026-12-15"), "2026-12-27"),
+            Recurrence::Monthly.next_due_date(Some("2026-12-15"), "2026-12-15"),
             Some("2027-01-15".to_owned())
+        );
+        // Overdue daily work catches up to the next date after today.
+        assert_eq!(
+            Recurrence::Daily.next_due_date(Some("2026-12-20"), "2026-12-28"),
+            Some("2026-12-29".to_owned())
         );
     }
 
@@ -1771,5 +1805,108 @@ mod ordering_and_archive_tests {
             .expect("toggling recurring Kanban card to done should spawn next occurrence");
         assert_eq!(ws.tarea(spawned2).unwrap().due_date(), Some("2027-01-10"));
         assert_eq!(ws.tarea(spawned2).unwrap().column_id(), Some(todo));
+    }
+
+    #[test]
+    fn completing_an_overdue_daily_task_schedules_the_next_day_after_today() {
+        use crate::tarea::{Priority, Recurrence, TareaDetails};
+
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Rutinas").unwrap();
+        let t = ws.create_tarea(p, "Estirar").unwrap();
+        ws.update_tarea(
+            t,
+            TareaDetails {
+                title: "Estirar".into(),
+                priority: Priority::None,
+                due_date: Some("2026-12-20".into()),
+                notes: String::new(),
+                tags: Vec::new(),
+                recurrence: Recurrence::Daily,
+            },
+        )
+        .unwrap();
+
+        let spawned = ws
+            .toggle_tarea_on(t, "2026-12-28")
+            .unwrap()
+            .expect("overdue daily task should spawn");
+        assert_eq!(ws.tarea(spawned).unwrap().due_date(), Some("2026-12-29"));
+    }
+
+    #[test]
+    fn monthly_recurrence_keeps_the_original_day_after_february_clamp() {
+        use crate::tarea::{Priority, Recurrence, TareaDetails};
+
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Pagos").unwrap();
+        let t = ws.create_tarea(p, "Alquiler").unwrap();
+        ws.update_tarea(
+            t,
+            TareaDetails {
+                title: "Alquiler".into(),
+                priority: Priority::High,
+                due_date: Some("2026-01-31".into()),
+                notes: String::new(),
+                tags: Vec::new(),
+                recurrence: Recurrence::Monthly,
+            },
+        )
+        .unwrap();
+
+        let feb = ws
+            .toggle_tarea_on(t, "2026-01-31")
+            .unwrap()
+            .expect("monthly task should spawn February occurrence");
+        assert_eq!(ws.tarea(feb).unwrap().due_date(), Some("2026-02-28"));
+
+        let mar = ws
+            .toggle_tarea_on(feb, "2026-02-28")
+            .unwrap()
+            .expect("monthly task should spawn March occurrence");
+        assert_eq!(ws.tarea(mar).unwrap().due_date(), Some("2026-03-31"));
+    }
+
+    #[test]
+    fn marking_a_kanban_column_done_spawns_recurring_cards() {
+        use crate::tarea::{Priority, Recurrence, TareaDetails};
+
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Trabajo").unwrap();
+        let p = ws.create_proyecto(e, "Sprint").unwrap();
+        let cols: Vec<_> = ws.kanban_columns_of(p).iter().map(|c| c.id()).collect();
+        let (todo, doing) = (cols[0], cols[1]);
+        let card = ws
+            .create_kanban_tarea_in_column(p, "Backup semanal", todo)
+            .unwrap();
+        ws.update_tarea(
+            card,
+            TareaDetails {
+                title: "Backup semanal".into(),
+                priority: Priority::Medium,
+                due_date: Some("2026-12-27".into()),
+                notes: String::new(),
+                tags: Vec::new(),
+                recurrence: Recurrence::Weekly,
+            },
+        )
+        .unwrap();
+        ws.move_kanban_tarea_to_column_on(card, doing, "2026-12-27")
+            .unwrap();
+
+        ws.set_kanban_column_done_on(doing, true, "2026-12-27")
+            .unwrap();
+
+        assert!(ws.tarea(card).unwrap().recurrence() == Recurrence::None);
+        let spawned = ws
+            .tareas()
+            .iter()
+            .find(|tarea| tarea.id() != card)
+            .expect("marking the column done should spawn the next occurrence");
+        assert_eq!(spawned.due_date(), Some("2027-01-03"));
+        assert_eq!(spawned.column_id(), Some(todo));
+        assert_eq!(spawned.recurrence(), Recurrence::Weekly);
     }
 }

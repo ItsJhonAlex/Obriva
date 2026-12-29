@@ -4,7 +4,7 @@
 
 # Obriva
 
-**A local-first, native Rust workspace for spaces, projects, checklists, and Kanban boards.**
+**A local-first, native Rust workspace for spaces, projects, checklists, Kanban boards, Agenda, and Calendar.**
 
 Built with [iced](https://iced.rs) 0.14 and SQLite · Designed as a community add-on for [rustyfiles](https://github.com/gelenmedya/rustyfiles)
 
@@ -22,7 +22,7 @@ Built with [iced](https://iced.rs) 0.14 and SQLite · Designed as a community ad
 
 ## Overview
 
-Obriva is a lightweight desktop task workspace for Windows, written entirely in Rust. It organizes your work into **spaces**, **projects**, **checklists**, and **Kanban boards**, and keeps everything in a single local SQLite database. There is no account, no cloud sync, and no background service.
+Obriva is a lightweight desktop task workspace for Windows, written entirely in Rust. It organizes your work into **spaces**, **projects**, **checklists**, **Kanban boards**, **Agenda**, and a monthly **Calendar** with timed appointments, and keeps everything in a single local SQLite database. There is no account, no cloud sync, and no background service.
 
 Obriva is packaged as a community add-on for [rustyfiles](https://github.com/gelenmedya/rustyfiles), the Rust file manager. When it runs inside rustyfiles it follows the host's look in real time: theme, colours, accent, font, text size, language, and window material. It also runs perfectly well on its own.
 
@@ -30,8 +30,11 @@ The desktop binary is `obriva` (`obriva.exe` on Windows), and the add-on id is `
 
 ## Highlights
 
-- 🗂️ **Spaces and projects.** Group projects into spaces, and keep each project's tasks separate.
-- ✅ **Checklists and Kanban.** Every project can be viewed as a checklist or as a Kanban board with *To do*, *Doing*, and *Done* columns and drag-and-drop cards.
+- 🗂️ **Spaces and projects.** Group projects into spaces, and keep each project's tasks separate. Projects can be archived and restored.
+- ✅ **Checklists and Kanban.** Every project can be viewed as a checklist or as a Kanban board with drag-and-drop cards. Columns are configurable, including which one marks a task as done.
+- 📅 **Agenda and Calendar.** `Ctrl+Shift+T` opens Today / Agenda. `Ctrl+Shift+C` opens the monthly Calendar. Tasks can have due dates, priorities, tags, notes, subtasks, and daily, weekday, weekly, or monthly recurrence.
+- 🕒 **Appointments.** Timed appointments (`citas`) live on Agenda and Calendar. Deleting one asks for confirmation first.
+- ↩️ **Undo, backups, and settings.** `Ctrl+Z` / `Ctrl+Y` undo workspace edits. Settings (`Ctrl+,`) cover language, theme, startup view, defaults, JSON backups, and import.
 - 💾 **Local SQLite storage.** All data lives in `%APPDATA%\Obriva\obriva.db`, outside the install folder, so removing the app never touches your data.
 - 🔁 **TaskFlow migration.** On first launch, an existing `%APPDATA%\TaskFlow\taskflow.db` is copied into the Obriva folder automatically. The original file is left untouched.
 - 🔒 **Private by design.** Obriva makes no network requests and collects no telemetry.
@@ -115,7 +118,13 @@ Unknown flags and leftover arguments are ignored, so future rustyfiles versions 
 | `Ctrl+B` | Show or hide the sidebar |
 | `Ctrl+Alt+←` / `Ctrl+Alt+→` | Move the sidebar to the left / right |
 | `Ctrl+Alt+↑` / `Ctrl+Alt+↓` | Move the sidebar to the top / bottom |
-| `Esc` | Close the open menu |
+| `Ctrl+F` / `Ctrl+K` | Focus search |
+| `Ctrl+Shift+T` | Open Today / Agenda |
+| `Ctrl+Shift+C` | Open Calendar |
+| `Ctrl+,` | Open Settings |
+| `Ctrl+Z` | Undo the last workspace change |
+| `Ctrl+Y` / `Ctrl+Shift+Z` | Redo |
+| `Esc` | Close the open overlay, menu, or confirmation |
 
 ### rustyfiles look
 
@@ -136,13 +145,16 @@ Settings and the database stay outside the add-on install folder:
 | Purpose | Path |
 | --- | --- |
 | Obriva database | `%APPDATA%\Obriva\obriva.db` |
+| App settings | `%APPDATA%\Obriva\settings.json` |
+| JSON backups | `%APPDATA%\Obriva\backups\` |
 | Legacy TaskFlow database | `%APPDATA%\TaskFlow\taskflow.db` |
 
 - If `obriva.db` does not exist and `taskflow.db` does, Obriva copies the legacy file into the Obriva folder and keeps the original in place. If the copy fails, it keeps reading the legacy file so no data is lost.
 - If `APPDATA` is not set, Obriva falls back to `./Obriva/obriva.db`.
-- Older databases without the `board` and `kanban_column` columns are migrated automatically when opened.
+- Older databases are migrated automatically when opened, including `board` / `kanban_column`, Kanban column definitions, task details, subtasks, appointments, and monthly recurrence day. The current schema version is **8**.
+- If the database cannot be loaded, Obriva starts empty, shows an error, and does **not** overwrite the original file.
 
-To back up your data, copy `obriva.db` while Obriva is closed.
+To back up your data, use **Settings → backups**, or copy `obriva.db` while Obriva is closed.
 
 ## Architecture
 
@@ -150,10 +162,10 @@ Obriva is a Cargo workspace. Each crate has one responsibility, and dependencies
 
 | Crate | Path | Responsibility |
 | --- | --- | --- |
-| `taskflow-core` | `crates/taskflow-core` | Pure domain model: spaces (`entorno`), projects (`proyecto`), tasks (`tarea`), and the `workspace`. No SQLite, no UI. |
+| `taskflow-core` | `crates/taskflow-core` | Pure domain model: spaces (`entorno`), projects (`proyecto`), tasks (`tarea`), appointments (`cita`), Agenda/Calendar queries, recurrence, and the `workspace`. No SQLite, no UI. |
 | `taskflow-store` | `crates/taskflow-store` | SQLite persistence with `rusqlite` (bundled SQLite), schema migrations, UI preferences, and the TaskFlow → Obriva data migration. |
-| `taskflow-ui` | `crates/taskflow-ui` | Framework-independent UI state and geometry: sidebar, menu placement, Kanban drag-and-drop, and keyboard shortcuts. No `iced`. |
-| `desktop-ui` | `crates/desktop-ui` | The `iced` 0.14 desktop shell that builds the `obriva` binary. Handles messages, views, persistence, CLI parsing, icons, and the live `look.json` integration. |
+| `taskflow-ui` | `crates/taskflow-ui` | Framework-independent UI state and geometry: sidebar, menu placement, Kanban drag-and-drop, Agenda/Calendar state, undo history, and keyboard shortcuts. No `iced`. |
+| `desktop-ui` | `crates/desktop-ui` | The `iced` 0.14 desktop shell that builds the `obriva` binary. Handles messages, views, persistence, settings, backups, CLI parsing, icons, and the live `look.json` integration. |
 | `mcp-server` | `crates/mcp-server` | Entry point for a future MCP server. Today it only links `taskflow-core` and `taskflow-store`. |
 
 ```text
@@ -198,7 +210,7 @@ rustyfiles does not let add-ons update themselves; versions are pinned in its `a
 - [ ] Budgets per space and project
 - [ ] A financial ledger for projects and tasks (costs, income, and balances)
 - [ ] Teams and personnel management
-- [ ] Calendar view and appointments
+- [ ] Recurring appointments
 - [ ] Expanded MCP automation through `mcp-server`
 - [ ] Real-time collaboration
 

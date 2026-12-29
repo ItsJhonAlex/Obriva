@@ -360,6 +360,7 @@ fn backup_json(workspace: &Workspace, exported_at: &str) -> String {
                 "priority": tarea.priority().as_key(),
                 "due_date": tarea.due_date(),
                 "recurrence": tarea.recurrence().as_str(),
+                "recurrence_day": tarea.recurrence_day(),
                 "notes": tarea.notes(),
                 "tags": tarea.tags(),
                 "subtareas": tarea
@@ -740,6 +741,10 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
         let recurrence = optional_str(entry, "recurrence", &context)?
             .map(Recurrence::parse)
             .unwrap_or(Recurrence::None);
+        let recurrence_day = match entry.get("recurrence_day") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(value) => value.as_u64().and_then(|day| u8::try_from(day).ok()),
+        };
         let notes = optional_str(entry, "notes", &context)?
             .unwrap_or_default()
             .to_owned();
@@ -789,7 +794,7 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
         };
         tarea_positions.push((position, index));
 
-        tareas.push(Tarea::restore_with_recurrence(
+        tareas.push(Tarea::restore_with_recurrence_day(
             TareaId::new(id),
             ProyectoId::new(proyecto_id),
             title,
@@ -803,6 +808,7 @@ pub fn parse_json_backup(json: &str) -> Result<Workspace, BackupImportError> {
             tags,
             subtareas,
             recurrence,
+            recurrence_day,
         ));
     }
 

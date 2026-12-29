@@ -139,13 +139,24 @@ impl TaskflowApp {
                 self.save_cita_editor();
             }
             Message::DeleteCitaEditor => {
-                if let Some(id) = self.cita_editor.as_ref().and_then(|e| e.editing_id) {
-                    let _ = self.workspace.delete_cita(id);
+                if let Some(id) = self.cita_editor.as_ref().and_then(|e| e.editing_id)
+                    && self.workspace.cita(id).is_some()
+                {
+                    self.confirming_delete_cita = Some(id);
                 }
-                self.cita_editor = None;
             }
             Message::DeleteCitaDirect(id) => {
-                self.delete_cita_direct(id);
+                if self.workspace.cita(id).is_some() {
+                    self.confirming_delete_cita = Some(id);
+                }
+            }
+            Message::CancelDeleteCita => {
+                self.confirming_delete_cita = None;
+            }
+            Message::ConfirmDeleteCita => {
+                if let Some(id) = self.confirming_delete_cita.take() {
+                    self.delete_cita_direct(id);
+                }
             }
             _ => {}
         }

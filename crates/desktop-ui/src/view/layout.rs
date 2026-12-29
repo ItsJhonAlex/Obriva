@@ -6,7 +6,8 @@ use taskflow_ui::sidebar::{DIVIDER_THICKNESS, Sidebar, SidebarPosition};
 use super::checklist;
 use super::dialogs::{
     appearance_editor_backdrop, appearance_editor_dialog, cita_editor_backdrop, cita_editor_dialog,
-    confirm_delete_backdrop, confirm_delete_dialog, task_editor_backdrop, task_editor_dialog,
+    confirm_delete_backdrop, confirm_delete_cita_backdrop, confirm_delete_cita_dialog,
+    confirm_delete_dialog, task_editor_backdrop, task_editor_dialog,
 };
 use super::kanban::kanban_drag_ghost;
 use super::menus::{
@@ -73,6 +74,15 @@ pub fn main_layout<'a>(
             shell,
             confirm_delete_backdrop(),
             confirm_delete_dialog(name, proyecto_count)
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into()
+    } else if let Some(title) = tareas.confirm_delete_cita {
+        stack![
+            shell,
+            confirm_delete_cita_backdrop(),
+            confirm_delete_cita_dialog(title)
         ]
         .width(Fill)
         .height(Fill)
@@ -180,12 +190,7 @@ pub fn main_layout<'a>(
         stack![
             shell,
             proyecto_item_menu_backdrop(),
-            proyecto_context_menu(
-                x,
-                y,
-                menus.proyecto_menu_id,
-                menus.proyecto_archived,
-            )
+            proyecto_context_menu(x, y, menus.proyecto_menu_id, menus.proyecto_archived,)
         ]
         .width(Fill)
         .height(Fill)

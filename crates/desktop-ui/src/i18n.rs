@@ -164,6 +164,17 @@ impl Strings {
         self.pick("Delete space", "Eliminar entorno")
     }
 
+    pub fn delete_appointment(self) -> &'static str {
+        self.pick("Delete appointment", "Eliminar cita")
+    }
+
+    pub fn delete_appointment_detail(self, name: &str) -> String {
+        match self.language {
+            Language::En => format!("The appointment {name} will be deleted."),
+            Language::Es => format!("Se eliminará la cita {name}."),
+        }
+    }
+
     pub fn empty_proyecto_tareas(self) -> &'static str {
         self.pick(
             "This project has no tasks yet.",
@@ -413,7 +424,10 @@ impl Strings {
         };
         match self.language {
             Language::En => format!("{weekday_name}, {month_name} {day}, {year}"),
-            Language::Es => format!("{weekday_name}, {day} de {} de {year}", month_name.to_lowercase()),
+            Language::Es => format!(
+                "{weekday_name}, {day} de {} de {year}",
+                month_name.to_lowercase()
+            ),
         }
     }
 
@@ -811,7 +825,8 @@ impl Strings {
                 "the safety backup could not be created, so nothing was changed".to_owned()
             }
             (Language::Es, E::SafetyBackupFailed(_)) => {
-                "no se pudo crear la copia de seguridad previa, así que no se cambió nada".to_owned()
+                "no se pudo crear la copia de seguridad previa, así que no se cambió nada"
+                    .to_owned()
             }
         };
         match self.language {
@@ -851,7 +866,10 @@ impl Strings {
     }
 
     pub fn shortcut_redo(self) -> &'static str {
-        self.pick("Redo the last undone change", "Rehacer el último cambio deshecho")
+        self.pick(
+            "Redo the last undone change",
+            "Rehacer el último cambio deshecho",
+        )
     }
 
     pub fn settings_about(self) -> &'static str {
@@ -1353,6 +1371,16 @@ mod tests {
         assert_ne!(
             es.cita_error(CitaError::EndBeforeOrEqualStart),
             en.cita_error(CitaError::EndBeforeOrEqualStart)
+        );
+        assert_eq!(en.delete_appointment(), "Delete appointment");
+        assert_eq!(es.delete_appointment(), "Eliminar cita");
+        assert_eq!(
+            en.delete_appointment_detail("Standup"),
+            "The appointment Standup will be deleted."
+        );
+        assert_eq!(
+            es.delete_appointment_detail("Standup"),
+            "Se eliminará la cita Standup."
         );
     }
 }

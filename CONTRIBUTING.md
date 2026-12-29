@@ -85,10 +85,10 @@ Obriva is split into focused crates so that domain logic, storage, and UI stay i
 
 | Crate | Path | What belongs here |
 | --- | --- | --- |
-| `taskflow-core` | `crates/taskflow-core` | **Domain logic.** Spaces (`entorno`), projects (`proyecto`), tasks (`tarea`), Kanban columns, and the `Workspace` with its validation rules. Pure Rust: no SQLite, no `iced`. |
+| `taskflow-core` | `crates/taskflow-core` | **Domain logic.** Spaces (`entorno`), projects (`proyecto`), tasks (`tarea`), appointments (`cita`), Kanban columns, Agenda/Calendar queries, recurrence, and the `Workspace` with its validation rules. Pure Rust: no SQLite, no `iced`. |
 | `taskflow-store` | `crates/taskflow-store` | **Persistence.** SQLite schema, migrations, loading and saving the workspace, UI preferences, database path resolution, and the TaskFlow → Obriva data migration. |
-| `taskflow-ui` | `crates/taskflow-ui` | **Framework-independent UI state.** Sidebar state and placement, menu positioning, Kanban drag-and-drop logic, and keyboard shortcut mapping. No `iced`. |
-| `desktop-ui` | `crates/desktop-ui` | **Desktop shell.** The `iced` 0.14 application that produces `obriva`: messages, views, dialogs, persistence scheduling, CLI parsing, window icon, Windows materials, and the live rustyfiles `look.json` integration. |
+| `taskflow-ui` | `crates/taskflow-ui` | **Framework-independent UI state.** Sidebar state and placement, menu positioning, Kanban drag-and-drop logic, Agenda/Calendar state, undo history, and keyboard shortcut mapping. No `iced`. |
+| `desktop-ui` | `crates/desktop-ui` | **Desktop shell.** The `iced` 0.14 application that produces `obriva`: messages, views, dialogs, persistence scheduling, settings, JSON backups, CLI parsing, window icon, Windows materials, and the live rustyfiles `look.json` integration. |
 | `mcp-server` | `crates/mcp-server` | **MCP entry point.** Currently a scaffold that links `taskflow-core` and `taskflow-store`; future MCP tools belong here. |
 
 Dependencies flow inward: `desktop-ui` and `mcp-server` depend on the library crates, and `taskflow-core` depends on nothing else in the workspace.
@@ -98,8 +98,9 @@ Dependencies flow inward: `desktop-ui` and `mcp-server` depend on the library cr
 - Business rules live in `taskflow-core`. Do not put domain logic in `desktop-ui`.
 - Pure UI state lives in `taskflow-ui`. `desktop-ui` translates `iced` events and draws.
 - SQLite access and migrations live in `taskflow-store`. Never open the database from `taskflow-core`.
-- Avoid unnecessary blocking I/O in the UI `update()` path. Persist only when the workspace or UI preferences actually change.
-- Keep existing behaviour intact: keyboard shortcuts, the checklist, Kanban drag-and-drop, and the SQLite schema (add migrations rather than breaking existing databases).
+- Avoid unnecessary blocking I/O in the UI `update()` path. Persist only when the workspace or UI preferences actually change. Keep settings, backup, and `look.json` disk work off that path.
+- Keep existing behaviour intact: keyboard shortcuts, the checklist, Kanban drag-and-drop, Agenda, Calendar, appointments, and the SQLite schema (add migrations rather than breaking existing databases).
+- Desktop UI tests must keep persistence disabled so they never write the real `%APPDATA%\Obriva` database.
 - UI text follows `look.json` and must be provided in both **English** and **Spanish**. The window title is **Obriva**.
 - Obriva must stay local-first: do not add network requests, telemetry, or OS integration such as Run keys or scheduled tasks.
 

@@ -40,7 +40,7 @@ impl CalendarMonth {
         })
     }
 
-    /// Month containing today (UTC date, same clock as `today_iso`).
+    /// Month containing today (same clock as `today_iso`).
     pub fn current() -> Self {
         Self::from_iso_date(&crate::date::today_iso()).unwrap_or(Self {
             year: 2026,

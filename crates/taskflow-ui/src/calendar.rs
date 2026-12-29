@@ -1,4 +1,4 @@
-use taskflow_core::{CalendarMonth, ProyectoId, is_valid_iso_date, today_iso};
+use taskflow_core::{CalendarMonth, ProyectoId, today_iso};
 
 /// UI state of the monthly Calendar view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,13 +32,10 @@ impl CalendarState {
         self.open
     }
 
-    /// Opens the calendar on the month of `today`, keeping the selected day
-    /// when it is still valid.
+    /// Opens the calendar on `today`.
     pub fn open(&mut self, today: &str) {
         self.open = true;
-        if !is_valid_iso_date(&self.selected_date) {
-            self.go_to_today(today);
-        }
+        self.go_to_today(today);
     }
 
     pub fn close(&mut self) {
@@ -56,10 +53,23 @@ impl CalendarState {
 
     pub fn prev_month(&mut self) {
         self.visible_month = self.visible_month.prev();
+        self.sync_selected_date_to_visible_month();
     }
 
     pub fn next_month(&mut self) {
         self.visible_month = self.visible_month.next();
+        self.sync_selected_date_to_visible_month();
+    }
+
+    fn sync_selected_date_to_visible_month(&mut self) {
+        let day = taskflow_core::parse_iso_date(&self.selected_date)
+            .map(|(_, _, day)| day)
+            .unwrap_or(1);
+        let month = self.visible_month;
+        let max_day = taskflow_core::month_length(month.year, u32::from(month.month));
+        let clamped = day.min(max_day);
+        self.selected_date =
+            taskflow_core::format_iso_date(month.year, u32::from(month.month), clamped);
     }
 
     /// Selects `today` and shows its month.
@@ -143,6 +153,7 @@ impl CalendarState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taskflow_core::is_valid_iso_date;
 
     #[test]
     fn opens_and_closes_the_calendar() {
@@ -155,8 +166,19 @@ mod tests {
         );
         state.open("2026-12-27");
         assert!(state.is_open());
+        assert_eq!(state.selected_date(), "2026-12-27");
+        assert_eq!(state.visible_month(), CalendarMonth::new(2026, 12).unwrap());
         state.close();
         assert!(!state.is_open());
+    }
+
+    #[test]
+    fn opening_the_calendar_jumps_to_today() {
+        let mut state = CalendarState::default();
+        state.select_date("2026-11-03");
+        state.open("2026-12-27");
+        assert_eq!(state.selected_date(), "2026-12-27");
+        assert_eq!(state.visible_month(), CalendarMonth::new(2026, 12).unwrap());
     }
 
     #[test]
@@ -165,8 +187,7 @@ mod tests {
         state.select_date("2026-12-15");
         state.next_month();
         assert_eq!(state.visible_month(), CalendarMonth::new(2027, 1).unwrap());
-        // Navigation keeps the selected day.
-        assert_eq!(state.selected_date(), "2026-12-15");
+        assert_eq!(state.selected_date(), "2027-01-15");
         state.prev_month();
         state.prev_month();
         assert_eq!(state.visible_month(), CalendarMonth::new(2026, 11).unwrap());

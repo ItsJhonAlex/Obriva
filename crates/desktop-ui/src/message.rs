@@ -6,14 +6,23 @@ use taskflow_core::{
 use taskflow_ui::agenda::RescheduleTarget;
 use taskflow_ui::sidebar::SidebarPosition;
 
+use crate::look::LookCheck;
+use crate::settings::{BackupEntry, BackupImportError, ImportedBackup};
+
 #[derive(Debug, Clone)]
 pub enum Message {
     ToggleSidebar,
     SetSidebarPosition(SidebarPosition),
     StartSidebarResize,
-    CursorMoved { x: f32, y: f32 },
+    CursorMoved {
+        x: f32,
+        y: f32,
+    },
     PointerReleased,
-    WindowResized { width: f32, height: f32 },
+    WindowResized {
+        width: f32,
+        height: f32,
+    },
     StartKanbanDrag(TareaId),
     HoverKanbanColumn(KanbanColumnId),
     LeaveKanbanColumn(KanbanColumnId),
@@ -158,6 +167,8 @@ pub enum Message {
     SaveCitaEditor,
     DeleteCitaEditor,
     DeleteCitaDirect(CitaId),
+    ConfirmDeleteCita,
+    CancelDeleteCita,
     OpenDataFolder,
     CreateJsonBackup,
     DismissSettingsNotice,
@@ -167,12 +178,24 @@ pub enum Message {
     CancelRestoreBackup,
     ImportPathChanged(String),
     ImportBackupFromPath,
+    BackupsListed(Vec<BackupEntry>),
+    SettingsSaved(bool),
+    BackupCreated(Result<String, ()>),
+    BackupImported {
+        path: std::path::PathBuf,
+        result: Result<ImportedBackup, BackupImportError>,
+    },
+    DataFolderOpened(bool),
     Undo,
     Redo,
     /// Keyboard undo/redo, applied only when no text input has focus.
     UndoShortcut,
     RedoShortcut,
-    HistoryFocusChecked { redo: bool, text_focused: bool },
+    HistoryFocusChecked {
+        redo: bool,
+        text_focused: bool,
+    },
     LookTick,
+    LookChecked(LookCheck),
     WindowReady,
 }

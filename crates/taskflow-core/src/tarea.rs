@@ -1,5 +1,5 @@
 use crate::date::{
-    DueStatus, add_days, add_months_clamped, classify_due_date, is_valid_iso_date, parse_iso_date,
+    DueStatus, add_days, add_months_on_day, classify_due_date, is_valid_iso_date, parse_iso_date,
     weekday_from_ymd,
 };
 use crate::kanban::KanbanColumnId;
@@ -125,9 +125,32 @@ impl Recurrence {
     }
 
     pub fn next_due_date(self, current_due: Option<&str>, today: &str) -> Option<String> {
+        self.next_due_date_on_day(current_due, today, None)
+    }
+
+    pub fn next_due_date_on_day(
+        self,
+        current_due: Option<&str>,
+        today: &str,
+        monthly_day: Option<u8>,
+    ) -> Option<String> {
         if !self.is_recurring() {
             return None;
         }
+        let mut next = self.step_due_date(current_due, today, monthly_day)?;
+        let today = today.trim();
+        while is_valid_iso_date(today) && next.as_str() <= today {
+            next = self.step_due_date(Some(&next), today, monthly_day)?;
+        }
+        Some(next)
+    }
+
+    fn step_due_date(
+        self,
+        current_due: Option<&str>,
+        today: &str,
+        monthly_day: Option<u8>,
+    ) -> Option<String> {
         let base = current_due
             .map(str::trim)
             .filter(|d| is_valid_iso_date(d))
@@ -151,7 +174,12 @@ impl Recurrence {
                 }
             }
             Self::Weekly => add_days(base, 7),
-            Self::Monthly => add_months_clamped(base, 1),
+            Self::Monthly => {
+                let day = monthly_day
+                    .map(u32::from)
+                    .or_else(|| parse_iso_date(base).map(|(_, _, day)| day))?;
+                add_months_on_day(base, 1, day)
+            }
         }
     }
 }
@@ -314,6 +342,7 @@ pub struct Tarea {
     tags: Vec<String>,
     subtareas: Vec<Subtarea>,
     recurrence: Recurrence,
+    recurrence_day: Option<u8>,
 }
 
 impl Tarea {
@@ -478,6 +507,7 @@ impl Tarea {
         subtareas: Vec<Subtarea>,
         recurrence: Recurrence,
     ) -> Self {
+        let recurrence_day = monthly_anchor(recurrence, due_date.as_deref(), None);
         Self {
             id,
             proyecto_id,
@@ -495,7 +525,44 @@ impl Tarea {
             tags: normalize_tags(tags),
             subtareas,
             recurrence,
+            recurrence_day,
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_with_recurrence_day(
+        id: TareaId,
+        proyecto_id: ProyectoId,
+        title: String,
+        board: TaskBoard,
+        done: bool,
+        column: KanbanColumn,
+        column_id: Option<KanbanColumnId>,
+        priority: Priority,
+        due_date: Option<String>,
+        notes: String,
+        tags: Vec<String>,
+        subtareas: Vec<Subtarea>,
+        recurrence: Recurrence,
+        recurrence_day: Option<u8>,
+    ) -> Self {
+        let mut tarea = Self::restore_with_recurrence(
+            id,
+            proyecto_id,
+            title,
+            board,
+            done,
+            column,
+            column_id,
+            priority,
+            due_date,
+            notes,
+            tags,
+            subtareas,
+            recurrence,
+        );
+        tarea.recurrence_day = monthly_anchor(recurrence, tarea.due_date.as_deref(), recurrence_day);
+        tarea
     }
 
     pub fn id(&self) -> TareaId {
@@ -556,8 +623,13 @@ impl Tarea {
         self.recurrence
     }
 
+    pub fn recurrence_day(&self) -> Option<u8> {
+        self.recurrence_day
+    }
+
     pub(crate) fn clear_recurrence(&mut self) {
         self.recurrence = Recurrence::None;
+        self.recurrence_day = None;
     }
 
     pub fn subtask_progress(&self) -> Option<(usize, usize)> {
@@ -595,6 +667,7 @@ impl Tarea {
         self.notes = notes;
         self.tags = tags;
         self.recurrence = recurrence;
+        self.recurrence_day = monthly_anchor(recurrence, self.due_date.as_deref(), None);
     }
 
     pub(crate) fn toggle(&mut self) {
@@ -605,6 +678,21 @@ impl Tarea {
         self.column = column;
         self.column_id = column_id;
     }
+}
+
+fn monthly_anchor(
+    recurrence: Recurrence,
+    due_date: Option<&str>,
+    stored: Option<u8>,
+) -> Option<u8> {
+    if recurrence != Recurrence::Monthly {
+        return None;
+    }
+    stored.filter(|day| (1..=31).contains(day)).or_else(|| {
+        due_date
+            .and_then(parse_iso_date)
+            .map(|(_, _, day)| day as u8)
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -159,7 +159,9 @@ impl TaskflowApp {
             | Message::CitaEditorNotesAction(_)
             | Message::SaveCitaEditor
             | Message::DeleteCitaEditor
-            | Message::DeleteCitaDirect(_) => self.handle_cita_message(message),
+            | Message::DeleteCitaDirect(_)
+            | Message::ConfirmDeleteCita
+            | Message::CancelDeleteCita => self.handle_cita_message(message),
             Message::OpenSettings
             | Message::SetLanguageSetting(_)
             | Message::SetThemeSetting(_)
@@ -175,13 +177,19 @@ impl TaskflowApp {
             | Message::ConfirmRestoreBackup
             | Message::CancelRestoreBackup
             | Message::ImportPathChanged(_)
-            | Message::ImportBackupFromPath => self.handle_settings_message(message),
+            | Message::ImportBackupFromPath
+            | Message::BackupsListed(_)
+            | Message::SettingsSaved(_)
+            | Message::BackupCreated(_)
+            | Message::BackupImported { .. }
+            | Message::DataFolderOpened(_) => self.handle_settings_message(message),
             Message::Undo
             | Message::Redo
             | Message::UndoShortcut
             | Message::RedoShortcut
             | Message::HistoryFocusChecked { .. } => self.handle_history_message(message),
             Message::LookTick => self.reload_look_if_changed(),
+            Message::LookChecked(check) => self.apply_look_check(check),
             Message::WindowReady => crate::app::apply_material(&self.look),
         }
     }

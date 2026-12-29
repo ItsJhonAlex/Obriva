@@ -51,12 +51,12 @@ impl TaskflowApp {
                     .into_iter()
                     .map(operation::is_focused)
                     .collect::<Vec<_>>();
-                Task::batch(checks).collect().map(move |focused| {
-                    Message::HistoryFocusChecked {
+                Task::batch(checks)
+                    .collect()
+                    .map(move |focused| Message::HistoryFocusChecked {
                         redo,
                         text_focused: focused.into_iter().any(|focused| focused),
-                    }
-                })
+                    })
             }
             Message::HistoryFocusChecked { redo, text_focused } => {
                 if text_focused || self.text_editing_active() {
@@ -197,6 +197,12 @@ impl TaskflowApp {
             .is_some_and(|editor| self.workspace.tarea(editor.id).is_none())
         {
             self.task_editor = None;
+        }
+        if self
+            .confirming_delete_cita
+            .is_some_and(|id| self.workspace.cita(id).is_none())
+        {
+            self.confirming_delete_cita = None;
         }
         if let Some(editor) = self.cita_editor.as_mut() {
             let missing_cita = editor

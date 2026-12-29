@@ -205,29 +205,29 @@ impl TaskflowApp {
     /// Archives or restores a project. When the selected project is archived,
     /// selection moves to the next active project in the same space (or the
     /// previous one, or none).
-    pub(crate) fn set_proyecto_archived(
-        &mut self,
-        id: taskflow_core::ProyectoId,
-        archived: bool,
-    ) {
+    pub(crate) fn set_proyecto_archived(&mut self, id: taskflow_core::ProyectoId, archived: bool) {
         if self.workspace.set_proyecto_archived(id, archived).is_err() {
             return;
         }
         if archived && self.selected_proyecto == Some(id) {
-            let next = self.workspace.proyecto(id).map(|p| p.entorno_id()).and_then(|entorno| {
-                let all: Vec<_> = self
-                    .workspace
-                    .proyectos_of(entorno)
-                    .iter()
-                    .map(|p| (p.id(), p.is_archived()))
-                    .collect();
-                let pos = all.iter().position(|(pid, _)| *pid == id).unwrap_or(0);
-                all.iter()
-                    .skip(pos + 1)
-                    .chain(all.iter().take(pos).rev())
-                    .find(|(_, is_archived)| !is_archived)
-                    .map(|(pid, _)| *pid)
-            });
+            let next = self
+                .workspace
+                .proyecto(id)
+                .map(|p| p.entorno_id())
+                .and_then(|entorno| {
+                    let all: Vec<_> = self
+                        .workspace
+                        .proyectos_of(entorno)
+                        .iter()
+                        .map(|p| (p.id(), p.is_archived()))
+                        .collect();
+                    let pos = all.iter().position(|(pid, _)| *pid == id).unwrap_or(0);
+                    all.iter()
+                        .skip(pos + 1)
+                        .chain(all.iter().take(pos).rev())
+                        .find(|(_, is_archived)| !is_archived)
+                        .map(|(pid, _)| *pid)
+                });
             self.selected_proyecto = next;
             self.task_filter.clear();
             self.close_tarea_overlays();

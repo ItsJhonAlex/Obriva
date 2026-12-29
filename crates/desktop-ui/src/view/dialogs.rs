@@ -19,6 +19,62 @@ pub(super) fn confirm_delete_backdrop<'a>() -> Element<'a, Message> {
         .into()
 }
 
+pub(super) fn confirm_delete_cita_backdrop<'a>() -> Element<'a, Message> {
+    mouse_area(space().width(Fill).height(Fill))
+        .on_press(Message::CancelDeleteCita)
+        .on_right_press(Message::CancelDeleteCita)
+        .into()
+}
+
+pub(super) fn confirm_delete_cita_dialog(title: &str) -> Element<'_, Message> {
+    let detail = strings().delete_appointment_detail(title);
+
+    container(
+        container(
+            column![
+                text(strings().delete_appointment())
+                    .size(scaled(16.0))
+                    .color(text_color()),
+                text(detail).size(scaled(13.0)).color(muted()),
+                row![
+                    button(
+                        text(strings().cancel())
+                            .size(scaled(13.0))
+                            .color(text_color())
+                    )
+                    .padding([7, 12])
+                    .on_press(Message::CancelDeleteCita)
+                    .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+                    button(text(strings().delete()).size(scaled(13.0)).color(danger()))
+                        .padding([7, 12])
+                        .on_press(Message::ConfirmDeleteCita)
+                        .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12)
+            .width(Fill),
+        )
+        .width(Length::Fixed(320.0))
+        .padding(16)
+        .style(|_| container::Style {
+            background: Some(menu_bg().into()),
+            text_color: Some(text_color()),
+            border: Border {
+                color: menu_border(),
+                width: 1.0,
+                radius: 8.0.into(),
+            },
+            ..container::Style::default()
+        }),
+    )
+    .width(Fill)
+    .height(Fill)
+    .center_x(Fill)
+    .center_y(Fill)
+    .into()
+}
+
 pub(super) fn confirm_delete_dialog(name: &str, proyecto_count: usize) -> Element<'_, Message> {
     let detail = strings().delete_entorno_detail(name, proyecto_count);
 
@@ -224,12 +280,16 @@ pub(super) fn appearance_editor_dialog<'a>(
             .padding(8)
             .width(Fill),
         column![
-            text(strings().color_label()).size(scaled(12.0)).color(muted()),
+            text(strings().color_label())
+                .size(scaled(12.0))
+                .color(muted()),
             color_swatch_picker(color, on_color),
         ]
         .spacing(6),
         column![
-            text(strings().icon_label()).size(scaled(12.0)).color(muted()),
+            text(strings().icon_label())
+                .size(scaled(12.0))
+                .color(muted()),
             icon_picker(icon, on_icon),
         ]
         .spacing(6),
@@ -244,10 +304,14 @@ pub(super) fn appearance_editor_dialog<'a>(
     body = body.push(
         row![
             space().width(Fill),
-            button(text(strings().cancel()).size(scaled(13.0)).color(text_color()))
-                .padding([7, 12])
-                .on_press(on_cancel)
-                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+            button(
+                text(strings().cancel())
+                    .size(scaled(13.0))
+                    .color(text_color())
+            )
+            .padding([7, 12])
+            .on_press(on_cancel)
+            .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
             button(text(strings().save()).size(scaled(13.0)))
                 .padding([7, 14])
                 .on_press(on_save)
@@ -352,18 +416,30 @@ pub(super) fn task_editor_dialog<'a>(
             .padding([6, 8])
             .size(scaled(13.0))
             .width(Fill),
-        button(text(strings().today()).size(scaled(12.0)).color(text_color()))
-            .padding([6, 9])
-            .on_press(Message::TaskEditorSetDueToday)
-            .style(|_, status| menu_button_style(content_bg(), status)),
-        button(text(strings().tomorrow()).size(scaled(12.0)).color(text_color()))
-            .padding([6, 9])
-            .on_press(Message::TaskEditorSetDueTomorrow)
-            .style(|_, status| menu_button_style(content_bg(), status)),
-        button(text(strings().clear_filters()).size(scaled(12.0)).color(muted()))
-            .padding([6, 9])
-            .on_press(Message::TaskEditorClearDue)
-            .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+        button(
+            text(strings().today())
+                .size(scaled(12.0))
+                .color(text_color())
+        )
+        .padding([6, 9])
+        .on_press(Message::TaskEditorSetDueToday)
+        .style(|_, status| menu_button_style(content_bg(), status)),
+        button(
+            text(strings().tomorrow())
+                .size(scaled(12.0))
+                .color(text_color())
+        )
+        .padding([6, 9])
+        .on_press(Message::TaskEditorSetDueTomorrow)
+        .style(|_, status| menu_button_style(content_bg(), status)),
+        button(
+            text(strings().clear_filters())
+                .size(scaled(12.0))
+                .color(muted())
+        )
+        .padding([6, 9])
+        .on_press(Message::TaskEditorClearDue)
+        .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
     ]
     .spacing(6)
     .align_y(iced::Center)
@@ -387,7 +463,9 @@ pub(super) fn task_editor_dialog<'a>(
     .width(Fill);
 
     let mut tags_section = column![
-        text(strings().tags_label()).size(scaled(12.0)).color(muted()),
+        text(strings().tags_label())
+            .size(scaled(12.0))
+            .color(muted()),
         tag_input_row,
     ]
     .spacing(6)
@@ -435,13 +513,11 @@ pub(super) fn task_editor_dialog<'a>(
         } else {
             accent_color()
         };
-        sub_header = sub_header
-            .push(space().width(Fill))
-            .push(
-                text(format!("{done_subs}/{total_subs}"))
-                    .size(scaled(11.5))
-                    .color(count_color),
-            );
+        sub_header = sub_header.push(space().width(Fill)).push(
+            text(format!("{done_subs}/{total_subs}"))
+                .size(scaled(11.5))
+                .color(count_color),
+        );
     }
 
     let mut subtasks_section = column![sub_header].spacing(6).width(Fill);
@@ -490,20 +566,17 @@ pub(super) fn task_editor_dialog<'a>(
                     .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
             );
 
-            sub_list = sub_list.push(
-                container(sub_row)
-                    .width(Fill)
-                    .padding([4, 6])
-                    .style(|_| container::Style {
-                        background: Some(content_bg().into()),
-                        border: Border {
-                            color: menu_border(),
-                            width: 1.0,
-                            radius: 6.0.into(),
-                        },
-                        ..container::Style::default()
-                    }),
-            );
+            sub_list = sub_list.push(container(sub_row).width(Fill).padding([4, 6]).style(|_| {
+                container::Style {
+                    background: Some(content_bg().into()),
+                    border: Border {
+                        color: menu_border(),
+                        width: 1.0,
+                        radius: 6.0.into(),
+                    },
+                    ..container::Style::default()
+                }
+            }));
         }
         subtasks_section = subtasks_section.push(sub_list);
     }
@@ -528,7 +601,9 @@ pub(super) fn task_editor_dialog<'a>(
 
     let fields = column![
         column![
-            text(strings().tarea_title()).size(scaled(12.0)).color(muted()),
+            text(strings().tarea_title())
+                .size(scaled(12.0))
+                .color(muted()),
             text_input(strings().tarea_title(), &editor.title)
                 .id(title_input_id)
                 .on_input(Message::TaskEditorTitleChanged)
@@ -540,19 +615,25 @@ pub(super) fn task_editor_dialog<'a>(
         .spacing(4)
         .width(Fill),
         column![
-            text(strings().priority_label()).size(scaled(12.0)).color(muted()),
+            text(strings().priority_label())
+                .size(scaled(12.0))
+                .color(muted()),
             row(priority_pills).spacing(6).wrap(),
         ]
         .spacing(6)
         .width(Fill),
         column![
-            text(strings().due_date_label()).size(scaled(12.0)).color(muted()),
+            text(strings().due_date_label())
+                .size(scaled(12.0))
+                .color(muted()),
             due_row,
         ]
         .spacing(6)
         .width(Fill),
         column![
-            text(strings().recurrence_label()).size(scaled(12.0)).color(muted()),
+            text(strings().recurrence_label())
+                .size(scaled(12.0))
+                .color(muted()),
             row(recurrence_pills).spacing(6).wrap(),
         ]
         .spacing(6)
@@ -560,7 +641,9 @@ pub(super) fn task_editor_dialog<'a>(
         tags_section,
         subtasks_section,
         column![
-            text(strings().notes_label()).size(scaled(12.0)).color(muted()),
+            text(strings().notes_label())
+                .size(scaled(12.0))
+                .color(muted()),
             notes_editor,
         ]
         .spacing(6)
@@ -570,7 +653,9 @@ pub(super) fn task_editor_dialog<'a>(
     .width(Fill);
 
     let mut form = column![
-        text(strings().edit_task()).size(scaled(16.0)).color(text_color()),
+        text(strings().edit_task())
+            .size(scaled(16.0))
+            .color(text_color()),
         scrollable(fields).height(Length::Shrink).width(Fill),
     ]
     .spacing(12)
@@ -583,14 +668,22 @@ pub(super) fn task_editor_dialog<'a>(
     form = form.push(
         row![
             space().width(Fill),
-            button(text(strings().cancel()).size(scaled(13.0)).color(text_color()))
-                .padding([7, 14])
-                .on_press(Message::CloseTaskEditor)
-                .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
-            button(text(strings().save()).size(scaled(13.0)).color(accent_text()))
-                .padding([7, 16])
-                .on_press(Message::SaveTaskEditor)
-                .style(|_, status| primary_button_style(status)),
+            button(
+                text(strings().cancel())
+                    .size(scaled(13.0))
+                    .color(text_color())
+            )
+            .padding([7, 14])
+            .on_press(Message::CloseTaskEditor)
+            .style(|_, status| menu_button_style(Color::TRANSPARENT, status)),
+            button(
+                text(strings().save())
+                    .size(scaled(13.0))
+                    .color(accent_text())
+            )
+            .padding([7, 16])
+            .on_press(Message::SaveTaskEditor)
+            .style(|_, status| primary_button_style(status)),
         ]
         .spacing(8)
         .align_y(iced::Center),
@@ -660,10 +753,14 @@ pub(super) fn cita_editor_dialog<'a>(
             .padding([6, 8])
             .size(scaled(13.0))
             .width(Fill),
-        button(text(strings().today()).size(scaled(12.0)).color(text_color()))
-            .padding([6, 9])
-            .on_press(Message::CitaEditorSetDateToday)
-            .style(|_, status| menu_button_style(content_bg(), status)),
+        button(
+            text(strings().today())
+                .size(scaled(12.0))
+                .color(text_color())
+        )
+        .padding([6, 9])
+        .on_press(Message::CitaEditorSetDateToday)
+        .style(|_, status| menu_button_style(content_bg(), status)),
         button(
             text(strings().tomorrow())
                 .size(scaled(12.0))
@@ -741,13 +838,16 @@ pub(super) fn cita_editor_dialog<'a>(
             text(strings().appointment_location_label())
                 .size(scaled(12.0))
                 .color(muted()),
-            text_input(strings().appointment_location_placeholder(), &editor.location)
-                .id(location_input_id)
-                .on_input(Message::CitaEditorLocationChanged)
-                .on_submit(Message::SaveCitaEditor)
-                .padding([6, 8])
-                .size(scaled(13.0))
-                .width(Fill),
+            text_input(
+                strings().appointment_location_placeholder(),
+                &editor.location
+            )
+            .id(location_input_id)
+            .on_input(Message::CitaEditorLocationChanged)
+            .on_submit(Message::SaveCitaEditor)
+            .padding([6, 8])
+            .size(scaled(13.0))
+            .width(Fill),
         ]
         .spacing(4)
         .width(Fill),
@@ -835,7 +935,9 @@ pub(super) fn cita_editor_dialog<'a>(
         .size(scaled(13.0));
     form = form.push(
         column![
-            text(strings().notes_label()).size(scaled(12.0)).color(muted()),
+            text(strings().notes_label())
+                .size(scaled(12.0))
+                .color(muted()),
             notes_editor,
         ]
         .spacing(4)

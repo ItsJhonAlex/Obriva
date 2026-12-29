@@ -6,21 +6,21 @@ use iced::window;
 use iced::{Element, Point, Subscription, Task};
 use taskflow_core::{
     AccentColor, CitaId, EntornoId, KanbanColumnId, Priority, ProyectoId, Recurrence, TareaId,
-    TaskFilter,
-    Workspace, today_iso,
+    TaskFilter, Workspace, today_iso,
 };
 use taskflow_store::{UiPrefs, default_db_path, load, save};
 use taskflow_ui::agenda::AgendaState;
 use taskflow_ui::calendar::CalendarState;
 use taskflow_ui::kanban_drag::KanbanDrag;
 use taskflow_ui::menu::{
-    ContextMenu, entorno_item_menu_origin, kanban_item_menu_origin, proyecto_item_menu_origin, task_item_menu_origin,
+    ContextMenu, entorno_item_menu_origin, kanban_item_menu_origin, proyecto_item_menu_origin,
+    task_item_menu_origin,
 };
 use taskflow_ui::shortcuts::Shortcut;
 use taskflow_ui::sidebar::Sidebar;
 
 use crate::cli::CliArgs;
-use crate::look::{Look, load_look, look_json_path, look_stamp};
+use crate::look::{Look, LookCheck, load_look, look_json_path, look_stamp};
 use crate::material::system_prefers_dark;
 use crate::message::Message;
 use crate::persist::{PersistSnapshot, should_write, sidebar_position_from_key, snapshot};
@@ -167,12 +167,16 @@ pub struct TaskflowApp {
     pub(crate) db_path_label: String,
     pub(crate) persist_error: Option<String>,
     pub(crate) confirming_delete_entorno: Option<EntornoId>,
+    pub(crate) confirming_delete_cita: Option<CitaId>,
     pub(crate) kanban_drag: KanbanDrag,
     last_persisted: PersistSnapshot,
+    pub(crate) persist_enabled: bool,
+    pub(crate) db_path: Option<std::path::PathBuf>,
     pub(crate) look: Look,
     look_path: Option<std::path::PathBuf>,
     pub(crate) base_look: Look,
     look_stamp: Option<(std::time::SystemTime, u64)>,
+    look_check_in_flight: bool,
     cli: CliArgs,
 }
 
@@ -214,13 +218,13 @@ impl TaskflowApp {
         match load(&path) {
             Ok(loaded) => Self::from_loaded(loaded.workspace, loaded.prefs, None),
             Err(_) => {
-                let backup = path.with_extension("db.corrupt");
-                let _ = std::fs::rename(&path, backup);
-                Self::from_loaded(
+                let mut app = Self::from_loaded(
                     Workspace::new(),
                     UiPrefs::default(),
                     Some(theme::strings().persist_load_failed()),
-                )
+                );
+                app.persist_enabled = false;
+                app
             }
         }
     }
@@ -305,12 +309,16 @@ impl TaskflowApp {
             db_path_label: default_db_path().display().to_string(),
             persist_error: persist_error.map(str::to_owned),
             confirming_delete_entorno: None,
+            confirming_delete_cita: None,
             kanban_drag: KanbanDrag::default(),
             last_persisted,
+            persist_enabled: true,
+            db_path: Some(default_db_path()),
             look: theme::current(),
             look_path: None,
             base_look: theme::current(),
             look_stamp: None,
+            look_check_in_flight: false,
             cli: CliArgs::default(),
         }
     }
@@ -325,8 +333,14 @@ impl TaskflowApp {
     }
 
     fn persist(&mut self) {
+        if !self.persist_enabled {
+            return;
+        }
+        let Some(path) = self.db_path.clone() else {
+            return;
+        };
         let current = self.persist_snapshot();
-        if save(&default_db_path(), &current.workspace, &current.prefs).is_err() {
+        if save(&path, &current.workspace, &current.prefs).is_err() {
             self.persist_error = Some(theme::strings().persist_save_failed().to_owned());
             return;
         }
@@ -369,19 +383,50 @@ impl TaskflowApp {
         let Some(path) = self.look_path.clone() else {
             return Task::none();
         };
-        let stamp = look_stamp(&path);
-        if stamp == self.look_stamp {
+        if self.look_check_in_flight {
             return Task::none();
         }
-        self.look_stamp = stamp;
-        let look = load_look(Some(&path), &self.cli, system_prefers_dark());
-        self.look_file_active = path.is_file();
-        self.base_look = look;
-        self.reapply_look()
+        self.look_check_in_flight = true;
+        let previous = self.look_stamp;
+        let cli = self.cli.clone();
+        let system_dark = system_prefers_dark();
+        Task::perform(
+            async move {
+                let stamp = look_stamp(&path);
+                if stamp == previous {
+                    return LookCheck::Unchanged;
+                }
+                LookCheck::Changed {
+                    stamp,
+                    look: Box::new(load_look(Some(&path), &cli, system_dark)),
+                    file_active: path.is_file(),
+                }
+            },
+            Message::LookChecked,
+        )
+    }
+
+    pub(crate) fn apply_look_check(&mut self, check: LookCheck) -> Task<Message> {
+        self.look_check_in_flight = false;
+        match check {
+            LookCheck::Unchanged => Task::none(),
+            LookCheck::Changed {
+                stamp,
+                look,
+                file_active,
+            } => {
+                self.look_stamp = stamp;
+                self.look_file_active = file_active;
+                self.base_look = *look;
+                self.reapply_look()
+            }
+        }
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        let live_cursor_move = matches!(message, Message::CursorMoved { .. });
+        if matches!(message, Message::CursorMoved { .. }) {
+            return self.handle_message(message);
+        }
         // Snapshot before dispatching so every mutation (spaces, projects,
         // tasks, subtasks, Kanban columns, Agenda, Calendar, imports) lands in
         // the undo history. Undo / redo themselves move between snapshots.
@@ -389,15 +434,45 @@ impl TaskflowApp {
             message,
             Message::Undo | Message::Redo | Message::HistoryFocusChecked { .. }
         );
-        let before = (!history_navigation).then(|| self.workspace.clone());
+        let skip_history = matches!(
+            message,
+            Message::LookTick
+                | Message::LookChecked(_)
+                | Message::WindowResized { .. }
+                | Message::PointerReleased
+                | Message::HoverKanbanColumn(_)
+                | Message::LeaveKanbanColumn(_)
+                | Message::WindowReady
+                | Message::BackupsListed(_)
+                | Message::SettingsSaved(_)
+                | Message::BackupCreated(_)
+                | Message::DataFolderOpened(_)
+        );
+        let before = (!history_navigation && !skip_history).then(|| self.workspace.clone());
+        let skip_persist = matches!(
+            message,
+            Message::LookTick
+                | Message::LookChecked(_)
+                | Message::WindowResized { .. }
+                | Message::HoverKanbanColumn(_)
+                | Message::LeaveKanbanColumn(_)
+                | Message::WindowReady
+                | Message::BackupsListed(_)
+                | Message::SettingsSaved(_)
+                | Message::BackupCreated(_)
+                | Message::DataFolderOpened(_)
+        );
         let task = self.handle_message(message);
         if let Some(before) = before
             && self.workspace != before
         {
             self.history.record(before);
         }
+        if skip_persist {
+            return task;
+        }
         let current = self.persist_snapshot();
-        if should_write(live_cursor_move, &current, &self.last_persisted) {
+        if should_write(false, &current, &self.last_persisted) {
             self.persist();
         }
         task
@@ -485,6 +560,9 @@ impl TaskflowApp {
                 cita_start_input_id: CITA_EDITOR_START_ID,
                 cita_end_input_id: CITA_EDITOR_END_ID,
                 cita_location_input_id: CITA_EDITOR_LOCATION_ID,
+                confirm_delete_cita: self
+                    .confirming_delete_cita
+                    .and_then(|id| self.workspace.cita(id).map(taskflow_core::Cita::title)),
                 settings_open: self.settings_open,
                 settings: view::settings::SettingsPanel {
                     settings: &self.settings,
@@ -654,7 +732,10 @@ mod tests {
     use crate::settings::{AppSettings, StartupView};
 
     fn test_app() -> TaskflowApp {
-        TaskflowApp::from_loaded(Workspace::new(), UiPrefs::default(), None)
+        let mut app = TaskflowApp::from_loaded(Workspace::new(), UiPrefs::default(), None);
+        app.persist_enabled = false;
+        app.db_path = None;
+        app
     }
 
     #[test]
@@ -715,7 +796,18 @@ mod tests {
         app.settings.default_board = taskflow_core::TaskBoard::Kanban;
         app.settings_open = true;
         app.proyecto_name_draft = "Board".to_owned();
+        let db_path = taskflow_store::default_db_path();
+        let before = std::fs::metadata(&db_path)
+            .ok()
+            .map(|meta| meta.modified().ok());
         let _ = app.update(Message::CreateProyecto);
+        let after = std::fs::metadata(&db_path)
+            .ok()
+            .map(|meta| meta.modified().ok());
+        assert_eq!(
+            before, after,
+            "desktop-ui tests must not write the real Obriva database"
+        );
         let proyecto = app
             .workspace
             .proyectos()
@@ -819,7 +911,10 @@ mod tests {
         let before = app.workspace.clone();
 
         let extra = app.workspace.create_entorno("Temp").unwrap();
-        let extra_project = app.workspace.create_proyecto(extra, "Temp project").unwrap();
+        let extra_project = app
+            .workspace
+            .create_proyecto(extra, "Temp project")
+            .unwrap();
         app.history.record(before.clone());
         app.selected_entorno = Some(extra);
         app.selected_proyecto = Some(extra_project);
@@ -837,7 +932,11 @@ mod tests {
         // closes the editor that pointed at it.
         app.selected_entorno = Some(entorno);
         app.selected_proyecto = Some(proyecto);
-        app.tarea_item_menu = Some(TareaItemMenu { id: task, x: 0.0, y: 0.0 });
+        app.tarea_item_menu = Some(TareaItemMenu {
+            id: task,
+            x: 0.0,
+            y: 0.0,
+        });
         dispatch(&mut app, Message::DeleteTarea);
         assert!(app.workspace.tarea(task).is_none());
         dispatch(&mut app, Message::Undo);
@@ -912,6 +1011,134 @@ mod tests {
         assert_eq!(app.workspace, current);
         dispatch(&mut app, Message::Redo);
         assert_eq!(app.workspace, backup_source);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn app_with_cita() -> (TaskflowApp, taskflow_core::CitaId) {
+        let mut app = test_app();
+        let entorno = app.workspace.create_entorno("Personal").unwrap();
+        let id = app
+            .workspace
+            .add_cita(taskflow_core::CitaDetails {
+                entorno_id: entorno,
+                proyecto_id: None,
+                title: "Standup".to_owned(),
+                date: "2026-12-28".to_owned(),
+                start_time: "09:00".to_owned(),
+                end_time: "09:30".to_owned(),
+                location: String::new(),
+                notes: String::new(),
+                color: AccentColor::Default,
+            })
+            .unwrap();
+        (app, id)
+    }
+
+    #[test]
+    fn deleting_a_cita_asks_for_confirmation_first() {
+        let (mut app, id) = app_with_cita();
+        let _ = app.update(Message::DeleteCitaDirect(id));
+        assert!(
+            app.workspace.cita(id).is_some(),
+            "a cita must stay until the delete is confirmed"
+        );
+        assert_eq!(app.confirming_delete_cita, Some(id));
+    }
+
+    #[test]
+    fn confirming_deletes_the_cita_and_cancel_keeps_it() {
+        let (mut app, id) = app_with_cita();
+        let _ = app.update(Message::DeleteCitaDirect(id));
+        let _ = app.update(Message::CancelDeleteCita);
+        assert!(app.workspace.cita(id).is_some());
+        assert_eq!(app.confirming_delete_cita, None);
+
+        let _ = app.update(Message::DeleteCitaDirect(id));
+        let _ = app.update(Message::CloseOverlays);
+        assert!(app.workspace.cita(id).is_some());
+        assert_eq!(app.confirming_delete_cita, None);
+
+        let _ = app.update(Message::OpenEditCita(id));
+        let _ = app.update(Message::DeleteCitaEditor);
+        assert!(app.workspace.cita(id).is_some());
+        assert_eq!(app.confirming_delete_cita, Some(id));
+        let _ = app.update(Message::ConfirmDeleteCita);
+        assert!(app.workspace.cita(id).is_none());
+        assert_eq!(app.confirming_delete_cita, None);
+        assert!(app.cita_editor.is_none());
+    }
+
+    #[test]
+    fn look_tick_defers_the_look_json_disk_check() {
+        let dir = std::env::temp_dir().join(format!("obriva-look-tick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("look.json");
+        std::fs::write(&path, "{}").unwrap();
+
+        let mut app = test_app();
+        app.look_path = Some(path);
+        app.look_stamp = None;
+        let _ = app.update(Message::LookTick);
+        assert!(
+            app.look_stamp.is_none(),
+            "LookTick must not stat look.json on the update thread"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opening_settings_does_not_list_backups_from_the_real_data_dir() {
+        let mut app = test_app();
+        app.backups.push(crate::settings::BackupEntry {
+            filename: "stale.json".to_owned(),
+            path: std::path::PathBuf::from("stale.json"),
+            size: 1,
+        });
+        let _ = app.update(Message::OpenSettings);
+        assert!(app.settings_open);
+        assert!(
+            app.backups.is_empty()
+                || app
+                    .backups
+                    .iter()
+                    .all(|entry| entry.filename == "stale.json"),
+            "disabled persistence must not list backups from APPDATA during update"
+        );
+        assert!(
+            app.backups
+                .iter()
+                .any(|entry| entry.filename == "stale.json"),
+            "update() should leave backup listing to a later task"
+        );
+    }
+
+    #[test]
+    fn settings_backup_io_uses_the_app_database_path() {
+        let dir = std::env::temp_dir().join(format!("obriva-app-backups-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("obriva.db");
+        let mut source = Workspace::new();
+        source.create_entorno("From temp").unwrap();
+        crate::settings::write_backup(&dir, &source, "20261228-090000").unwrap();
+
+        let mut app = test_app();
+        app.persist_enabled = true;
+        app.db_path = Some(db_path);
+        let _ = app.update(Message::OpenSettings);
+        assert!(
+            app.backups.is_empty(),
+            "OpenSettings must not list backups on the update thread"
+        );
+
+        let listed = crate::settings::list_json_backups(&dir);
+        let _ = app.update(Message::BackupsListed(listed));
+        assert_eq!(app.backups.len(), 1);
+        assert_eq!(
+            app.backups[0].filename,
+            "obriva-backup-20261228-090000.json"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

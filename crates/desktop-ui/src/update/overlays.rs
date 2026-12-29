@@ -9,7 +9,9 @@ impl TaskflowApp {
             return Task::none();
         }
 
-        if self.confirming_delete_entorno.is_some() {
+        if self.confirming_delete_cita.is_some() {
+            self.confirming_delete_cita = None;
+        } else if self.confirming_delete_entorno.is_some() {
             self.confirming_delete_entorno = None;
         } else if self.task_editor.is_some() {
             self.task_editor = None;
@@ -29,7 +31,10 @@ impl TaskflowApp {
             self.cancel_entorno_edit();
         } else if self.creating_proyecto {
             self.cancel_proyecto_create();
-        } else if self.menu.is_some() || self.entorno_menu_open || self.kanban_drag.dragged().is_some() {
+        } else if self.menu.is_some()
+            || self.entorno_menu_open
+            || self.kanban_drag.dragged().is_some()
+        {
             self.close_overlays();
         } else if self.task_filter.is_active() {
             self.task_filter.clear();
@@ -107,6 +112,7 @@ impl TaskflowApp {
         self.tarea_item_menu = None;
         self.task_editor = None;
         self.cita_editor = None;
+        self.confirming_delete_cita = None;
         self.kanban_column_menu = None;
         self.cancel_kanban_column_add();
         self.cancel_kanban_column_rename();

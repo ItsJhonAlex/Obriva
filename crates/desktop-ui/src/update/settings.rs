@@ -1,8 +1,8 @@
 use crate::app::TaskflowApp;
 use crate::message::Message;
 use crate::settings::{
-    data_dir, import_json_backup, list_json_backups, local_timestamp,
-    save_settings, settings_path, write_backup,
+    data_dir, import_json_backup, list_json_backups, local_timestamp, save_settings, settings_path,
+    write_backup,
 };
 use crate::view::settings::SettingsNotice;
 use iced::Task;
@@ -15,96 +15,141 @@ impl TaskflowApp {
                 self.settings_open = true;
                 self.settings_notice = None;
                 self.backup_restore_confirm = None;
-                self.refresh_backups();
+                self.refresh_backups()
             }
             Message::SetLanguageSetting(language) => {
                 self.settings.language = language;
-                self.persist_settings();
-                return self.reapply_look();
+                Task::batch([self.persist_settings(), self.reapply_look()])
             }
             Message::SetThemeSetting(theme) => {
                 self.settings.theme = theme;
-                self.persist_settings();
-                return self.reapply_look();
+                Task::batch([self.persist_settings(), self.reapply_look()])
             }
             Message::SetStartupView(view) => {
                 self.settings.startup_view = view;
-                self.persist_settings();
+                self.persist_settings()
             }
             Message::SetDefaultBoard(board) => {
                 self.settings.default_board = board;
-                self.persist_settings();
+                self.persist_settings()
             }
             Message::SetDefaultPriority(priority) => {
                 self.settings.default_priority = priority;
-                self.persist_settings();
+                self.persist_settings()
             }
             Message::SetAgendaShowCompletedDefault(show) => {
                 self.settings.agenda_show_completed = show;
-                self.persist_settings();
+                self.persist_settings()
             }
             Message::OpenDataFolder => {
-                let dir = data_dir(&taskflow_store::default_db_path());
-                if crate::settings::open_folder(&dir).is_err() {
+                let Some(dir) = self.settings_data_dir() else {
+                    return Task::none();
+                };
+                Task::perform(
+                    async move { crate::settings::open_folder(&dir).is_ok() },
+                    Message::DataFolderOpened,
+                )
+            }
+            Message::DataFolderOpened(ok) => {
+                if !ok {
                     self.settings_notice = Some(SettingsNotice::OpenFolderFailed);
                 }
+                Task::none()
             }
             Message::CreateJsonBackup => {
-                let dir = data_dir(&taskflow_store::default_db_path());
-                self.settings_notice = Some(
-                    match write_backup(&dir, &self.workspace, &local_timestamp()) {
-                        Ok(path) => SettingsNotice::BackupSaved(
-                            path.file_name()
-                                .map(|name| name.to_string_lossy().into_owned())
-                                .unwrap_or_default(),
-                        ),
-                        Err(_) => SettingsNotice::BackupFailed,
+                let Some(dir) = self.settings_data_dir() else {
+                    return Task::none();
+                };
+                let workspace = self.workspace.clone();
+                let timestamp = local_timestamp();
+                Task::perform(
+                    async move {
+                        write_backup(&dir, &workspace, &timestamp)
+                            .ok()
+                            .and_then(|path| {
+                                path.file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                            })
+                            .ok_or(())
                     },
-                );
-                self.refresh_backups();
+                    Message::BackupCreated,
+                )
+            }
+            Message::BackupCreated(result) => {
+                self.settings_notice = Some(match result {
+                    Ok(filename) => SettingsNotice::BackupSaved(filename),
+                    Err(()) => SettingsNotice::BackupFailed,
+                });
+                self.refresh_backups()
             }
             Message::DismissSettingsNotice => {
                 self.settings_notice = None;
+                Task::none()
             }
             Message::RefreshBackups => {
                 self.backup_restore_confirm = None;
-                self.refresh_backups();
+                self.refresh_backups()
+            }
+            Message::BackupsListed(backups) => {
+                self.backups = backups;
+                Task::none()
             }
             Message::RequestRestoreBackup(path) => {
                 self.backup_restore_confirm = Some(path);
+                Task::none()
             }
             Message::CancelRestoreBackup => {
                 self.backup_restore_confirm = None;
+                Task::none()
             }
             Message::ConfirmRestoreBackup => {
                 if let Some(path) = self.backup_restore_confirm.take() {
-                    self.restore_backup_from(&path);
+                    self.start_backup_import(path)
+                } else {
+                    Task::none()
                 }
             }
             Message::ImportPathChanged(path) => {
                 self.import_path_draft = path;
+                Task::none()
             }
             Message::ImportBackupFromPath => {
                 let raw = self.import_path_draft.trim().trim_matches('"').trim();
                 if raw.is_empty() {
                     self.settings_notice = Some(SettingsNotice::ImportPathEmpty);
+                    Task::none()
                 } else {
-                    let path = std::path::PathBuf::from(raw);
-                    if self.restore_backup_from(&path) {
-                        self.import_path_draft.clear();
-                    }
+                    self.start_backup_import(std::path::PathBuf::from(raw))
                 }
             }
-            _ => {}
+            Message::BackupImported { path, result } => self.finish_backup_import(path, result),
+            Message::SettingsSaved(ok) => {
+                if !ok {
+                    self.settings_notice = Some(SettingsNotice::SettingsSaveFailed);
+                }
+                Task::none()
+            }
+            _ => Task::none(),
         }
-        Task::none()
     }
 
-    pub(crate) fn persist_settings(&mut self) {
-        let path = settings_path(&taskflow_store::default_db_path());
-        if save_settings(&path, &self.settings).is_err() {
-            self.settings_notice = Some(SettingsNotice::SettingsSaveFailed);
+    fn settings_data_dir(&self) -> Option<std::path::PathBuf> {
+        self.db_path.as_ref().map(|path| data_dir(path))
+    }
+
+    pub(crate) fn persist_settings(&mut self) -> Task<Message> {
+        if !self.persist_enabled {
+            return Task::none();
         }
+        let Some(db_path) = self.db_path.clone() else {
+            return Task::none();
+        };
+        let path = settings_path(&db_path);
+        let settings = self.settings;
+        Task::perform(
+            async move { save_settings(&path, &settings).is_ok() },
+            Message::SettingsSaved,
+        )
     }
 
     /// Recomputes the active look from the base look plus settings overrides.
@@ -115,18 +160,40 @@ impl TaskflowApp {
 }
 
 impl TaskflowApp {
-    pub(crate) fn refresh_backups(&mut self) {
-        let dir = data_dir(&taskflow_store::default_db_path());
-        self.backups = list_json_backups(&dir);
+    pub(crate) fn refresh_backups(&mut self) -> Task<Message> {
+        let Some(dir) = self.settings_data_dir() else {
+            return Task::none();
+        };
+        Task::perform(
+            async move { list_json_backups(&dir) },
+            Message::BackupsListed,
+        )
+    }
+
+    fn start_backup_import(&mut self, path: std::path::PathBuf) -> Task<Message> {
+        let Some(dir) = self.settings_data_dir() else {
+            return Task::none();
+        };
+        let workspace = self.workspace.clone();
+        Task::perform(
+            async move {
+                let result = import_json_backup(&path, &workspace, &dir);
+                Message::BackupImported { path, result }
+            },
+            |message| message,
+        )
     }
 
     /// Validates and imports a JSON backup. Returns true on success.
     ///
     /// The previous workspace is recorded in the undo history by `update`,
     /// so an import can be reverted with Ctrl+Z.
-    pub(crate) fn restore_backup_from(&mut self, path: &std::path::Path) -> bool {
-        let dir = data_dir(&taskflow_store::default_db_path());
-        match import_json_backup(path, &self.workspace, &dir) {
+    fn finish_backup_import(
+        &mut self,
+        path: std::path::PathBuf,
+        result: Result<crate::settings::ImportedBackup, crate::settings::BackupImportError>,
+    ) -> Task<Message> {
+        match result {
             Ok(imported) => {
                 self.workspace = imported.workspace;
                 self.reconcile_after_workspace_restore();
@@ -137,13 +204,15 @@ impl TaskflowApp {
                         .unwrap_or_else(|| path.display().to_string()),
                     safety_backup: imported.safety_backup,
                 });
-                self.refresh_backups();
-                true
+                let drafted = self.import_path_draft.trim().trim_matches('"').trim();
+                if !drafted.is_empty() && std::path::Path::new(drafted) == path.as_path() {
+                    self.import_path_draft.clear();
+                }
+                self.refresh_backups()
             }
             Err(error) => {
                 self.settings_notice = Some(SettingsNotice::ImportFailed(error));
-                self.refresh_backups();
-                false
+                self.refresh_backups()
             }
         }
     }
