@@ -47,6 +47,8 @@ pub struct ProjectPanel<'a> {
     pub edit_error: Option<&'a str>,
     pub rename_input_id: &'static str,
     pub archived_expanded: bool,
+    /// Name and number of tasks of the project about to be deleted.
+    pub confirm_delete: Option<(&'a str, usize)>,
 }
 
 #[derive(Clone, Copy)]
@@ -104,6 +106,8 @@ pub struct TaskPanel<'a> {
     pub cita_start_input_id: &'static str,
     pub cita_end_input_id: &'static str,
     pub cita_location_input_id: &'static str,
+    /// The open editor has unsaved changes and something wants to close it.
+    pub confirm_discard: bool,
     pub confirm_delete_cita: Option<&'a str>,
     pub agenda: super::agenda::AgendaPanel<'a>,
     pub calendar: super::calendar::CalendarPanel<'a>,

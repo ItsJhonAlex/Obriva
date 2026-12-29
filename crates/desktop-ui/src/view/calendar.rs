@@ -434,7 +434,7 @@ fn calendar_row<'a>(item: CalendarTask<'a>, panel: CalendarPanel<'a>) -> Element
         item.project_name,
         item.project_icon,
         item.project_color,
-        Message::OpenCalendarProject(item.project_id),
+        Message::OpenCalendarProject(item.project_id, item.tarea.board()),
     )];
     // The panel title already says the date.
     meta.extend(task_meta(item.tarea, panel.today, Due::Hidden));

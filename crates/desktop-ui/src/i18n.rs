@@ -161,6 +161,44 @@ impl Strings {
         self.pick("Delete space", "Eliminar entorno")
     }
 
+    pub fn delete_proyecto(self) -> &'static str {
+        self.pick("Delete project", "Eliminar proyecto")
+    }
+
+    pub fn delete_proyecto_detail(self, name: &str, tarea_count: usize) -> String {
+        match (self.language, tarea_count) {
+            (Language::En, 0) => format!("The project {name} will be deleted."),
+            (Language::En, 1) => format!("The project {name} and its task will be deleted."),
+            (Language::En, count) => {
+                format!("The project {name} and its {count} tasks will be deleted.")
+            }
+            (Language::Es, 0) => format!("Se eliminará el proyecto {name}."),
+            (Language::Es, 1) => format!("Se eliminará el proyecto {name} y su tarea."),
+            (Language::Es, count) => {
+                format!("Se eliminará el proyecto {name} y sus {count} tareas.")
+            }
+        }
+    }
+
+    pub fn discard_changes(self) -> &'static str {
+        self.pick("Discard changes?", "¿Descartar los cambios?")
+    }
+
+    pub fn discard_changes_detail(self) -> &'static str {
+        self.pick(
+            "Your changes have not been saved.",
+            "Los cambios no se han guardado.",
+        )
+    }
+
+    pub fn discard(self) -> &'static str {
+        self.pick("Discard", "Descartar")
+    }
+
+    pub fn keep_editing(self) -> &'static str {
+        self.pick("Keep editing", "Seguir editando")
+    }
+
     pub fn delete_appointment(self) -> &'static str {
         self.pick("Delete appointment", "Eliminar cita")
     }

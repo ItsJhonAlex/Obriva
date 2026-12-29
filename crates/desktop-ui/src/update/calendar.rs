@@ -65,8 +65,8 @@ impl TaskflowApp {
             Message::ToggleCalendarTask(id) => {
                 let _ = self.workspace.toggle_tarea_completion_on(id, &self.today);
             }
-            Message::OpenCalendarProject(project) => {
-                return self.open_calendar_project(project);
+            Message::OpenCalendarProject(project, board) => {
+                return self.open_calendar_project(project, board);
             }
             _ => {}
         }
@@ -140,7 +140,7 @@ impl TaskflowApp {
         self.calendar.clear_quick_add_draft();
     }
 
-    fn open_calendar_project(&mut self, project: ProyectoId) -> Task<Message> {
+    fn open_calendar_project(&mut self, project: ProyectoId, board: TaskBoard) -> Task<Message> {
         let Some(entorno) = self
             .workspace
             .proyecto(project)
@@ -148,6 +148,7 @@ impl TaskflowApp {
         else {
             return Task::none();
         };
+        let _ = self.workspace.set_proyecto_board(project, board);
         self.calendar.close();
         self.agenda.close();
         self.selected_entorno = Some(entorno);

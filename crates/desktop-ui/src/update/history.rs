@@ -150,6 +150,12 @@ impl TaskflowApp {
             self.proyecto_item_menu = None;
         }
         if self
+            .confirming_delete_proyecto
+            .is_some_and(|id| self.workspace.proyecto(id).is_none())
+        {
+            self.confirming_delete_proyecto = None;
+        }
+        if self
             .editing_proyecto
             .is_some_and(|id| self.workspace.proyecto(id).is_none())
         {
@@ -217,6 +223,9 @@ impl TaskflowApp {
             {
                 editor.proyecto_id = None;
             }
+        }
+        if self.task_editor.is_none() && self.cita_editor.is_none() {
+            self.confirming_discard = None;
         }
         if self
             .kanban_drag

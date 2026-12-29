@@ -5,8 +5,8 @@ use iced::widget::text_editor;
 use iced::window;
 use iced::{Element, Point, Subscription, Task};
 use taskflow_core::{
-    AccentColor, CitaId, EntornoId, KanbanColumnId, Priority, ProyectoId, Recurrence, TareaId,
-    TaskFilter, Workspace, today_iso,
+    AccentColor, CitaDetails, CitaId, EntornoId, KanbanColumnId, Priority, ProyectoId, Recurrence,
+    TareaDetails, TareaId, TaskFilter, Workspace, today_iso,
 };
 use taskflow_store::{UiPrefs, default_db_path, load, save};
 use taskflow_ui::agenda::AgendaState;
@@ -61,6 +61,54 @@ pub struct TaskEditor {
     pub tag_input: String,
     pub subtask_input: String,
     pub error: Option<String>,
+    /// `details()` when the editor opened.
+    initial: TareaDetails,
+}
+
+impl TaskEditor {
+    pub fn new(id: TareaId, details: TareaDetails) -> Self {
+        let mut editor = Self {
+            id,
+            title: details.title.clone(),
+            priority: details.priority,
+            due_date: details.due_date.clone().unwrap_or_default(),
+            recurrence: details.recurrence,
+            notes: text_editor::Content::with_text(&details.notes),
+            tags: details.tags.clone(),
+            tag_input: String::new(),
+            subtask_input: String::new(),
+            error: None,
+            initial: details,
+        };
+        // The text widget may normalize line endings.
+        editor.initial = editor.details();
+        editor
+    }
+
+    /// What Save writes, including a tag that was typed but not added.
+    pub fn details(&self) -> TareaDetails {
+        let mut tags = self.tags.clone();
+        tags.extend(
+            self.tag_input
+                .split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .map(str::to_owned),
+        );
+        TareaDetails {
+            title: self.title.clone(),
+            priority: self.priority,
+            due_date: (!self.due_date.trim().is_empty()).then(|| self.due_date.clone()),
+            notes: self.notes.text(),
+            tags,
+            recurrence: self.recurrence,
+        }
+    }
+
+    /// Subtasks are saved as they change, except for the one being typed.
+    pub fn has_changes(&self) -> bool {
+        !self.subtask_input.trim().is_empty() || self.details() != self.initial
+    }
 }
 
 pub struct CitaEditor {
@@ -75,6 +123,49 @@ pub struct CitaEditor {
     pub notes: text_editor::Content,
     pub color: AccentColor,
     pub error: Option<String>,
+    /// `details()` when the editor opened.
+    initial: CitaDetails,
+}
+
+impl CitaEditor {
+    pub fn new(editing_id: Option<CitaId>, details: CitaDetails) -> Self {
+        let mut editor = Self {
+            editing_id,
+            entorno_id: details.entorno_id,
+            proyecto_id: details.proyecto_id,
+            title: details.title.clone(),
+            date: details.date.clone(),
+            start_time: details.start_time.clone(),
+            end_time: details.end_time.clone(),
+            location: details.location.clone(),
+            notes: text_editor::Content::with_text(&details.notes),
+            color: details.color,
+            error: None,
+            initial: details,
+        };
+        // The text widget may normalize line endings.
+        editor.initial = editor.details();
+        editor
+    }
+
+    /// What Save writes.
+    pub fn details(&self) -> CitaDetails {
+        CitaDetails {
+            entorno_id: self.entorno_id,
+            proyecto_id: self.proyecto_id,
+            title: self.title.clone(),
+            date: self.date.clone(),
+            start_time: self.start_time.clone(),
+            end_time: self.end_time.clone(),
+            location: self.location.clone(),
+            notes: self.notes.text().trim_end().to_owned(),
+            color: self.color,
+        }
+    }
+
+    pub fn has_changes(&self) -> bool {
+        self.details() != self.initial
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -106,8 +197,10 @@ pub struct KanbanColumnMenu {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Dialog {
+pub(crate) enum Dialog {
+    DiscardChanges,
     DeleteEntorno,
+    DeleteProyecto,
     DeleteCita,
     EditEntorno,
     EditProyecto,
@@ -180,7 +273,11 @@ pub struct TaskflowApp {
     pub(crate) persist_error: Option<String>,
     pub(crate) daily_backup_error: Option<String>,
     pub(crate) unreadable_citas: usize,
+    /// What was asked for while an editor had unsaved changes. It runs once
+    /// the user agrees to discard them.
+    pub(crate) confirming_discard: Option<Message>,
     pub(crate) confirming_delete_entorno: Option<EntornoId>,
+    pub(crate) confirming_delete_proyecto: Option<ProyectoId>,
     pub(crate) confirming_delete_cita: Option<CitaId>,
     pub(crate) kanban_drag: KanbanDrag,
     pub(crate) motion: Motion,
@@ -332,7 +429,9 @@ impl TaskflowApp {
             persist_error: persist_error.map(str::to_owned),
             daily_backup_error: None,
             unreadable_citas: 0,
+            confirming_discard: None,
             confirming_delete_entorno: None,
+            confirming_delete_proyecto: None,
             confirming_delete_cita: None,
             kanban_drag: KanbanDrag::default(),
             motion: Motion::default(),
@@ -464,9 +563,13 @@ impl TaskflowApp {
     }
 
     /// Which dialog is open, so `update` can tell when a new one appears.
-    fn open_dialog(&self) -> Option<Dialog> {
-        if self.confirming_delete_entorno.is_some() {
+    pub(crate) fn open_dialog(&self) -> Option<Dialog> {
+        if self.confirming_discard.is_some() {
+            Some(Dialog::DiscardChanges)
+        } else if self.confirming_delete_entorno.is_some() {
             Some(Dialog::DeleteEntorno)
+        } else if self.confirming_delete_proyecto.is_some() {
+            Some(Dialog::DeleteProyecto)
         } else if self.confirming_delete_cita.is_some() {
             Some(Dialog::DeleteCita)
         } else if self.editing_entorno.is_some() {
@@ -619,6 +722,11 @@ impl TaskflowApp {
                 edit_error: self.proyecto_rename_error.as_deref(),
                 rename_input_id: PROYECTO_RENAME_ID,
                 archived_expanded: self.archived_projects_expanded,
+                confirm_delete: self.confirming_delete_proyecto.and_then(|id| {
+                    self.workspace
+                        .proyecto(id)
+                        .map(|proyecto| (proyecto.name(), self.workspace.tareas_of(id).len()))
+                }),
             },
             view::layout::TaskPanel {
                 tareas: self.workspace.tareas(),
@@ -661,6 +769,7 @@ impl TaskflowApp {
                 cita_start_input_id: CITA_EDITOR_START_ID,
                 cita_end_input_id: CITA_EDITOR_END_ID,
                 cita_location_input_id: CITA_EDITOR_LOCATION_ID,
+                confirm_discard: self.confirming_discard.is_some(),
                 confirm_delete_cita: self
                     .confirming_delete_cita
                     .and_then(|id| self.workspace.cita(id).map(taskflow_core::Cita::title)),
@@ -1327,8 +1436,168 @@ mod tests {
 
         let _ = app.update(Message::TaskEditorTitleChanged("Renamed".to_owned()));
         assert!(!app.motion.is_active(), "typing must not replay it");
-        let _ = app.update(Message::CloseTaskEditor);
+        let _ = app.update(Message::SaveTaskEditor);
+        assert!(app.task_editor.is_none());
         assert!(!app.motion.is_active());
+    }
+
+    #[test]
+    fn calendar_edits_and_searches_tasks_of_any_project() {
+        let (mut app, id) = app_with_kanban_task();
+        let proyecto = app.selected_proyecto.take().unwrap();
+        let _ = app.update(Message::OpenCalendar);
+
+        assert_eq!(app.update(Message::FocusSearch).units(), 1);
+
+        let _ = app.update(Message::OpenTaskEditor(id));
+        assert_eq!(app.task_editor.as_ref().map(|editor| editor.id), Some(id));
+        assert_eq!(
+            app.update(Message::FocusSearch).units(),
+            0,
+            "the search bar is behind the dialog"
+        );
+        let _ = app.update(Message::CloseTaskEditor);
+
+        // The project link lands on the board that holds the task.
+        app.workspace
+            .set_proyecto_board(proyecto, taskflow_core::TaskBoard::Checklist)
+            .unwrap();
+        let _ = app.update(Message::OpenCalendarProject(
+            proyecto,
+            taskflow_core::TaskBoard::Kanban,
+        ));
+        assert_eq!(app.selected_proyecto, Some(proyecto));
+        assert_eq!(app.selected_board(), taskflow_core::TaskBoard::Kanban);
+    }
+
+    #[test]
+    fn closing_a_changed_task_editor_asks_first() {
+        let (mut app, id) = app_with_kanban_task();
+
+        let _ = app.update(Message::OpenTaskEditor(id));
+        let _ = app.update(Message::CloseOverlays);
+        assert!(app.task_editor.is_none(), "nothing to lose, nothing to ask");
+
+        let _ = app.update(Message::OpenTaskEditor(id));
+        let _ = app.update(Message::TaskEditorTitleChanged("Renamed".to_owned()));
+        for close in [Message::CloseOverlays, Message::CloseTaskEditor] {
+            let _ = app.update(close);
+            assert_eq!(app.open_dialog(), Some(Dialog::DiscardChanges));
+            let _ = app.update(Message::CloseOverlays);
+            assert_eq!(app.open_dialog(), Some(Dialog::Tarea));
+            assert_eq!(app.task_editor.as_ref().unwrap().title, "Renamed");
+        }
+
+        let _ = app.update(Message::CloseOverlays);
+        let _ = app.update(Message::ConfirmDiscardChanges);
+        assert_eq!(app.open_dialog(), None);
+        assert_eq!(app.workspace.tarea(id).unwrap().title(), "Card");
+        assert!(!app.history.can_undo());
+    }
+
+    #[test]
+    fn every_unsaved_field_of_the_task_editor_counts() {
+        let (mut app, id) = app_with_kanban_task();
+        app.workspace
+            .update_tarea(
+                id,
+                TareaDetails {
+                    title: "Card".to_owned(),
+                    priority: Priority::High,
+                    due_date: Some("2026-12-31".to_owned()),
+                    notes: "One\nTwo\n".to_owned(),
+                    tags: vec!["work".to_owned()],
+                    recurrence: Recurrence::Weekly,
+                },
+            )
+            .unwrap();
+        let _ = app.update(Message::OpenTaskEditor(id));
+        assert!(!app.task_editor.as_ref().unwrap().has_changes());
+
+        let typed = text_editor::Action::Edit(text_editor::Edit::Insert('x'));
+        for change in [
+            Message::TaskEditorPriorityChanged(Priority::Low),
+            Message::TaskEditorClearDue,
+            Message::TaskEditorRecurrenceChanged(Recurrence::None),
+            Message::TaskEditorNotesAction(typed),
+            Message::TaskEditorRemoveTag("work".to_owned()),
+            Message::TaskEditorTagInputChanged("new".to_owned()),
+            Message::TaskEditorSubtaskInputChanged("step".to_owned()),
+        ] {
+            let _ = app.update(Message::OpenTaskEditor(id));
+            let _ = app.update(change.clone());
+            assert!(
+                app.task_editor.as_ref().unwrap().has_changes(),
+                "{change:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_shortcut_waits_until_the_changes_are_discarded() {
+        let (mut app, id) = app_with_kanban_task();
+        let _ = app.update(Message::OpenTaskEditor(id));
+        let _ = app.update(Message::TaskEditorTitleChanged("Renamed".to_owned()));
+
+        let _ = app.update(Message::OpenAgenda);
+        assert!(!app.agenda.is_open());
+        assert!(app.task_editor.is_some());
+
+        let _ = app.update(Message::ConfirmDiscardChanges);
+        assert!(app.agenda.is_open());
+        assert!(app.task_editor.is_none());
+    }
+
+    #[test]
+    fn esc_closes_the_cita_editor_before_clearing_the_filter() {
+        let (mut app, id) = app_with_cita();
+        app.task_filter.query = "stand".to_owned();
+
+        let _ = app.update(Message::OpenEditCita(id));
+        let _ = app.update(Message::CloseOverlays);
+        assert!(app.cita_editor.is_none());
+        assert_eq!(app.task_filter.query, "stand");
+
+        let _ = app.update(Message::OpenEditCita(id));
+        let _ = app.update(Message::CitaEditorTitleChanged("Retro".to_owned()));
+        let _ = app.update(Message::CloseOverlays);
+        assert_eq!(app.open_dialog(), Some(Dialog::DiscardChanges));
+        let _ = app.update(Message::ConfirmDiscardChanges);
+        assert!(app.cita_editor.is_none());
+        assert_eq!(app.task_filter.query, "stand");
+        assert_eq!(app.workspace.cita(id).unwrap().title(), "Standup");
+
+        let _ = app.update(Message::CloseOverlays);
+        assert!(app.task_filter.query.is_empty());
+    }
+
+    #[test]
+    fn deleting_a_project_asks_for_confirmation_first() {
+        let (mut app, task) = app_with_kanban_task();
+        let proyecto = app.selected_proyecto.unwrap();
+        let ask = |app: &mut TaskflowApp| {
+            let _ = app.update(Message::OpenProyectoItemMenu(proyecto));
+            let _ = app.update(Message::DeleteProyecto);
+            assert_eq!(app.open_dialog(), Some(Dialog::DeleteProyecto));
+            assert!(app.workspace.tarea(task).is_some());
+        };
+
+        for cancel in [Message::CancelDeleteProyecto, Message::CloseOverlays] {
+            ask(&mut app);
+            let _ = app.update(cancel);
+            assert_eq!(app.open_dialog(), None);
+            assert!(app.workspace.proyecto(proyecto).is_some());
+        }
+
+        ask(&mut app);
+        let _ = app.update(Message::ConfirmDeleteProyecto);
+        assert!(app.workspace.proyecto(proyecto).is_none());
+        assert!(app.workspace.tarea(task).is_none());
+        assert_eq!(app.selected_proyecto, None);
+        assert_eq!(app.open_dialog(), None);
+
+        let _ = app.update(Message::Undo);
+        assert!(app.workspace.tarea(task).is_some());
     }
 
     #[test]

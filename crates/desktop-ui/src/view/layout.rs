@@ -8,7 +8,7 @@ use super::checklist;
 use super::components::{empty_state, error_text, hairline, page_title};
 use super::dialogs::{
     AppearanceEditor, DialogFrame, appearance_editor_dialog, cita_editor_dialog, confirm_dialog,
-    task_editor_dialog,
+    discard_dialog, task_editor_dialog,
 };
 use super::kanban::kanban_drag_ghost;
 use super::menus::{
@@ -65,6 +65,18 @@ fn overlay<'a>(
         window_height: sidebar.window_height,
     };
 
+    if tareas.confirm_discard {
+        return Some(discard_dialog(frame));
+    }
+    if let Some((name, tarea_count)) = proyectos.confirm_delete {
+        return Some(confirm_dialog(
+            frame,
+            s.delete_proyecto(),
+            s.delete_proyecto_detail(name, tarea_count),
+            Message::ConfirmDeleteProyecto,
+            Message::CancelDeleteProyecto,
+        ));
+    }
     if let Some((name, proyecto_count)) = entornos.confirm_delete {
         return Some(confirm_dialog(
             frame,

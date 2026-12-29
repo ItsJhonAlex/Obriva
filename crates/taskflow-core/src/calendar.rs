@@ -173,12 +173,12 @@ fn compare_tasks(a: &CalendarTask<'_>, b: &CalendarTask<'_>) -> std::cmp::Orderi
 }
 
 impl Workspace {
-    /// Every task visible in its project that has a valid due date, with its
-    /// project context.
+    /// Every task of the active projects that has a valid due date, on either
+    /// board, with its project context.
     pub fn calendar_tasks(&self) -> Vec<CalendarTask<'_>> {
         let mut items = Vec::new();
         for proyecto in self.proyectos().iter().filter(|proyecto| !proyecto.is_archived()) {
-            for tarea in self.tareas_of_board(proyecto.id(), proyecto.board()) {
+            for tarea in self.tareas_of(proyecto.id()) {
                 if tarea.due_date().is_some_and(|due| parse_iso_date(due).is_some()) {
                     items.push(CalendarTask {
                         tarea,
@@ -486,6 +486,47 @@ mod tests {
         let day = ws.calendar_tasks_for_date("2026-12-10", false, |_| true);
         assert_eq!(titles(&day), vec!["alpha", "beta"]);
         assert!(ws.calendar_tasks_for_date("2026-12-12", false, |_| true).is_empty());
+    }
+
+    #[test]
+    fn switching_boards_keeps_tasks_in_calendar_and_agenda() {
+        use crate::TaskBoard;
+
+        let Fixture { mut ws, a, .. } = fixture();
+        let day = "2026-12-10";
+        add(&mut ws, a, "rent", Priority::None, Some(day));
+        let card = ws
+            .create_kanban_tarea(a, "card", crate::KanbanColumn::Todo)
+            .unwrap();
+        ws.update_tarea(
+            card,
+            TareaDetails {
+                title: "card".into(),
+                priority: Priority::None,
+                due_date: Some(day.into()),
+                notes: String::new(),
+                tags: Vec::new(),
+                recurrence: Recurrence::None,
+            },
+        )
+        .unwrap();
+
+        for board in [TaskBoard::Kanban, TaskBoard::Checklist] {
+            ws.set_proyecto_board(a, board).unwrap();
+            assert_eq!(
+                titles(&ws.calendar_tasks_for_date(day, false, |_| true)),
+                vec!["rent", "card"]
+            );
+            assert_eq!(ws.agenda_counts(day).today, 2);
+        }
+
+        // Completing works on the board of each task, not on the visible one.
+        ws.toggle_tarea_completion_on(card, day).unwrap();
+        assert_eq!(ws.agenda_counts(day).today, 1);
+
+        ws.set_proyecto_archived(a, true).unwrap();
+        assert!(ws.calendar_tasks().is_empty());
+        assert_eq!(ws.agenda_counts(day).today, 0);
     }
 
     #[test]

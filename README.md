@@ -31,7 +31,7 @@ The desktop binary is `obriva` (`obriva.exe` on Windows), and the add-on id is `
 ## Highlights
 
 - 🗂️ **Spaces and projects.** Group projects into spaces, and keep each project's tasks separate. Projects can be archived and restored.
-- ✅ **Checklists and Kanban.** Every project can be viewed as a checklist or as a Kanban board with drag-and-drop cards. Columns are configurable, including which one marks a task as done.
+- ✅ **Checklists and Kanban.** Every project has a checklist and a Kanban board with drag-and-drop cards. Each keeps its own tasks, and Agenda and Calendar show both. Columns are configurable, including which one marks a task as done.
 - 📅 **Agenda and Calendar.** `Ctrl+Shift+T` opens Today / Agenda. `Ctrl+Shift+C` opens the monthly Calendar. Tasks can have due dates, priorities, tags, notes, subtasks, and daily, weekday, weekly, or monthly recurrence.
 - 🕒 **Appointments.** Timed appointments (`citas`) live on Agenda and Calendar. Deleting one asks for confirmation first.
 - ↩️ **Undo, backups, and settings.** `Ctrl+Z` / `Ctrl+Y` undo workspace edits. Settings (`Ctrl+,`) cover language, theme, startup view, defaults, JSON backups, and import.

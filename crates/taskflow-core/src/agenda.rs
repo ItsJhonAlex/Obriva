@@ -191,12 +191,12 @@ impl Workspace {
         }
     }
 
-    /// Every task that is visible in its project (tasks of the project's
-    /// current board), with its agenda bucket.
+    /// Every task of the active projects with its agenda bucket. Both boards
+    /// count: the one a project shows now must not hide work that is due.
     pub fn agenda_items(&self, today: &str) -> Vec<AgendaItem<'_>> {
         let mut items = Vec::new();
         for proyecto in self.proyectos().iter().filter(|proyecto| !proyecto.is_archived()) {
-            for tarea in self.tareas_of_board(proyecto.id(), proyecto.board()) {
+            for tarea in self.tareas_of(proyecto.id()) {
                 items.push(AgendaItem {
                     tarea,
                     project_id: proyecto.id(),
@@ -585,11 +585,11 @@ mod tests {
         let done = ws
             .create_kanban_tarea(p, "finished", KanbanColumn::Done)
             .unwrap();
-        // A checklist task left over from before switching boards is not visible.
-        ws.create_tarea(p, "hidden checklist").unwrap();
+        // A checklist task from before switching boards is still listed.
+        ws.create_tarea(p, "checklist").unwrap();
 
         let items = ws.agenda_items("2026-12-27");
-        assert_eq!(items.len(), 2);
+        assert_eq!(items.len(), 3);
         assert!(
             !items
                 .iter()
@@ -606,7 +606,7 @@ mod tests {
         );
 
         let counts = ws.agenda_counts("2026-12-27");
-        assert_eq!(counts.unscheduled, 1);
+        assert_eq!(counts.unscheduled, 2);
     }
 
     #[test]

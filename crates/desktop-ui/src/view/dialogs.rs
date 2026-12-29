@@ -106,6 +106,33 @@ pub(super) fn confirm_dialog<'a>(
     )
 }
 
+/// Shown instead of an editor that is about to lose what was typed in it.
+pub(super) fn discard_dialog<'a>(frame: DialogFrame<'a>) -> Element<'a, Message> {
+    let s = strings();
+    let actions = row![
+        space().width(Fill),
+        quiet(
+            s.keep_editing(),
+            text_color(),
+            Message::CancelDiscardChanges
+        ),
+        destructive(s.discard(), Message::ConfirmDiscardChanges),
+    ]
+    .spacing(8)
+    .align_y(iced::Center)
+    .width(Fill);
+    frame.present(
+        400.0,
+        Message::CancelDiscardChanges,
+        column![
+            section_title(s.discard_changes()),
+            label(s.discard_changes_detail(), BODY, muted()),
+            actions,
+        ]
+        .spacing(16),
+    )
+}
+
 /// Dots inside rings: the selected colour closes its ring.
 fn color_swatch_picker<'a>(
     selected: AccentColor,

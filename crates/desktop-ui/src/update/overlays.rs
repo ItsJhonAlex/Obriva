@@ -1,20 +1,78 @@
 use iced::Task;
 
-use crate::app::TaskflowApp;
+use crate::app::{CITA_EDITOR_TITLE_ID, CitaEditor, TASK_EDITOR_TITLE_ID, TaskEditor, TaskflowApp};
 use crate::message::Message;
 
 impl TaskflowApp {
     pub(crate) fn handle_overlay_message(&mut self, message: Message) -> Task<Message> {
-        if !matches!(message, Message::CloseOverlays) {
-            return Task::none();
+        match message {
+            Message::CloseOverlays => self.close_top_overlay(),
+            Message::ConfirmDiscardChanges => {
+                let Some(next) = self.confirming_discard.take() else {
+                    return Task::none();
+                };
+                self.task_editor = None;
+                self.cita_editor = None;
+                self.handle_message(next)
+            }
+            Message::CancelDiscardChanges => self.keep_editing(),
+            _ => Task::none(),
         }
+    }
 
-        if self.confirming_delete_cita.is_some() {
+    /// Whether `message` would close an editor that has unsaved changes.
+    pub(crate) fn would_discard_changes(&self, message: &Message) -> bool {
+        matches!(
+            message,
+            Message::CloseTaskEditor
+                | Message::CloseCitaEditor
+                | Message::OpenAgenda
+                | Message::OpenCalendar
+                | Message::OpenSettings
+                | Message::ToggleSidebar
+                | Message::SetSidebarPosition(_)
+        ) && (self
+            .task_editor
+            .as_ref()
+            .is_some_and(TaskEditor::has_changes)
+            || self
+                .cita_editor
+                .as_ref()
+                .is_some_and(CitaEditor::has_changes))
+    }
+
+    /// Back to the editor, which was hidden behind the question.
+    fn keep_editing(&mut self) -> Task<Message> {
+        self.confirming_discard = None;
+        if self.task_editor.is_some() {
+            iced::widget::operation::focus(TASK_EDITOR_TITLE_ID)
+        } else if self.cita_editor.is_some() {
+            iced::widget::operation::focus(CITA_EDITOR_TITLE_ID)
+        } else {
+            Task::none()
+        }
+    }
+
+    /// Esc: closes one thing at a time, whatever is on top first.
+    fn close_top_overlay(&mut self) -> Task<Message> {
+        if self.confirming_discard.is_some() {
+            return self.keep_editing();
+        } else if self.confirming_delete_cita.is_some() {
             self.confirming_delete_cita = None;
         } else if self.confirming_delete_entorno.is_some() {
             self.confirming_delete_entorno = None;
+        } else if self.confirming_delete_proyecto.is_some() {
+            self.confirming_delete_proyecto = None;
         } else if self.task_editor.is_some() {
-            self.task_editor = None;
+            return self.handle_message(Message::CloseTaskEditor);
+        } else if self.cita_editor.is_some() {
+            return self.handle_message(Message::CloseCitaEditor);
+        } else if self.kanban_column_menu.is_some() {
+            self.kanban_column_menu = None;
+        } else if self.editing_kanban_column.is_some() {
+            self.cancel_kanban_column_rename();
+        } else if self.adding_kanban_column {
+            self.cancel_kanban_column_add();
         } else if self.tarea_item_menu.is_some() {
             self.tarea_item_menu = None;
         } else if self.editing_tarea.is_some() {
@@ -96,6 +154,7 @@ impl TaskflowApp {
 
     pub(crate) fn close_proyecto_overlays(&mut self) {
         self.proyecto_item_menu = None;
+        self.confirming_delete_proyecto = None;
         self.cancel_proyecto_create();
         self.cancel_proyecto_edit();
     }
@@ -112,6 +171,7 @@ impl TaskflowApp {
         self.tarea_item_menu = None;
         self.task_editor = None;
         self.cita_editor = None;
+        self.confirming_discard = None;
         self.confirming_delete_cita = None;
         self.kanban_column_menu = None;
         self.cancel_kanban_column_add();

@@ -16,6 +16,10 @@ use crate::message::Message;
 
 impl TaskflowApp {
     pub(crate) fn handle_message(&mut self, message: Message) -> Task<Message> {
+        if self.would_discard_changes(&message) {
+            self.confirming_discard = Some(message);
+            return Task::none();
+        }
         match message {
             Message::ToggleSidebar
             | Message::SetSidebarPosition(_)
@@ -60,6 +64,8 @@ impl TaskflowApp {
             | Message::SaveProyectoRename
             | Message::CancelEditProyecto
             | Message::DeleteProyecto
+            | Message::ConfirmDeleteProyecto
+            | Message::CancelDeleteProyecto
             | Message::SetProyectoArchived(_, _)
             | Message::SetActiveProyectoArchived(_)
             | Message::ToggleArchivedProjects => self.handle_proyecto_message(message),
@@ -122,7 +128,9 @@ impl TaskflowApp {
             | Message::TaskEditorMoveSubtask(_, _)
             | Message::TaskEditorDeleteSubtask(_)
             | Message::SaveTaskEditor => self.handle_tarea_message(message),
-            Message::CloseOverlays => self.handle_overlay_message(message),
+            Message::CloseOverlays
+            | Message::ConfirmDiscardChanges
+            | Message::CancelDiscardChanges => self.handle_overlay_message(message),
             Message::OpenAgenda
             | Message::SetAgendaScope(_)
             | Message::ToggleAgendaCompleted
@@ -132,7 +140,7 @@ impl TaskflowApp {
             | Message::AgendaQuickAdd
             | Message::ToggleAgendaTask(_)
             | Message::RescheduleAgendaTask(_, _)
-            | Message::OpenAgendaProject(_) => self.handle_agenda_message(message),
+            | Message::OpenAgendaProject(_, _) => self.handle_agenda_message(message),
             Message::OpenCalendar
             | Message::CalendarPrevMonth
             | Message::CalendarNextMonth
@@ -143,7 +151,7 @@ impl TaskflowApp {
             | Message::SetCalendarQuickProject(_)
             | Message::CalendarQuickAdd
             | Message::ToggleCalendarTask(_)
-            | Message::OpenCalendarProject(_) => self.handle_calendar_message(message),
+            | Message::OpenCalendarProject(_, _) => self.handle_calendar_message(message),
             Message::OpenNewCita(_)
             | Message::OpenEditCita(_)
             | Message::CloseCitaEditor

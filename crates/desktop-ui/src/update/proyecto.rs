@@ -183,18 +183,27 @@ impl TaskflowApp {
                 }
             }
             Message::DeleteProyecto => {
-                if let Some(menu) = self.proyecto_item_menu {
-                    if self.workspace.delete_proyecto(menu.id).is_ok()
-                        && self.selected_proyecto == Some(menu.id)
+                if let Some(menu) = self.proyecto_item_menu.take()
+                    && self.workspace.proyecto(menu.id).is_some()
+                {
+                    self.confirming_delete_proyecto = Some(menu.id);
+                }
+            }
+            Message::CancelDeleteProyecto => {
+                self.confirming_delete_proyecto = None;
+            }
+            Message::ConfirmDeleteProyecto => {
+                if let Some(id) = self.confirming_delete_proyecto.take() {
+                    if self.workspace.delete_proyecto(id).is_ok()
+                        && self.selected_proyecto == Some(id)
                     {
                         self.selected_proyecto = None;
                         self.close_tarea_overlays();
                     }
-                    if self.editing_proyecto == Some(menu.id) {
+                    if self.editing_proyecto == Some(id) {
                         self.cancel_proyecto_edit();
                     }
                 }
-                self.proyecto_item_menu = None;
             }
             _ => {}
         }

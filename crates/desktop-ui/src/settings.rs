@@ -256,7 +256,7 @@ pub struct WorkspaceStats {
     pub citas: usize,
 }
 
-/// Counts spaces, projects, appointments and tasks on each project's current board.
+/// Counts spaces, projects, appointments and the tasks of both boards.
 pub fn workspace_stats(workspace: &Workspace) -> WorkspaceStats {
     let mut stats = WorkspaceStats {
         espacios: workspace.entornos().len(),
@@ -265,7 +265,7 @@ pub fn workspace_stats(workspace: &Workspace) -> WorkspaceStats {
         ..WorkspaceStats::default()
     };
     for proyecto in workspace.proyectos() {
-        for tarea in workspace.tareas_of_board(proyecto.id(), proyecto.board()) {
+        for tarea in workspace.tareas_of(proyecto.id()) {
             if workspace.is_tarea_completed(tarea) {
                 stats.completed_tasks += 1;
             } else {

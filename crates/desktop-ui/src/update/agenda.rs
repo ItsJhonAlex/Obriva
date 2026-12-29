@@ -48,8 +48,8 @@ impl TaskflowApp {
             Message::RescheduleAgendaTask(id, target) => {
                 self.reschedule_agenda_task(id, target);
             }
-            Message::OpenAgendaProject(project) => {
-                return self.open_agenda_project(project);
+            Message::OpenAgendaProject(project, board) => {
+                return self.open_agenda_project(project, board);
             }
             _ => {}
         }
@@ -148,7 +148,7 @@ impl TaskflowApp {
         let _ = self.workspace.update_tarea(id, details);
     }
 
-    fn open_agenda_project(&mut self, project: ProyectoId) -> Task<Message> {
+    fn open_agenda_project(&mut self, project: ProyectoId, board: TaskBoard) -> Task<Message> {
         let Some(entorno) = self
             .workspace
             .proyecto(project)
@@ -156,6 +156,7 @@ impl TaskflowApp {
         else {
             return Task::none();
         };
+        let _ = self.workspace.set_proyecto_board(project, board);
         self.agenda.close();
         self.calendar.close();
         self.selected_entorno = Some(entorno);

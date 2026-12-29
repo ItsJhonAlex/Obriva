@@ -364,7 +364,7 @@ fn agenda_row<'a>(item: AgendaItem<'a>, panel: AgendaPanel<'a>) -> Element<'a, M
         item.project_name,
         item.project_icon,
         item.project_color,
-        Message::OpenAgendaProject(item.project_id),
+        Message::OpenAgendaProject(item.project_id, item.tarea.board()),
     )];
     let due = match item.bucket {
         // The header of these groups already says the date.

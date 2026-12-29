@@ -1,5 +1,4 @@
 use iced::Task;
-use iced::widget::text_editor;
 use taskflow_core::{AccentColor, CitaDetails, CitaId, add_days};
 
 use crate::app::{CITA_EDITOR_TITLE_ID, CitaEditor, TaskflowApp};
@@ -22,19 +21,20 @@ impl TaskflowApp {
                         .is_some_and(|p| p.entorno_id() == entorno_id && !p.is_archived())
                 });
                 self.close_overlays();
-                self.cita_editor = Some(CitaEditor {
-                    editing_id: None,
-                    entorno_id,
-                    proyecto_id,
-                    title: String::new(),
-                    date,
-                    start_time: "09:00".to_owned(),
-                    end_time: "10:00".to_owned(),
-                    location: String::new(),
-                    notes: text_editor::Content::new(),
-                    color: AccentColor::Default,
-                    error: None,
-                });
+                self.cita_editor = Some(CitaEditor::new(
+                    None,
+                    CitaDetails {
+                        entorno_id,
+                        proyecto_id,
+                        title: String::new(),
+                        date,
+                        start_time: "09:00".to_owned(),
+                        end_time: "10:00".to_owned(),
+                        location: String::new(),
+                        notes: String::new(),
+                        color: AccentColor::Default,
+                    },
+                ));
                 return iced::widget::operation::focus(CITA_EDITOR_TITLE_ID);
             }
             Message::OpenEditCita(id) => {
@@ -42,19 +42,20 @@ impl TaskflowApp {
                     return Task::none();
                 };
                 self.close_overlays();
-                self.cita_editor = Some(CitaEditor {
-                    editing_id: Some(cita.id()),
-                    entorno_id: cita.entorno_id(),
-                    proyecto_id: cita.proyecto_id(),
-                    title: cita.title().to_owned(),
-                    date: cita.date().to_owned(),
-                    start_time: cita.start_time().format(),
-                    end_time: cita.end_time().format(),
-                    location: cita.location().to_owned(),
-                    notes: text_editor::Content::with_text(cita.notes()),
-                    color: cita.color(),
-                    error: None,
-                });
+                self.cita_editor = Some(CitaEditor::new(
+                    Some(cita.id()),
+                    CitaDetails {
+                        entorno_id: cita.entorno_id(),
+                        proyecto_id: cita.proyecto_id(),
+                        title: cita.title().to_owned(),
+                        date: cita.date().to_owned(),
+                        start_time: cita.start_time().format(),
+                        end_time: cita.end_time().format(),
+                        location: cita.location().to_owned(),
+                        notes: cita.notes().to_owned(),
+                        color: cita.color(),
+                    },
+                ));
                 return iced::widget::operation::focus(CITA_EDITOR_TITLE_ID);
             }
             Message::CloseCitaEditor => {
@@ -168,17 +169,7 @@ impl TaskflowApp {
         let Some(editor) = self.cita_editor.as_ref() else {
             return;
         };
-        let details = CitaDetails {
-            entorno_id: editor.entorno_id,
-            proyecto_id: editor.proyecto_id,
-            title: editor.title.clone(),
-            date: editor.date.clone(),
-            start_time: editor.start_time.clone(),
-            end_time: editor.end_time.clone(),
-            location: editor.location.clone(),
-            notes: editor.notes.text().trim_end().to_owned(),
-            color: editor.color,
-        };
+        let details = editor.details();
         let editing_id = editor.editing_id;
 
         let result = match editing_id {

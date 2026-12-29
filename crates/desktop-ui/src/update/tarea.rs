@@ -1,5 +1,4 @@
 use iced::Task;
-use iced::widget::text_editor;
 use taskflow_core::{TareaDetails, TareaId, TaskBoard, add_days, normalize_tags, today_iso};
 
 use crate::app::{
@@ -30,26 +29,26 @@ impl TaskflowApp {
     }
 
     fn open_task_editor(&mut self, id: TareaId) -> Task<Message> {
-        let in_agenda = self.agenda.is_open() && self.workspace.tarea(id).is_some();
-        if !in_agenda && !self.tarea_belongs_to_selected_proyecto(id) {
+        // Agenda and Calendar list tasks of every project.
+        let any_project = self.agenda.is_open() || self.calendar.is_open();
+        if !any_project && !self.tarea_belongs_to_selected_proyecto(id) {
             return Task::none();
         }
         let Some(tarea) = self.workspace.tarea(id) else {
             return Task::none();
         };
 
-        let editor = TaskEditor {
+        let editor = TaskEditor::new(
             id,
-            title: tarea.title().to_owned(),
-            priority: tarea.priority(),
-            due_date: tarea.due_date().unwrap_or("").to_owned(),
-            recurrence: tarea.recurrence(),
-            notes: text_editor::Content::with_text(tarea.notes()),
-            tags: tarea.tags().to_vec(),
-            tag_input: String::new(),
-            subtask_input: String::new(),
-            error: None,
-        };
+            TareaDetails {
+                title: tarea.title().to_owned(),
+                priority: tarea.priority(),
+                due_date: tarea.due_date().map(str::to_owned),
+                notes: tarea.notes().to_owned(),
+                tags: tarea.tags().to_vec(),
+                recurrence: tarea.recurrence(),
+            },
+        );
 
         self.close_overlays();
         self.task_editor = Some(editor);
@@ -290,31 +289,7 @@ impl TaskflowApp {
             }
             Message::SaveTaskEditor => {
                 if let Some(editor) = self.task_editor.as_mut() {
-                    let mut tags = editor.tags.clone();
-                    if !editor.tag_input.trim().is_empty() {
-                        tags.extend(
-                            editor
-                                .tag_input
-                                .split(',')
-                                .map(str::trim)
-                                .filter(|part| !part.is_empty())
-                                .map(str::to_owned),
-                        );
-                    }
-                    let details = TareaDetails {
-                        title: editor.title.clone(),
-                        priority: editor.priority,
-                        due_date: if editor.due_date.trim().is_empty() {
-                            None
-                        } else {
-                            Some(editor.due_date.clone())
-                        },
-                        notes: editor.notes.text(),
-                        tags,
-                        recurrence: editor.recurrence,
-                    };
-
-                    match self.workspace.update_tarea(editor.id, details) {
+                    match self.workspace.update_tarea(editor.id, editor.details()) {
                         Ok(()) => self.task_editor = None,
                         Err(error) => {
                             editor.error =
@@ -486,9 +461,10 @@ impl TaskflowApp {
                 self.tarea_item_menu = None;
             }
             Message::FocusSearch => {
-                if (self.selected_proyecto.is_some() || self.agenda.is_open())
-                    && self.task_editor.is_none()
-                {
+                let has_search = self.selected_proyecto.is_some()
+                    || self.agenda.is_open()
+                    || self.calendar.is_open();
+                if has_search && self.open_dialog().is_none() {
                     self.menu = None;
                     self.entorno_menu_open = false;
                     self.entorno_item_menu = None;
