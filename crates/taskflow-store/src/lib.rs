@@ -1,4 +1,5 @@
 mod instance;
+mod json_backup;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -8,6 +9,11 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 
 pub use instance::{InstanceLock, InstanceLockError, acquire_instance_lock, instance_lock_path};
+pub use json_backup::{
+    BackupEntry, BackupImportError, DAILY_BACKUPS_KEPT, ImportedBackup, PRE_DELETE_BACKUPS_KEPT,
+    import_json_backup, list_json_backups, local_timestamp, parse_json_backup, write_backup,
+    write_daily_backup, write_pre_delete_backup,
+};
 use taskflow_core::{
     AccentColor, Cita, CitaId, CitaSchedule, DEFAULT_KANBAN_COLUMNS, Entorno, EntornoId, KanbanColumn,
     KanbanColumnDef, KanbanColumnId, Priority, Proyecto, ProyectoId, Recurrence, Subtarea,
