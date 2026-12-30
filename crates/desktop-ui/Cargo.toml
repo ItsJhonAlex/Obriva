@@ -17,6 +17,7 @@ winresource = "0.1"
 [dependencies]
 iced = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png"] }
+mcp-server = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sys-locale = { workspace = true }

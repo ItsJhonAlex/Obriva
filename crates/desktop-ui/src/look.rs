@@ -877,7 +877,7 @@ mod tests {
         let cli = CliArgs {
             theme: Some("light".to_owned()),
             lang: Some("es".to_owned()),
-            uninstall: false,
+            ..CliArgs::default()
         };
         let look = load_look(None, &cli, true);
 

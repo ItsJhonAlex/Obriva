@@ -32,6 +32,10 @@ pub fn main() -> iced::Result {
         instance::close_running_copy();
         std::process::exit(0);
     }
+    // No window, tray icon or instance lock: it runs next to the app.
+    if cli.mcp {
+        std::process::exit(mcp_server::run());
+    }
 
     let look_path = look::look_json_path();
     let look = look::load_look(look_path.as_deref(), &cli, material::system_prefers_dark());

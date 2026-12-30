@@ -859,13 +859,18 @@ impl Tarea {
         tags: Vec<String>,
         recurrence: Recurrence,
     ) {
+        // A task of the 31st can be due on February 28. Only a new due date
+        // chooses another day of the month.
+        let kept_day = self
+            .recurrence_day
+            .filter(|_| self.due_date == due_date);
         self.title = title;
         self.priority = priority;
         self.due_date = due_date;
         self.notes = notes;
         self.tags = tags;
         self.recurrence = recurrence;
-        self.recurrence_day = monthly_anchor(recurrence, self.due_date.as_deref(), None);
+        self.recurrence_day = monthly_anchor(recurrence, self.due_date.as_deref(), kept_day);
     }
 
     pub(crate) fn toggle(&mut self) {

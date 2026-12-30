@@ -5,7 +5,17 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+description = "MCP server that lets an assistant use an Obriva workspace"
 
 [dependencies]
+rmcp = { version = "3.17.1", default-features = false, features = ["server", "transport-io"] }
+schemars = { workspace = true }
+serde_json = { workspace = true }
 taskflow-core = { workspace = true }
+taskflow-ops = { workspace = true }
 taskflow-store = { workspace = true }
+tokio = { version = "1", features = ["rt"] }
+
+[dev-dependencies]
+rusqlite = { workspace = true }
+tokio = { version = "1", features = ["io-util"] }

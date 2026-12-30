@@ -63,7 +63,7 @@ The Cargo package is `desktop-ui`, and the binary it builds is `obriva` (`obriva
 | `cargo run -p desktop-ui` | Run Obriva in debug mode (keeps a console) |
 | `cargo build --profile fast -p desktop-ui` | Optimized build without LTO, with incremental compilation |
 | `cargo build --release -p desktop-ui` | Full release build → `target/release/obriva.exe` |
-| `cargo run -p mcp-server` | Run the MCP server scaffold |
+| `cargo run -p desktop-ui -- --mcp` | Run the MCP server over stdin and stdout |
 
 Build profiles:
 

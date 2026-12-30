@@ -2178,6 +2178,39 @@ mod ordering_and_archive_tests {
     }
 
     #[test]
+    fn editing_a_monthly_task_keeps_its_day_unless_the_due_date_changes() {
+        use crate::tarea::{Priority, Recurrence, TareaDetails};
+
+        let details = |title: &str, due: &str, recurrence| TareaDetails {
+            title: title.into(),
+            priority: Priority::None,
+            due_date: Some(due.into()),
+            notes: String::new(),
+            tags: Vec::new(),
+            recurrence,
+        };
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Pagos").unwrap();
+        let t = ws.create_tarea(p, "Alquiler").unwrap();
+        ws.update_tarea(t, details("Alquiler", "2026-01-31", Recurrence::Monthly))
+            .unwrap();
+        let feb = ws.toggle_tarea_on(t, "2026-01-31").unwrap().unwrap();
+
+        ws.update_tarea(feb, details("Renta", "2026-02-28", Recurrence::Monthly))
+            .unwrap();
+        assert_eq!(ws.tarea(feb).unwrap().recurrence_day(), Some(31));
+
+        ws.update_tarea(feb, details("Renta", "2026-02-20", Recurrence::Monthly))
+            .unwrap();
+        assert_eq!(ws.tarea(feb).unwrap().recurrence_day(), Some(20));
+
+        ws.update_tarea(feb, details("Renta", "2026-02-20", Recurrence::Weekly))
+            .unwrap();
+        assert_eq!(ws.tarea(feb).unwrap().recurrence_day(), None);
+    }
+
+    #[test]
     fn marking_a_kanban_column_done_spawns_recurring_cards() {
         use crate::tarea::{Priority, Recurrence, TareaDetails};
 

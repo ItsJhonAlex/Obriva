@@ -7,6 +7,8 @@ pub struct CliArgs {
     pub theme: Option<String>,
     pub lang: Option<String>,
     pub uninstall: bool,
+    /// Serve an assistant over stdin and stdout instead of opening the window.
+    pub mcp: bool,
 }
 
 pub fn parse_args<I, S>(args: I) -> CliArgs
@@ -21,6 +23,10 @@ where
         let arg = raw.as_ref();
         if arg == "--uninstall" {
             parsed.uninstall = true;
+            continue;
+        }
+        if arg == "--mcp" {
+            parsed.mcp = true;
             continue;
         }
 
@@ -99,6 +105,14 @@ mod tests {
         assert_eq!(parsed.theme.as_deref(), Some("black"));
         assert_eq!(parsed.lang.as_deref(), Some("en"));
         assert!(!parsed.uninstall);
+    }
+
+    #[test]
+    fn mcp_is_only_on_when_asked() {
+        assert!(!parse_args(["obriva"]).mcp);
+        let parsed = parse_args(["obriva", "--mcp", "--lang", "es"]);
+        assert!(parsed.mcp);
+        assert_eq!(parsed.lang.as_deref(), Some("es"));
     }
 
     #[test]

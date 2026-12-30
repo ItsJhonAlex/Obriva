@@ -127,6 +127,8 @@ pub struct AppSettings {
     pub agenda_show_completed: bool,
     /// Hour of the daily reminder of due tasks, or `None` to turn it off.
     pub task_reminder_hour: Option<u8>,
+    /// Whether an assistant can read and change the workspace through MCP.
+    pub mcp_access: bool,
 }
 
 /// Stored instead of an hour when the reminder is turned off.
@@ -142,6 +144,7 @@ impl Default for AppSettings {
             default_priority: Priority::None,
             agenda_show_completed: false,
             task_reminder_hour: Some(9),
+            mcp_access: false,
         }
     }
 }
@@ -163,6 +166,9 @@ struct SettingsFile {
     /// `HH:00` or `off`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     task_reminder: Option<String>,
+    /// Only written here: `mcp_server::is_allowed_by` reads it.
+    #[serde(default, skip_deserializing)]
+    mcp_access: bool,
 }
 
 fn task_reminder_from_key(value: &str) -> Option<u8> {
@@ -188,6 +194,7 @@ impl AppSettings {
                 || TASK_REMINDER_OFF.to_owned(),
                 |hour| format!("{hour:02}:00"),
             )),
+            mcp_access: self.mcp_access,
         };
         let mut json = serde_json::to_string_pretty(&file).unwrap_or_else(|_| "{}".to_owned());
         json.push('\n');
@@ -197,10 +204,13 @@ impl AppSettings {
     /// Parses settings JSON. Invalid JSON yields defaults; unknown or missing
     /// fields fall back to their default individually.
     pub fn from_json(raw: &str) -> Self {
-        let Ok(file) = serde_json::from_str::<SettingsFile>(raw) else {
-            return Self::default();
+        let defaults = Self {
+            mcp_access: mcp_server::is_allowed_by(raw),
+            ..Self::default()
         };
-        let defaults = Self::default();
+        let Ok(file) = serde_json::from_str::<SettingsFile>(raw) else {
+            return defaults;
+        };
         Self {
             language: file
                 .language
@@ -234,6 +244,7 @@ impl AppSettings {
                 .task_reminder
                 .as_deref()
                 .map_or(defaults.task_reminder_hour, task_reminder_from_key),
+            mcp_access: defaults.mcp_access,
         }
     }
 }
@@ -378,6 +389,7 @@ mod tests {
             default_priority: Priority::High,
             agenda_show_completed: true,
             task_reminder_hour: Some(18),
+            mcp_access: true,
         };
         assert_eq!(AppSettings::from_json(&settings.to_json()), settings);
 
@@ -399,6 +411,29 @@ mod tests {
         assert_eq!(partial.language, LanguageSetting::Spanish);
         assert_eq!(partial.theme, ThemeSettingPref::FollowLook);
         assert_eq!(partial.startup_view, StartupView::LastProject);
+    }
+
+    /// Otherwise Settings could show the access off while the server lets
+    /// assistants in.
+    #[test]
+    fn the_app_and_the_mcp_server_agree_on_the_access() {
+        assert!(!AppSettings::default().mcp_access);
+        for raw in [
+            "",
+            "{}",
+            "{not json",
+            r#"{ "mcp_access": true }"#,
+            r#"{ "mcp_access": false }"#,
+            r#"{ "mcp_access": "yes", "language": "es" }"#,
+            r#"{ "mcp_access": true, "language": 5 }"#,
+        ] {
+            let settings = AppSettings::from_json(raw);
+            assert_eq!(settings.mcp_access, mcp_server::is_allowed_by(raw), "{raw}");
+            assert_eq!(
+                mcp_server::is_allowed_by(&settings.to_json()),
+                settings.mcp_access
+            );
+        }
     }
 
     #[test]

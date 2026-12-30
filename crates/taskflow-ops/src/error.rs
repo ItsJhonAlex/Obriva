@@ -15,12 +15,30 @@ pub enum ErrorCode {
     Invalid,
     /// The confirmation code does not match what would be deleted now.
     ConfirmationRejected,
+    /// The user has not allowed assistants in Settings.
+    AccessOff,
+    /// Obriva is using its data and cannot be reached.
+    AppBusy,
+    /// The data could not be read. Nothing was changed.
+    DataUnavailable,
+    /// The backup that precedes a deletion failed. Nothing was deleted.
+    BackupFailed,
+    SaveFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpError {
     pub code: ErrorCode,
     pub message: String,
+}
+
+impl OpError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
 }
 
 impl std::fmt::Display for OpError {
@@ -32,10 +50,7 @@ impl std::fmt::Display for OpError {
 impl std::error::Error for OpError {}
 
 pub(crate) fn invalid(message: impl Into<String>) -> OpError {
-    OpError {
-        code: ErrorCode::Invalid,
-        message: message.into(),
-    }
+    OpError::new(ErrorCode::Invalid, message)
 }
 
 pub(crate) fn not_found(kind: &str, id: u64) -> OpError {
