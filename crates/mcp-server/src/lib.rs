@@ -2,6 +2,7 @@
 //! standard input and output of `obriva --mcp`. Nothing here uses the network.
 
 mod access;
+pub mod channel;
 mod offline;
 mod route;
 #[cfg(test)]

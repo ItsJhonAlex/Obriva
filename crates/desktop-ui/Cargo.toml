@@ -22,6 +22,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sys-locale = { workspace = true }
 taskflow-core = { workspace = true }
+taskflow-ops = { workspace = true }
 taskflow-store = { workspace = true }
 taskflow-ui = { workspace = true }
 

@@ -178,6 +178,74 @@ fn a_running_obriva_is_not_overwritten() {
     closing.join().unwrap();
 }
 
+/// Stands in for the open app: answers one request, or drops it.
+#[cfg(windows)]
+fn fake_app(
+    root: &Root,
+    answer: Option<Value>,
+) -> std::thread::JoinHandle<taskflow_ops::Operation> {
+    use futures::StreamExt;
+
+    let path = root.0.clone();
+    let (ready, listening) = std::sync::mpsc::channel();
+    let app = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let mut requests = crate::channel::serve(&path);
+            // Polling once opens the pipe.
+            assert!(futures::FutureExt::now_or_never(requests.next()).is_none());
+            ready.send(()).unwrap();
+            let incoming = requests.next().await.unwrap();
+            if let Some(answer) = answer {
+                incoming.reply.send(Ok(answer));
+            }
+            drop(incoming.reply);
+            // Keeps the connection going until the answer is delivered.
+            let _ = tokio::time::timeout(Duration::from_millis(300), requests.next()).await;
+            incoming.operation
+        })
+    });
+    listening.recv().unwrap();
+    app
+}
+
+#[cfg(windows)]
+#[test]
+fn an_open_obriva_answers_through_the_channel() {
+    let root = Root::with_data("open");
+    let _lock = acquire_instance_lock(&root.0).unwrap();
+    let app = fake_app(&root, Some(json!({ "from": "app" })));
+
+    assert_eq!(
+        root.call("get_overview", json!({})).unwrap(),
+        json!({ "from": "app" })
+    );
+    assert_eq!(app.join().unwrap(), taskflow_ops::Operation::GetOverview);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_change_without_an_answer_is_not_repeated() {
+    // Nobody holds the lock, so a retry would write to the database.
+    let root = Root::with_data("lost");
+    let app = fake_app(&root, None);
+    let operation = tools::parse(
+        "create_task",
+        json!({ "project_id": 1, "title": "Bread" })
+            .as_object()
+            .cloned(),
+    )
+    .unwrap();
+
+    let error = route::call(&root.0, &operation, Duration::from_secs(5)).unwrap_err();
+    assert_eq!(error.code, ErrorCode::OutcomeUnknown);
+    assert_eq!(app.join().unwrap(), operation);
+    assert_eq!(titles(&root.db()), ["Milk"]);
+}
+
 #[test]
 fn deleting_a_task_backs_it_up_first() {
     let root = Root::with_data("delete");

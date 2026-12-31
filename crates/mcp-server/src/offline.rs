@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use taskflow_core::today_iso;
 use taskflow_ops::{ErrorCode, OpError, Operation, Outcome};
 use taskflow_store::{
@@ -17,8 +17,9 @@ pub(crate) fn execute(root: &Path, operation: &Operation) -> Result<Value, OpErr
     let _lock = acquire_instance_lock(root).map_err(|error| match error {
         InstanceLockError::AlreadyRunning => OpError::new(
             ErrorCode::AppBusy,
-            "Obriva is open and its data cannot be used from here. Ask the user to quit it, \
-             also from the tray, and try again.",
+            "Obriva is open but does not answer, so its data cannot be used from here. Try \
+             again in a moment. If it keeps failing, ask the user to restart Obriva or to quit \
+             it, also from the tray.",
         ),
         InstanceLockError::Io => OpError::new(
             ErrorCode::DataUnavailable,
@@ -30,28 +31,18 @@ pub(crate) fn execute(root: &Path, operation: &Operation) -> Result<Value, OpErr
 
     match taskflow_ops::execute(&loaded.workspace, operation, &today_iso())? {
         Outcome::Answer(mut answer) => {
-            if matches!(operation, Operation::DeleteSpace(_)) && loaded.unreadable_citas > 0 {
-                answer["unreadable_appointments"] = json!({
-                    "count_in_all_spaces": loaded.unreadable_citas,
-                    "message": "Obriva cannot read these appointments, so they are not listed \
-                                here and the backup will not include them. Those of this space \
-                                would be lost too. Tell the user.",
-                });
-            }
+            taskflow_ops::warn_about_unreadable_appointments(
+                operation,
+                &mut answer,
+                loaded.unreadable_citas,
+            );
             Ok(answer)
         }
         Outcome::Changed { workspace, result } => {
             if operation.deletes() {
                 let data_dir = db_path.parent().unwrap_or_else(|| Path::new("."));
-                write_pre_delete_backup(data_dir, &loaded.workspace, &local_timestamp()).map_err(
-                    |_| {
-                        OpError::new(
-                            ErrorCode::BackupFailed,
-                            "Nothing was deleted, because the backup that Obriva makes first \
-                             failed. Ask the user to check the disk and the backups folder.",
-                        )
-                    },
-                )?;
+                write_pre_delete_backup(data_dir, &loaded.workspace, &local_timestamp())
+                    .map_err(|_| OpError::backup_failed())?;
             }
             save(&db_path, &workspace, &loaded.prefs).map_err(save_error)?;
             Ok(result)
@@ -78,15 +69,12 @@ fn load_error(error: LoadError) -> OpError {
 }
 
 fn save_error(error: SaveError) -> OpError {
-    let message = match error {
-        SaveError::Io | SaveError::Database => {
-            "The change could not be saved, so everything is as it was. Ask the user to check \
-             the disk and try again."
-        }
-        SaveError::NewerSchema => {
+    match error {
+        SaveError::Io | SaveError::Database => OpError::save_failed(),
+        SaveError::NewerSchema => OpError::new(
+            ErrorCode::SaveFailed,
             "A newer version of Obriva wrote this database, so nothing was changed. Ask the \
-             user to update the Obriva that the assistant runs."
-        }
-    };
-    OpError::new(ErrorCode::SaveFailed, message)
+             user to update the Obriva that the assistant runs.",
+        ),
+    }
 }

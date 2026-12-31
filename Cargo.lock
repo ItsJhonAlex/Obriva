@@ -640,6 +640,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "taskflow-core",
+ "taskflow-ops",
  "taskflow-store",
  "taskflow-ui",
  "windows 0.61.3",
@@ -1687,14 +1688,17 @@ dependencies = [
 name = "mcp-server"
 version = "0.1.2"
 dependencies = [
+ "futures",
  "rmcp",
  "rusqlite",
  "schemars",
+ "serde",
  "serde_json",
  "taskflow-core",
  "taskflow-ops",
  "taskflow-store",
  "tokio",
+ "windows 0.61.3",
 ]
 
 [[package]]
@@ -3151,6 +3155,7 @@ name = "taskflow-ui"
 version = "0.1.2"
 dependencies = [
  "taskflow-core",
+ "taskflow-ops",
 ]
 
 [[package]]

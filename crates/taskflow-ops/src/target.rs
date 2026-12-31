@@ -15,6 +15,29 @@ pub enum Target {
     Appointment(CitaId),
 }
 
+impl Target {
+    /// The kind of item, in the words of the tools.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::Space(_) => "space",
+            Self::Project(_) => "project",
+            Self::Column(_) => "column",
+            Self::Task(_) => "task",
+            Self::Appointment(_) => "appointment",
+        }
+    }
+
+    pub fn exists_in(self, ws: &Workspace) -> bool {
+        match self {
+            Self::Space(id) => ws.entorno(id).is_some(),
+            Self::Project(id) => ws.proyecto(id).is_some(),
+            Self::Column(id) => ws.kanban_column(id).is_some(),
+            Self::Task(id) => ws.tarea(id).is_some(),
+            Self::Appointment(id) => ws.cita(id).is_some(),
+        }
+    }
+}
+
 impl Operation {
     /// Existing items that would change, with everything inside the ones that
     /// would be deleted. Queries and new items touch nothing.

@@ -11,6 +11,7 @@ mod overlays;
 mod palette;
 mod pickers;
 mod proyecto;
+mod remote;
 mod settings;
 mod sidebar;
 mod tarea;
@@ -19,6 +20,7 @@ use iced::Task;
 
 pub(crate) use kanban_scroll::KanbanScroll;
 pub(crate) use palette::PaletteRow;
+pub(crate) use remote::RemoteState;
 
 use crate::app::TaskflowApp;
 use crate::message::Message;
@@ -250,6 +252,9 @@ impl TaskflowApp {
             | Message::UndoShortcut
             | Message::RedoShortcut
             | Message::HistoryFocusChecked { .. } => self.handle_history_message(message),
+            Message::Remote(_) | Message::RemoteBackedUp { .. } => {
+                self.handle_remote_message(message)
+            }
             Message::LookTick => {
                 self.motion
                     .set_reduced(crate::material::system_reduces_motion());

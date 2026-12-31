@@ -1,5 +1,6 @@
 use iced::Task;
 use iced::widget::operation;
+use taskflow_ui::palette::{Palette, PaletteMode};
 
 use crate::app::{
     AGENDA_QUICK_ADD_ID, CALENDAR_QUICK_ADD_ID, CITA_EDITOR_DATE_ID, CITA_EDITOR_END_ID,
@@ -126,7 +127,43 @@ impl TaskflowApp {
             self.selected_proyecto = None;
         }
         self.sync_selected_proyecto();
+        self.drop_missing_items();
+        // Its rows and its project come from the workspace that was replaced.
+        self.palette = None;
+        self.backup_restore_confirm = None;
+    }
 
+    /// Like [`Self::reconcile_after_workspace_restore`], for a change the user
+    /// did not make: whatever is still valid stays open.
+    pub(crate) fn reconcile_after_remote_change(&mut self) {
+        if self
+            .selected_entorno
+            .is_some_and(|id| self.workspace.entorno(id).is_none())
+        {
+            self.selected_entorno = self.workspace.entornos().first().map(|e| e.id());
+            self.cancel_proyecto_create();
+        }
+        if self
+            .selected_proyecto
+            .is_some_and(|id| self.workspace.proyecto(id).is_none())
+        {
+            self.selected_proyecto = None;
+            // Agenda and Calendar span every project, so their filter stays.
+            if !self.agenda.is_open() && !self.calendar.is_open() {
+                self.task_filter.clear();
+            }
+            self.cancel_kanban_column_add();
+            self.cancel_tarea_create();
+        }
+        self.drop_missing_items();
+        if let Some(PaletteMode::MoveTarea(id)) = self.palette.as_ref().map(Palette::mode)
+            && self.workspace.tarea(id).is_none()
+        {
+            self.palette = None;
+        }
+    }
+
+    fn drop_missing_items(&mut self) {
         if self
             .entorno_item_menu
             .is_some_and(|menu| self.workspace.entorno(menu.id).is_none())
@@ -222,8 +259,6 @@ impl TaskflowApp {
         if self.showing_archived != self.selected_proyecto {
             self.showing_archived = None;
         }
-        // Its rows and its project come from the workspace that was replaced.
-        self.palette = None;
         if let Some(capture) = self.capture.as_mut()
             && capture
                 .proyecto
@@ -272,6 +307,5 @@ impl TaskflowApp {
         {
             self.calendar.set_quick_add_project(None);
         }
-        self.backup_restore_confirm = None;
     }
 }

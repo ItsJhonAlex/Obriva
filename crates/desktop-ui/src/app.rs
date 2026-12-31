@@ -358,6 +358,7 @@ pub struct TaskflowApp {
     /// Minute up to which appointment reminders were delivered.
     pub(crate) last_reminder_check: Option<i64>,
     pub(crate) kanban_drag: KanbanDrag,
+    pub(crate) remote: crate::update::RemoteState,
     pub(crate) motion: Motion,
     last_persisted: PersistSnapshot,
     pub(crate) persist_enabled: bool,
@@ -527,6 +528,7 @@ impl TaskflowApp {
             task_reminder_date: prefs.task_reminder_date,
             last_reminder_check: None,
             kanban_drag: KanbanDrag::default(),
+            remote: crate::update::RemoteState::default(),
             motion: Motion::default(),
             last_persisted,
             persist_enabled: true,
@@ -567,6 +569,42 @@ impl TaskflowApp {
         }
         self.persist_error = None;
         self.last_persisted = current;
+    }
+
+    /// Whether the data could not be loaded at startup. The workspace on
+    /// screen is then not the user's.
+    pub(crate) fn load_failed(&self) -> bool {
+        !self.persist_enabled && self.persist_error.is_some()
+    }
+
+    /// Applies and saves a change from an assistant as one undo step, like
+    /// `update_workspace`. Unlike it, a change that cannot be saved is not
+    /// applied, because the assistant is told that it failed.
+    pub(crate) fn apply_remote_change(&mut self, next: Workspace) -> bool {
+        if self.persist_enabled
+            && let Some(path) = self.db_path.clone()
+        {
+            let mut current = self.persist_snapshot();
+            current.workspace = next.clone();
+            if save(&path, &current.workspace, &current.prefs).is_err() {
+                return false;
+            }
+            self.persist_error = None;
+            self.last_persisted = current;
+        }
+        let before = std::mem::replace(&mut self.workspace, next);
+        self.reconcile_after_remote_change();
+        if self.task_editor.is_none() && self.cita_editor.is_none() && self.capture.is_none() {
+            self.picker = None;
+        }
+        self.animate_completions(&before);
+        self.history.record(before);
+        // Only the selection can differ now. If this fails, the next update
+        // tries again and startup ignores a selection that no longer exists.
+        if should_write(false, &self.persist_snapshot(), &self.last_persisted) {
+            self.persist();
+        }
+        true
     }
 
     pub fn title(&self) -> String {
@@ -703,10 +741,15 @@ impl TaskflowApp {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         // None of these can change the workspace, and they arrive many times
-        // per second: skip the snapshots below.
+        // per second: skip the snapshots below. Requests from assistants
+        // record and save their own changes before answering.
         if matches!(
             message,
-            Message::CursorMoved { .. } | Message::Frame(_) | Message::KanbanViewport(_, _)
+            Message::CursorMoved { .. }
+                | Message::Frame(_)
+                | Message::KanbanViewport(_, _)
+                | Message::Remote(_)
+                | Message::RemoteBackedUp { .. }
         ) {
             return self.handle_message(message);
         }
@@ -1005,6 +1048,7 @@ impl TaskflowApp {
             opened,
             frames,
             reminders,
+            self.remote_subscription(),
             window::close_requests().map(Message::CloseRequested),
             Subscription::run(crate::tray::events).map(Message::Tray),
         ])
@@ -1075,6 +1119,17 @@ fn on_runtime_event(event: Event, status: event::Status, _window: window::Id) ->
             }
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+impl TaskflowApp {
+    /// An empty app that never writes to disk.
+    pub(crate) fn without_storage(load_error: Option<&str>) -> Self {
+        let mut app = Self::from_loaded(Workspace::new(), UiPrefs::default(), load_error);
+        app.persist_enabled = false;
+        app.db_path = None;
+        app
     }
 }
 

@@ -78,6 +78,29 @@ pub fn execute(ws: &Workspace, operation: &Operation, today: &str) -> Result<Out
     }
 }
 
+/// Adds to the summary of a space deletion the appointments that could not be
+/// read, which the workspace does not know about.
+pub fn warn_about_unreadable_appointments(
+    operation: &Operation,
+    answer: &mut Value,
+    unreadable: usize,
+) {
+    if matches!(operation, Operation::DeleteSpace(_))
+        && unreadable > 0
+        && let Some(answer) = answer.as_object_mut()
+    {
+        answer.insert(
+            "unreadable_appointments".to_owned(),
+            serde_json::json!({
+                "count_in_all_spaces": unreadable,
+                "message": "Obriva cannot read these appointments, so they are not listed \
+                            here and the backup will not include them. Those of this space \
+                            would be lost too. Tell the user.",
+            }),
+        );
+    }
+}
+
 /// Works on a copy, so an operation that fails halfway leaves nothing behind.
 fn change(
     ws: &Workspace,

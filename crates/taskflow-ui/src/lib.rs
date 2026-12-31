@@ -2,6 +2,7 @@ pub mod agenda;
 pub mod calendar;
 pub mod edge_scroll;
 pub mod history;
+pub mod in_use;
 pub mod kanban_drag;
 pub mod layout;
 pub mod menu;

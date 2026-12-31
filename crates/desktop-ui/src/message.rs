@@ -256,6 +256,13 @@ pub enum Message {
     Tray(TrayEvent),
     CloseRequested(window::Id),
     QuitApp,
+    /// A request from an assistant.
+    Remote(mcp_server::channel::Incoming),
+    /// The backup that precedes a deletion by an assistant finished.
+    RemoteBackedUp {
+        id: u64,
+        ok: bool,
+    },
     LookTick,
     LookChecked(LookCheck),
     WindowReady,

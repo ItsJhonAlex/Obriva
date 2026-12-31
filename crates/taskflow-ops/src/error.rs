@@ -24,6 +24,12 @@ pub enum ErrorCode {
     /// The backup that precedes a deletion failed. Nothing was deleted.
     BackupFailed,
     SaveFailed,
+    /// The user is working on that item in Obriva. Nothing was changed.
+    BeingEdited,
+    /// A change was sent to the open app and no answer came back.
+    OutcomeUnknown,
+    /// The open app and the server are different versions.
+    ProtocolMismatch,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +44,41 @@ impl OpError {
             code,
             message: message.into(),
         }
+    }
+
+    pub fn access_off() -> Self {
+        Self::new(
+            ErrorCode::AccessOff,
+            "Obriva does not allow assistants yet. Ask the user to turn it on in the \
+             Settings of Obriva.",
+        )
+    }
+
+    pub fn backup_failed() -> Self {
+        Self::new(
+            ErrorCode::BackupFailed,
+            "Nothing was deleted, because the backup that Obriva makes first \
+             failed. Ask the user to check the disk and the backups folder.",
+        )
+    }
+
+    pub fn save_failed() -> Self {
+        Self::new(
+            ErrorCode::SaveFailed,
+            "The change could not be saved, so everything is as it was. Ask the user to check \
+             the disk and try again.",
+        )
+    }
+
+    /// `what` is the kind of item, such as "task".
+    pub fn being_edited(what: &str) -> Self {
+        Self::new(
+            ErrorCode::BeingEdited,
+            format!(
+                "The user is working on that {what} in Obriva, so nothing was changed. Ask the \
+                 user to finish or close it and try again."
+            ),
+        )
     }
 }
 
