@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -12,16 +13,21 @@ jobs:
   windows-x64:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Read release notes
         shell: pwsh
         run: |
-          $version = $env:GITHUB_REF_NAME.TrimStart('v')
           $built = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
             Select-Object -First 1).Matches[0].Groups[1].Value
-          if ($built -ne $version) {
-            throw "Tag $env:GITHUB_REF_NAME does not match version $built in Cargo.toml."
+          if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") {
+            $version = $built
+            Write-Host "Dry run for version $version from $env:GITHUB_REF_NAME"
+          } else {
+            $version = $env:GITHUB_REF_NAME.TrimStart('v')
+            if ($built -ne $version) {
+              throw "Tag $env:GITHUB_REF_NAME does not match version $built in Cargo.toml."
+            }
           }
 
           function Get-Notes([string]$file) {
@@ -66,6 +72,7 @@ jobs:
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Size (bytes): $size"
 
       - name: Publish GitHub Release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
