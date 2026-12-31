@@ -1,12 +1,13 @@
 //! Dialog with the notes of one or more releases.
 
 use iced::widget::text::Span;
-use iced::widget::{column, container, rich_text, row, space, span};
-use iced::{Element, Fill, Font, Padding};
+use iced::widget::{button, column, container, rich_text, row, space, span};
+use iced::{Color, Element, Fill, Font, Padding};
 use taskflow_ui::changelog::{Group, Note, Release, Shown};
 
 use super::components::{
-    caption, dot, error_text, hairline, label, outline, primary, scroll, section_title, strong,
+    Icon, accent_action, caption, dot, error_text, hairline, icon, label, logo, outline,
+    outline_action, primary, scroll, section_title, strong,
 };
 use super::dialogs::DialogFrame;
 use crate::app::CHANGELOG_LIST_ID;
@@ -17,16 +18,28 @@ use crate::theme::*;
 const WIDTH: f32 = 560.0;
 const LIST_HEIGHT: f32 = 360.0;
 /// Room taken by the support section, with some to spare.
-const SUPPORT_HEIGHT: f32 = 170.0;
+const SUPPORT_HEIGHT: f32 = 200.0;
 /// With less than this left for the notes, the support section scrolls with
 /// them.
 const MIN_LIST_HEIGHT: f32 = 160.0;
 
+#[derive(Debug, Clone, Copy)]
+pub struct ChangelogPanel {
+    pub shown: Shown,
+    pub link_failed: bool,
+    /// Whether to offer keeping the notes from opening after later updates.
+    pub can_silence: bool,
+}
+
 pub(super) fn changelog_dialog<'a>(
     frame: DialogFrame<'a>,
-    shown: Shown,
-    link_failed: bool,
+    panel: ChangelogPanel,
 ) -> Element<'a, Message> {
+    let ChangelogPanel {
+        shown,
+        link_failed,
+        can_silence,
+    } = panel;
     let s = strings();
     let releases: Vec<&'static Release> = shown.releases(s.changelog()).collect();
 
@@ -78,39 +91,53 @@ pub(super) fn changelog_dialog<'a>(
             container(scroll(list).id(CHANGELOG_LIST_ID)).max_height(height),
         ]
         .push(pinned)
-        .push(row![
-            space().width(Fill),
-            primary(s.changelog_close(), Message::CloseChangelog)
-        ])
+        .push(
+            row![space().width(Fill)]
+                .push(
+                    can_silence.then(|| outline(s.changelog_silence(), Message::SilenceChangelog)),
+                )
+                .push(primary(s.changelog_close(), Message::CloseChangelog))
+                .spacing(8)
+                .align_y(iced::Center),
+        )
         .spacing(16),
     )
 }
 
 /// Where the project lives and how to help it.
-fn support_view<'a>(link_failed: bool) -> Element<'a, Message> {
+pub(super) fn support_view<'a>(link_failed: bool) -> Element<'a, Message> {
     let s = strings();
-    let open = |text, link| outline(text, Message::OpenProjectLink(link));
-    let repository: Vec<Span<'a, Message, Font>> = vec![
-        span(repository_label())
-            .color(accent_ink())
-            .underline(true)
-            .link(Message::OpenProjectLink(ProjectLink::Repository)),
-    ];
+    let repository = button(
+        row![
+            label(repository_label(), META, accent_ink()),
+            icon(Icon::External, MICRO).color(accent_ink()),
+        ]
+        .spacing(6)
+        .align_y(iced::Center),
+    )
+    .padding(0)
+    .on_press(Message::OpenProjectLink(ProjectLink::Repository))
+    .style(|_, _| ghost_button(Color::TRANSPARENT, 0.0, button::Status::Active));
     let heading = row![
-        strong(s.support_title(), BODY, text_color()),
-        rich_text(repository)
-            .on_link_click(|message| message)
-            .font(font())
-            .size(scaled(META)),
+        logo(44.0),
+        column![
+            strong(s.support_title(), BODY + 1.0, text_color()),
+            repository
+        ]
+        .spacing(3)
+        .width(Fill),
     ]
     .spacing(12)
-    .align_y(iced::Center)
-    .wrap()
-    .vertical_spacing(4);
+    .align_y(iced::Center);
+    let open = |glyph, text, link| outline_action(glyph, text, Message::OpenProjectLink(link));
     let actions = row![
-        open(s.support_star(), ProjectLink::Repository),
-        open(s.support_feedback(), ProjectLink::NewIssue),
-        open(s.support_contribute(), ProjectLink::Contribute),
+        accent_action(
+            Icon::Star,
+            s.support_star(),
+            Message::OpenProjectLink(ProjectLink::Repository)
+        ),
+        open(Icon::Feedback, s.support_feedback(), ProjectLink::NewIssue),
+        open(Icon::Code, s.support_contribute(), ProjectLink::Contribute),
     ]
     .spacing(8)
     .wrap()
@@ -123,11 +150,11 @@ fn support_view<'a>(link_failed: bool) -> Element<'a, Message> {
             actions
         ]
         .push(link_failed.then(|| error_text(s.support_link_failed())))
-        .spacing(10),
+        .spacing(12),
     )
     .width(Fill)
-    .padding(14)
-    .style(|_| well_style(RADIUS_CONTROL))
+    .padding(16)
+    .style(|_| accent_card_style())
     .into()
 }
 

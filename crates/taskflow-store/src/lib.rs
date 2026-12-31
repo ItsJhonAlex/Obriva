@@ -10,9 +10,9 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehav
 
 pub use instance::{InstanceLock, InstanceLockError, acquire_instance_lock, instance_lock_path};
 pub use json_backup::{
-    BackupEntry, BackupImportError, DAILY_BACKUPS_KEPT, ImportedBackup, PRE_DELETE_BACKUPS_KEPT,
-    import_json_backup, list_json_backups, local_timestamp, parse_json_backup, write_backup,
-    write_daily_backup, write_pre_delete_backup,
+    BackupEntry, BackupImportError, BackupKind, BackupOrigin, DAILY_BACKUPS_KEPT, ImportedBackup,
+    PRE_DELETE_BACKUPS_KEPT, backup_origin, import_json_backup, list_json_backups, local_timestamp,
+    parse_json_backup, write_backup, write_daily_backup, write_pre_delete_backup,
 };
 use taskflow_core::{
     AccentColor, Cita, CitaId, CitaSchedule, DEFAULT_KANBAN_COLUMNS, Entorno, EntornoId, KanbanColumn,

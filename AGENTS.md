@@ -22,7 +22,7 @@ Guía corta para agentes y personas que trabajan en este repositorio.
 - Los tests de `desktop-ui` desactivan persistencia (`persist_enabled = false`, `db_path = None`) para no escribir `%APPDATA%\Obriva`. Los de `mcp-server` usan una carpeta temporal.
 - Conserva los atajos, el checklist, el drag-and-drop de Kanban, Agenda, Calendar, citas y el esquema SQLite (agrega migraciones; no rompas bases existentes).
 - El copy de la UI sigue `look.json` (`en` / `es`). El título de la ventana es **Obriva**.
-- Los cambios visibles para el usuario se anotan en `CHANGELOG.md` y `CHANGELOG.es.md`, con las mismas versiones y la misma cantidad de notas. La app los incluye al compilar y los muestra tras actualizar. La última versión vista se guarda como `last_seen_version` en `settings.json`.
+- Los cambios visibles para el usuario se anotan en `CHANGELOG.md` y `CHANGELOG.es.md`, con las mismas versiones y la misma cantidad de notas. La app los incluye al compilar y los muestra tras actualizar. La última versión vista se guarda como `last_seen_version` en `settings.json`, y `show_changelog` decide si se abren solas.
 
 ## Build
 
@@ -57,7 +57,7 @@ Protecciones que hay que conservar:
 
 ## MCP
 
-El acceso viene apagado. Se activa en Configuración → Asistentes (MCP) y se guarda como `mcp_access` en `settings.json`. La app y el servidor lo leen con `mcp_server::is_allowed_by`.
+El acceso viene apagado. Se activa en Configuración → Asistentes y se guarda como `mcp_access` en `settings.json`. La app y el servidor lo leen con `mcp_server::is_allowed_by`.
 
 - Cada llamada pasa por `route::call`: revisa el acceso, prueba el named pipe de la app abierta y, si no está, usa la base. Si la conexión se corta después de enviar un cambio, no se reintenta.
 - Los dos caminos usan `taskflow_ops::execute`. No apliques cambios del asistente por fuera de esa función, porque ahí vive la confirmación de `delete_space` y `delete_project`.

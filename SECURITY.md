@@ -26,7 +26,7 @@ Because the database is not encrypted, anyone with access to your Windows user p
 
 Obriva includes an MCP server that an assistant starts with `obriva.exe --mcp`. See [the README](README.md#assistants-mcp) for setup.
 
-- **Off by default.** Access is turned on in **Settings → Assistants (MCP)** and stored as `mcp_access` in `settings.json`. A missing or invalid value means off. The server checks it on every call.
+- **Off by default.** Access is turned on in **Settings → Assistants** and stored as `mcp_access` in `settings.json`. A missing or invalid value means off. The server checks it on every call.
 - **Full access.** When on, an assistant can read, create, edit, and delete spaces, projects, columns, tasks, subtasks, and appointments, whether Obriva is open or closed. There is no read-only mode. Assistants cannot change settings or restore backups through MCP.
 - **Your data can leave your computer through the assistant.** Obriva itself sends nothing over the network, but anything an assistant reads may be sent to its AI provider.
 - **Local transport only.** The assistant talks to the server over stdin and stdout. The server reaches the open app through a Windows named pipe that exists only while access is on. Only your Windows user can open it, remote clients are rejected, the server checks that the pipe belongs to that same user, and requests are limited to 1 MB.

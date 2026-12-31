@@ -67,8 +67,8 @@ fn overlay<'a>(
         window_height: sidebar.window_height,
     };
 
-    if let Some((shown, link_failed)) = menus.changelog {
-        return Some(changelog_dialog(frame, shown, link_failed));
+    if let Some(changelog) = menus.changelog {
+        return Some(changelog_dialog(frame, changelog));
     }
     if tareas.confirm_discard {
         return Some(discard_dialog(frame));

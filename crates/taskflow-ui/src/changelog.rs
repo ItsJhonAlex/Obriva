@@ -206,6 +206,17 @@ pub fn on_startup(
     }
 }
 
+impl Startup {
+    /// For someone who asked not to be shown the notes. The version is still
+    /// remembered, so turning them back on does not bring up old ones.
+    pub fn silenced(self) -> Self {
+        match self {
+            Self::Show(_) => Self::Remember,
+            other => other,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,6 +310,14 @@ mod tests {
             on_startup(None, true, v("0.2.0"), &all),
             Startup::Show(_)
         ));
+    }
+
+    #[test]
+    fn silenced_notes_only_remember() {
+        let all = parse(NOTES);
+        let update = on_startup(None, true, v("0.2.0"), &all);
+        assert_eq!(update.silenced(), Startup::Remember);
+        assert_eq!(Startup::Nothing.silenced(), Startup::Nothing);
     }
 
     #[test]

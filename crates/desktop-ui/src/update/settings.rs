@@ -6,6 +6,7 @@ use crate::settings::{
 };
 use crate::view::settings::SettingsNotice;
 use iced::Task;
+use iced::widget::operation::{self, AbsoluteOffset};
 
 impl TaskflowApp {
     pub(crate) fn handle_settings_message(&mut self, message: Message) -> Task<Message> {
@@ -15,7 +16,24 @@ impl TaskflowApp {
                 self.settings_open = true;
                 self.settings_notice = None;
                 self.backup_restore_confirm = None;
+                self.changelog.link_failed = false;
                 self.refresh_backups()
+            }
+            Message::SelectSettingsCategory(category) => {
+                if self.settings_category == category {
+                    return Task::none();
+                }
+                self.settings_category = category;
+                self.backup_restore_confirm = None;
+                self.changelog.link_failed = false;
+                operation::scroll_to(
+                    crate::app::SETTINGS_PAGE_ID,
+                    AbsoluteOffset { x: 0.0, y: 0.0 },
+                )
+            }
+            Message::SetShowChangelog(show) => {
+                self.settings.show_changelog = show;
+                self.persist_settings()
             }
             Message::SetLanguageSetting(language) => {
                 self.settings.language = language;
@@ -295,6 +313,33 @@ impl TaskflowApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_category_can_be_shown() {
+        use taskflow_ui::settings::Category;
+
+        let mut app = TaskflowApp::without_storage(None);
+        let _ = app.update(Message::OpenSettings);
+        assert_eq!(app.settings_category, Category::General);
+        app.backups = ["obriva-auto-20261227.json", "mine.json"]
+            .map(|name| crate::settings::BackupEntry {
+                filename: name.to_owned(),
+                path: name.into(),
+                size: 2048,
+            })
+            .to_vec();
+        app.settings.mcp_access = true;
+        for category in Category::ALL {
+            app.backup_restore_confirm = Some("mine.json".into());
+            let _ = app.update(Message::SelectSettingsCategory(category));
+            assert_eq!(app.settings_category, category);
+            let _ = app.view();
+            app.backup_restore_confirm = Some("mine.json".into());
+            let _ = app.view();
+        }
+        let _ = app.update(Message::SelectSettingsCategory(Category::Data));
+        assert_eq!(app.backup_restore_confirm, None);
+    }
 
     #[test]
     fn the_switch_opens_and_closes_the_channel() {

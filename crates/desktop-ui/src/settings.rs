@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use taskflow_core::{Priority, TaskBoard, Workspace};
 pub use taskflow_store::{
-    BackupEntry, BackupImportError, DAILY_BACKUPS_KEPT, ImportedBackup, import_json_backup,
-    list_json_backups, local_timestamp, write_backup, write_daily_backup,
+    BackupEntry, BackupImportError, BackupKind, DAILY_BACKUPS_KEPT, ImportedBackup, backup_origin,
+    import_json_backup, list_json_backups, local_timestamp, write_backup, write_daily_backup,
 };
 use taskflow_ui::changelog::Version;
 
@@ -132,6 +132,8 @@ pub struct AppSettings {
     pub mcp_access: bool,
     /// Newest version whose release notes the user has seen.
     pub last_seen_version: Option<Version>,
+    /// Whether the release notes open by themselves after an update.
+    pub show_changelog: bool,
 }
 
 /// Stored instead of an hour when the reminder is turned off.
@@ -149,6 +151,7 @@ impl Default for AppSettings {
             task_reminder_hour: Some(9),
             mcp_access: false,
             last_seen_version: None,
+            show_changelog: true,
         }
     }
 }
@@ -176,6 +179,8 @@ struct SettingsFile {
     /// Any value, so that a wrong one does not discard the other settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_seen_version: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    show_changelog: Option<serde_json::Value>,
 }
 
 fn task_reminder_from_key(value: &str) -> Option<u8> {
@@ -205,6 +210,7 @@ impl AppSettings {
             last_seen_version: self
                 .last_seen_version
                 .map(|version| version.to_string().into()),
+            show_changelog: Some(self.show_changelog.into()),
         };
         let mut json = serde_json::to_string_pretty(&file).unwrap_or_else(|_| "{}".to_owned());
         json.push('\n');
@@ -260,6 +266,11 @@ impl AppSettings {
                 .as_ref()
                 .and_then(serde_json::Value::as_str)
                 .and_then(Version::parse),
+            show_changelog: file
+                .show_changelog
+                .as_ref()
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(defaults.show_changelog),
         }
     }
 }
@@ -458,6 +469,7 @@ mod tests {
             task_reminder_hour: Some(18),
             mcp_access: true,
             last_seen_version: Some(Version::new(0, 2, 0)),
+            show_changelog: false,
         };
         assert_eq!(AppSettings::from_json(&settings.to_json()), settings);
 
@@ -525,6 +537,12 @@ mod tests {
             let settings = AppSettings::from_json(&raw);
             assert_eq!(settings.language, LanguageSetting::Spanish);
             assert_eq!(settings.last_seen_version, None);
+        }
+        for value in [r#""no""#, "0", "null"] {
+            let raw = format!(r#"{{ "language": "es", "show_changelog": {value} }}"#);
+            let settings = AppSettings::from_json(&raw);
+            assert_eq!(settings.language, LanguageSetting::Spanish);
+            assert!(settings.show_changelog);
         }
     }
 

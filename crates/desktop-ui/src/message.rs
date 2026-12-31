@@ -256,6 +256,10 @@ pub enum Message {
     CopyMcpConfig,
     OpenChangelog,
     CloseChangelog,
+    /// Closes the notes and keeps them from opening after later updates.
+    SilenceChangelog,
+    SetShowChangelog(bool),
+    SelectSettingsCategory(taskflow_ui::settings::Category),
     OpenProjectLink(crate::links::ProjectLink),
     ProjectLinkOpened(bool),
     ReminderTick,

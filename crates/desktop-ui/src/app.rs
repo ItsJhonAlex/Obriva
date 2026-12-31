@@ -59,6 +59,7 @@ pub const AGENDA_QUICK_ADD_ID: &str = "agenda-quick-add";
 pub const CALENDAR_QUICK_ADD_ID: &str = "calendar-quick-add";
 pub const NEW_KANBAN_COLUMN_ID: &str = "new-kanban-column";
 pub const KANBAN_COLUMN_RENAME_ID: &str = "kanban-column-rename";
+pub const SETTINGS_PAGE_ID: &str = "settings-page";
 pub const IMPORT_PATH_ID: &str = "settings-import-path";
 pub const CITA_EDITOR_TITLE_ID: &str = "cita-editor-title";
 pub const CITA_EDITOR_DATE_ID: &str = "cita-editor-date";
@@ -326,6 +327,7 @@ pub struct TaskflowApp {
     pub(crate) settings: crate::settings::AppSettings,
     pub(crate) settings_writer: crate::settings::SettingsWriter,
     pub(crate) settings_open: bool,
+    pub(crate) settings_category: taskflow_ui::settings::Category,
     pub(crate) settings_notice: Option<crate::view::settings::SettingsNotice>,
     pub(crate) history: taskflow_ui::history::History<Workspace>,
     pub(crate) backups: Vec<crate::settings::BackupEntry>,
@@ -513,6 +515,7 @@ impl TaskflowApp {
             settings: crate::settings::AppSettings::default(),
             settings_writer: crate::settings::SettingsWriter::default(),
             settings_open: false,
+            settings_category: taskflow_ui::settings::Category::default(),
             settings_notice: None,
             history: taskflow_ui::history::History::new(),
             backups: Vec::new(),
@@ -905,6 +908,9 @@ impl TaskflowApp {
             settings_open: self.settings_open,
             settings: view::settings::SettingsPanel {
                 settings: &self.settings,
+                category: self.settings_category,
+                today: &self.today,
+                link_failed: self.changelog.link_failed && self.changelog.shown.is_none(),
                 viewport,
                 look_active: self.look_file_active,
                 stats: crate::settings::workspace_stats(&self.workspace),
@@ -1001,10 +1007,7 @@ impl TaskflowApp {
             },
             self.task_panel(),
             view::layout::OverlayMenus {
-                changelog: self
-                    .changelog
-                    .shown
-                    .map(|shown| (shown, self.changelog.link_failed)),
+                changelog: self.changelog.panel(),
                 palette: self.palette_panel(),
                 entorno_item: self.entorno_item_menu.map(|menu| {
                     entorno_item_menu_origin(

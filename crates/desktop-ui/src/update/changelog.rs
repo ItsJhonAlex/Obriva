@@ -8,6 +8,7 @@ use taskflow_ui::navigation::Direction;
 use crate::app::{CHANGELOG_LIST_ID, TaskflowApp};
 use crate::message::Message;
 use crate::theme::strings;
+use crate::view::changelog::ChangelogPanel;
 
 /// Pixels moved by each press of an arrow key.
 const SCROLL_STEP: f32 = 60.0;
@@ -21,6 +22,17 @@ pub(crate) struct ChangelogState {
     unseen: Option<Version>,
     /// Version to remember as soon as the window is ready.
     to_remember: Option<Version>,
+}
+
+impl ChangelogState {
+    pub(crate) fn panel(&self) -> Option<ChangelogPanel> {
+        Some(ChangelogPanel {
+            shown: self.shown?,
+            link_failed: self.link_failed,
+            // Notes opened on purpose are already under the user's control.
+            can_silence: self.unseen.is_some(),
+        })
+    }
 }
 
 fn current_version() -> Option<Version> {
@@ -38,12 +50,16 @@ impl TaskflowApp {
         let Some(current) = current_version() else {
             return;
         };
-        match changelog::on_startup(
+        let mut startup = changelog::on_startup(
             self.settings.last_seen_version,
             used_before,
             current,
             strings().changelog(),
-        ) {
+        );
+        if !self.settings.show_changelog {
+            startup = startup.silenced();
+        }
+        match startup {
             Startup::Nothing => {}
             Startup::Remember => self.changelog.to_remember = Some(current),
             Startup::Show(shown) => {
@@ -81,13 +97,23 @@ impl TaskflowApp {
                     None => Task::none(),
                 }
             }
+            Message::SilenceChangelog => {
+                self.settings.show_changelog = false;
+                self.changelog.shown = None;
+                self.changelog.link_failed = false;
+                if let Some(version) = self.changelog.unseen.take() {
+                    self.settings.last_seen_version = Some(version);
+                }
+                self.persist_settings()
+            }
             // The notes stay open for when the user comes back.
             Message::OpenProjectLink(link) => Task::perform(
                 async move { crate::links::open(link) },
                 Message::ProjectLinkOpened,
             ),
             Message::ProjectLinkOpened(ok) => {
-                self.changelog.link_failed = !ok && self.changelog.shown.is_some();
+                let shown = self.changelog.shown.is_some() || self.settings_open;
+                self.changelog.link_failed = !ok && shown;
                 Task::none()
             }
             _ => Task::none(),
@@ -187,6 +213,41 @@ mod tests {
     }
 
     #[test]
+    fn silenced_notes_wait_until_turned_back_on() {
+        let mut app = updated_app();
+        assert!(app.changelog.panel().unwrap().can_silence);
+        let _ = app.update(Message::SilenceChangelog);
+        assert_eq!(app.open_dialog(), None);
+        assert!(!app.settings.show_changelog);
+        assert_eq!(app.settings.last_seen_version, current_version());
+
+        app.settings.last_seen_version = Some(Version::new(0, 0, 1));
+        app.check_for_update(true);
+        assert_eq!(app.open_dialog(), None);
+        let _ = app.remember_version_if_due();
+        assert_eq!(app.settings.last_seen_version, current_version());
+
+        let _ = app.update(Message::OpenChangelog);
+        assert!(!app.changelog.panel().unwrap().can_silence);
+        let _ = app.view();
+        let _ = app.update(Message::CloseChangelog);
+        assert!(!app.settings.show_changelog);
+
+        let _ = app.update(Message::SetShowChangelog(true));
+        app.settings.last_seen_version = Some(Version::new(0, 0, 1));
+        app.check_for_update(true);
+        assert_eq!(app.open_dialog(), Some(Dialog::Changelog));
+    }
+
+    #[test]
+    fn silencing_saves_in_the_background() {
+        let mut app = updated_app();
+        app.persist_enabled = true;
+        app.db_path = Some(std::env::temp_dir().join("obriva-never-written.db"));
+        assert_eq!(app.update(Message::SilenceChangelog).units(), 1);
+    }
+
+    #[test]
     fn a_new_installation_remembers_without_showing() {
         let mut app = TaskflowApp::without_storage(None);
         app.check_for_update(false);
@@ -233,6 +294,10 @@ mod tests {
         let _ = app.update(Message::CloseChangelog);
         let _ = app.update(Message::ProjectLinkOpened(false));
         assert!(!app.changelog.link_failed);
+
+        let _ = app.update(Message::OpenSettings);
+        let _ = app.update(Message::ProjectLinkOpened(false));
+        assert!(app.changelog.link_failed);
     }
 
     #[test]

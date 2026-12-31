@@ -155,7 +155,7 @@ Obriva includes an [MCP](https://modelcontextprotocol.io) server, so an assistan
 ### Connect an assistant
 
 1. Open **Settings** (`Ctrl+,`) in Obriva.
-2. Under **Assistants (MCP)**, set **Allow access for assistants** to **On**.
+2. In **Assistants**, set **Allow access for assistants** to **On**.
 3. Choose **Copy configuration** and paste it into your assistant's MCP settings. If that file already lists other servers, add only the `obriva` entry to its `mcpServers`.
 
 The copied configuration contains the real path of your `obriva.exe`:
@@ -198,7 +198,7 @@ If you move `obriva.exe`, copy the configuration again. To stop access, set the 
 
 > **The confirmation does not guarantee that the assistant asks you.** Obriva tells the assistant to show you the summary and ask first, but the assistant receives the code and can confirm on its own. Whether you are asked depends on your assistant's permission settings, so keep approval required for tools that change or delete data.
 
-Before every deletion by an assistant, Obriva saves a backup named `obriva-pre-delete-<timestamp>.json` and keeps the last 20. If that backup fails, nothing is deleted. You can restore one from **Settings → Data & backups**. Edits made by an assistant do not create a backup.
+Before every deletion by an assistant, Obriva saves a backup named `obriva-pre-delete-<timestamp>.json` and keeps the last 20. If that backup fails, nothing is deleted. You can restore one from **Settings → Data**. Edits made by an assistant do not create a backup.
 
 See [SECURITY.md](SECURITY.md#assistant-access-mcp) for the security details.
 
@@ -222,7 +222,7 @@ Settings and the database stay outside the add-on install folder:
 - Appointments with an invalid title, date, or time are not shown, but they stay in the database. Settings shows how many there are.
 - Only one Obriva runs at a time. Starting it again brings its window to the front, even from the tray.
 
-Obriva saves one automatic backup per day (`obriva-auto-<date>.json`) and keeps the last 7. To make your own, use **Settings → Data & backups**, or copy `obriva.db` while Obriva is closed. It also saves a backup before each deletion by an assistant (`obriva-pre-delete-<timestamp>.json`) and keeps the last 20. Backups you create are never deleted automatically.
+Obriva saves one automatic backup per day (`obriva-auto-<date>.json`) and keeps the last 7. To make your own, use **Settings → Data**, or copy `obriva.db` while Obriva is closed. It also saves a backup before each deletion by an assistant (`obriva-pre-delete-<timestamp>.json`) and keeps the last 20. Backups you create are never deleted automatically.
 
 ## Architecture
 
@@ -260,7 +260,7 @@ Obriva/
 
 Pushing a `v*` tag such as `v0.2.0` starts the release workflow. It checks that the tag matches the version in `Cargo.toml` and has notes in [CHANGELOG.md](CHANGELOG.md) and [CHANGELOG.es.md](CHANGELOG.es.md), builds `obriva.exe` for `x86_64-pc-windows-msvc`, packages `obriva-windows-x64.zip`, prints the SHA-256 and size, and publishes a GitHub Release with those notes, the zip, and `obriva.png`.
 
-The first time Obriva opens after an update, it shows what changed since the version you last used. You can read the notes again from **Settings → About**.
+The first time Obriva opens after an update, it shows what changed since the version you last used. **Don't show again** stops it from opening by itself; turn it back on in **Settings → General**. You can always read the notes from **Settings → About**.
 
 rustyfiles does not let add-ons update themselves; versions are pinned in its `addons.json`. Every new Obriva release therefore needs a pull request to [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles) that updates `version`, `url`, `sha256`, and `size` in the Obriva entry. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full process and the manifest template.
 

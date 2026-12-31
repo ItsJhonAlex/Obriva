@@ -100,6 +100,7 @@ impl TaskflowApp {
             // The result shows in Settings.
             Message::CreateJsonBackup => {
                 let settings = self.handle_message(Message::OpenSettings);
+                self.settings_category = taskflow_ui::settings::Category::Data;
                 Task::batch([settings, self.handle_message(Message::CreateJsonBackup)])
             }
             message => self.handle_message(message),

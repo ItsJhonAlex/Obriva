@@ -684,7 +684,7 @@ impl Strings {
     }
 
     pub fn settings_general(self) -> &'static str {
-        self.pick("General & appearance", "General y apariencia")
+        "General"
     }
 
     pub fn settings_language(self) -> &'static str {
@@ -736,27 +736,21 @@ impl Strings {
     }
 
     pub fn settings_tasks(self) -> &'static str {
-        self.pick("Tasks & agenda", "Tareas y agenda")
+        self.pick("Tasks", "Tareas")
     }
 
     pub fn settings_default_board(self) -> &'static str {
-        self.pick(
-            "Default board for new projects",
-            "Tablero predeterminado para proyectos nuevos",
-        )
+        self.pick("Default board", "Tablero predeterminado")
     }
 
     pub fn settings_default_priority(self) -> &'static str {
-        self.pick(
-            "Default priority for new tasks",
-            "Prioridad predeterminada para tareas nuevas",
-        )
+        self.pick("Default priority", "Prioridad predeterminada")
     }
 
     pub fn settings_agenda_completed(self) -> &'static str {
         self.pick(
-            "Show completed tasks in Agenda by default",
-            "Mostrar tareas completadas en la Agenda por defecto",
+            "Completed tasks in Agenda",
+            "Tareas completadas en la Agenda",
         )
     }
 
@@ -769,7 +763,7 @@ impl Strings {
     }
 
     pub fn settings_assistants(self) -> &'static str {
-        self.pick("Assistants (MCP)", "Asistentes (MCP)")
+        self.pick("Assistants", "Asistentes")
     }
 
     pub fn settings_mcp_access(self) -> &'static str {
@@ -819,7 +813,7 @@ impl Strings {
     }
 
     pub fn settings_data(self) -> &'static str {
-        self.pick("Data & backups", "Datos y copias de seguridad")
+        self.pick("Data", "Datos")
     }
 
     pub fn settings_open_tasks(self) -> &'static str {
@@ -949,10 +943,7 @@ impl Strings {
     }
 
     pub fn settings_import_path_label(self) -> &'static str {
-        self.pick(
-            "Import a backup from any folder",
-            "Importar una copia desde cualquier carpeta",
-        )
+        self.pick("Import from another folder", "Importar desde otra carpeta")
     }
 
     pub fn settings_import_path_placeholder(self) -> &'static str {
@@ -1102,17 +1093,17 @@ impl Strings {
 
     pub fn support_detail(self) -> &'static str {
         self.pick(
-            "Obriva is open source. Star it on GitHub, share an idea, report a bug or help build it.",
-            "Obriva es de código abierto. Dale una estrella en GitHub, comparte una idea, reporta un error o ayuda a construirlo.",
+            "It is open source. A star, an idea or a bug report helps a lot.",
+            "Es de código abierto. Una estrella, una idea o un reporte de error ayudan mucho.",
         )
     }
 
     pub fn support_star(self) -> &'static str {
-        self.pick("★ Give a star", "★ Dar una estrella")
+        self.pick("Give a star", "Dar una estrella")
     }
 
     pub fn support_feedback(self) -> &'static str {
-        self.pick("Feedback & issues", "Comentarios y errores")
+        self.pick("Feedback", "Comentarios")
     }
 
     pub fn support_contribute(self) -> &'static str {
@@ -1130,8 +1121,138 @@ impl Strings {
         self.pick("License", "Licencia")
     }
 
-    pub fn settings_repository(self) -> &'static str {
-        self.pick("Repository", "Repositorio")
+    pub fn settings_appearance(self) -> &'static str {
+        self.pick("Appearance", "Apariencia")
+    }
+
+    pub fn settings_startup(self) -> &'static str {
+        self.pick("Startup", "Inicio")
+    }
+
+    pub fn settings_language_hint(self) -> &'static str {
+        self.pick(
+            "The language of the whole interface.",
+            "El idioma de toda la interfaz.",
+        )
+    }
+
+    pub fn settings_theme_hint(self) -> &'static str {
+        self.pick(
+            "Light, dark, or the one your system uses.",
+            "Claro, oscuro o el que usa tu sistema.",
+        )
+    }
+
+    pub fn settings_startup_view_hint(self) -> &'static str {
+        self.pick(
+            "What you see when Obriva opens.",
+            "Lo que ves al abrir Obriva.",
+        )
+    }
+
+    pub fn settings_show_changelog(self) -> &'static str {
+        self.pick("Show after an update", "Mostrar después de actualizar")
+    }
+
+    pub fn settings_show_changelog_hint(self) -> &'static str {
+        self.pick(
+            "Open the notes of each new version by themselves.",
+            "Abre las notas de cada versión nueva automáticamente.",
+        )
+    }
+
+    pub fn settings_changelog_open_hint(self) -> &'static str {
+        self.pick(
+            "Read what changed in each version.",
+            "Lee lo que cambió en cada versión.",
+        )
+    }
+
+    pub fn settings_defaults(self) -> &'static str {
+        self.pick("Defaults", "Valores predeterminados")
+    }
+
+    pub fn settings_agenda_group(self) -> &'static str {
+        self.pick("Agenda and reminders", "Agenda y recordatorios")
+    }
+
+    pub fn settings_default_board_hint(self) -> &'static str {
+        self.pick(
+            "How new projects start.",
+            "Cómo empiezan los proyectos nuevos.",
+        )
+    }
+
+    pub fn settings_default_priority_hint(self) -> &'static str {
+        self.pick(
+            "The priority given to new tasks.",
+            "La prioridad que reciben las tareas nuevas.",
+        )
+    }
+
+    pub fn settings_agenda_completed_hint(self) -> &'static str {
+        self.pick("Show them from the start.", "Muéstralas desde el inicio.")
+    }
+
+    pub fn settings_task_reminder_hint(self) -> &'static str {
+        self.pick(
+            "A notification about your pending tasks at this hour.",
+            "Un aviso sobre tus tareas pendientes a esta hora.",
+        )
+    }
+
+    pub fn settings_mcp_group(self) -> &'static str {
+        self.pick("MCP access", "Acceso por MCP")
+    }
+
+    pub fn settings_mcp_connect(self) -> &'static str {
+        self.pick("Connect an assistant", "Conectar un asistente")
+    }
+
+    pub fn settings_mcp_connect_off(self) -> &'static str {
+        self.pick(
+            "Turn on access to get the configuration.",
+            "Activa el acceso para obtener la configuración.",
+        )
+    }
+
+    pub fn settings_backups(self) -> &'static str {
+        self.pick("Backups", "Copias de seguridad")
+    }
+
+    pub fn settings_import(self) -> &'static str {
+        self.pick("Import", "Importar")
+    }
+
+    pub fn settings_backup_manual(self) -> &'static str {
+        self.pick("Manual backup", "Copia manual")
+    }
+
+    pub fn settings_backup_daily(self) -> &'static str {
+        self.pick("Daily backup", "Copia diaria")
+    }
+
+    pub fn settings_backup_before_import(self) -> &'static str {
+        self.pick("Before restoring", "Antes de restaurar")
+    }
+
+    pub fn settings_backup_before_delete(self) -> &'static str {
+        self.pick(
+            "Before an assistant deletion",
+            "Antes de un borrado de un asistente",
+        )
+    }
+
+    pub fn settings_changelog_history(self) -> &'static str {
+        self.pick("Release notes", "Historial de versiones")
+    }
+
+    pub fn settings_history_name(self) -> &'static str {
+        self.pick("Recent changes", "Cambios recientes")
+    }
+
+    pub fn changelog_silence(self) -> &'static str {
+        self.pick("Don't show again", "No mostrar de nuevo")
     }
 
     pub fn update_tarea_error(self, error: UpdateTareaError) -> &'static str {

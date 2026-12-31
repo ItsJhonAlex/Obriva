@@ -143,6 +143,15 @@ pub fn font_symbols() -> Font {
     }
 }
 
+/// Icon font that ships with Windows 10 and 11.
+pub fn font_icons() -> Font {
+    if cfg!(windows) {
+        Font::with_name("Segoe MDL2 Assets")
+    } else {
+        font()
+    }
+}
+
 pub fn strings() -> crate::i18n::Strings {
     crate::i18n::Strings::new(tokens().language)
 }
@@ -377,6 +386,34 @@ pub fn card_style(background: Color) -> container::Style {
     )
 }
 
+/// Card that groups related settings. It keeps a border in every theme,
+/// because shadows get cut inside scroll areas.
+pub fn group_style() -> container::Style {
+    container::Style {
+        background: Some(card_bg().into()),
+        text_color: Some(text_color()),
+        border: border::rounded(RADIUS_MENU)
+            .color(border_color())
+            .width(1.0),
+        ..container::Style::default()
+    }
+}
+
+/// Card outlined and lightly washed with the accent.
+pub fn accent_card_style() -> container::Style {
+    let wash = iced::gradient::Linear::new(iced::Radians(2.4))
+        .add_stop(0.0, tinted_card(accent_color(), 0.14))
+        .add_stop(1.0, tinted_card(accent_color(), 0.03));
+    container::Style {
+        background: Some(wash.into()),
+        text_color: Some(text_color()),
+        border: border::rounded(RADIUS_MENU)
+            .color(faded(accent_mark(), 0.55))
+            .width(1.0),
+        ..container::Style::default()
+    }
+}
+
 /// Menus and the dragged card.
 pub fn floating_style(radius: f32) -> container::Style {
     elevated(
@@ -478,6 +515,22 @@ fn filled_button(fill: Color, ink: Color, status: button::Status) -> button::Sty
 
 pub fn primary_button(status: button::Status) -> button::Style {
     filled_button(accent_color(), accent_text(), status)
+}
+
+/// Highlighted action that does not compete with the primary one.
+pub fn accent_button(status: button::Status) -> button::Style {
+    let amount = match status {
+        button::Status::Hovered => 0.28,
+        button::Status::Pressed => 0.36,
+        button::Status::Active | button::Status::Disabled => 0.20,
+    };
+    let mut style = button_style(
+        tinted_card(accent_color(), amount),
+        text_color(),
+        RADIUS_CONTROL,
+    );
+    style.border = style.border.color(accent_mark()).width(1.0);
+    style
 }
 
 pub fn danger_button(status: button::Status) -> button::Style {

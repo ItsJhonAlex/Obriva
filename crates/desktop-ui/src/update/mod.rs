@@ -230,6 +230,8 @@ impl TaskflowApp {
             | Message::ConfirmDeleteCita
             | Message::CancelDeleteCita => self.handle_cita_message(message),
             Message::OpenSettings
+            | Message::SelectSettingsCategory(_)
+            | Message::SetShowChangelog(_)
             | Message::SetLanguageSetting(_)
             | Message::SetThemeSetting(_)
             | Message::SetStartupView(_)
@@ -261,6 +263,7 @@ impl TaskflowApp {
             | Message::HistoryFocusChecked { .. } => self.handle_history_message(message),
             Message::OpenChangelog
             | Message::CloseChangelog
+            | Message::SilenceChangelog
             | Message::OpenProjectLink(_)
             | Message::ProjectLinkOpened(_) => self.handle_changelog_message(message),
             Message::Remote(_) | Message::RemoteBackedUp { .. } => {

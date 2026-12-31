@@ -173,6 +173,60 @@ pub struct BackupEntry {
     pub size: u64,
 }
 
+/// Why a backup was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackupKind {
+    Manual,
+    Daily,
+    BeforeImport,
+    BeforeDelete,
+}
+
+/// What the name of a backup written by Obriva says about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupOrigin {
+    pub kind: BackupKind,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    /// `HH:MM`. Daily backups do not have one.
+    pub time: Option<String>,
+}
+
+/// `None` for a file that Obriva did not name.
+pub fn backup_origin(filename: &str) -> Option<BackupOrigin> {
+    let stem = filename.strip_suffix(".json")?;
+    let (kind, stamp) = [
+        ("obriva-backup", BackupKind::Manual),
+        (DAILY_BACKUP_PREFIX, BackupKind::Daily),
+        ("obriva-pre-import", BackupKind::BeforeImport),
+        (PRE_DELETE_BACKUP_PREFIX, BackupKind::BeforeDelete),
+    ]
+    .into_iter()
+    .find_map(|(prefix, kind)| Some((kind, stem.strip_prefix(prefix)?.strip_prefix('-')?)))?;
+
+    let digits = |text: &str, len: usize| {
+        text.len() == len && text.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    let mut parts = stamp.split('-');
+    let day = parts.next().filter(|day| digits(day, 8))?;
+    let date = format!("{}-{}-{}", &day[..4], &day[4..6], &day[6..]);
+    if !taskflow_core::is_valid_iso_date(&date) {
+        return None;
+    }
+    let time = if kind == BackupKind::Daily {
+        None
+    } else {
+        let time = parts.next().filter(|time| digits(time, 6))?;
+        let time = format!("{}:{}", &time[..2], &time[2..4]);
+        taskflow_core::TimeOfDay::parse(&time)?;
+        Some(time)
+    };
+    let numbered = parts
+        .next()
+        .is_none_or(|n| !n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit()));
+    (numbered && parts.next().is_none()).then_some(BackupOrigin { kind, date, time })
+}
+
 /// Why a JSON backup could not be imported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupImportError {
@@ -867,6 +921,44 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_name_of_a_backup_tells_its_origin() {
+        let origin = |kind, time: Option<&str>| {
+            Some(BackupOrigin {
+                kind,
+                date: "2026-12-27".to_owned(),
+                time: time.map(str::to_owned),
+            })
+        };
+        assert_eq!(
+            backup_origin("obriva-backup-20261227-101500.json"),
+            origin(BackupKind::Manual, Some("10:15"))
+        );
+        assert_eq!(
+            backup_origin("obriva-auto-20261227.json"),
+            origin(BackupKind::Daily, None)
+        );
+        assert_eq!(
+            backup_origin("obriva-pre-import-20261227-090000-2.json"),
+            origin(BackupKind::BeforeImport, Some("09:00"))
+        );
+        assert_eq!(
+            backup_origin("obriva-pre-delete-20261227-235959.json"),
+            origin(BackupKind::BeforeDelete, Some("23:59"))
+        );
+        for other in [
+            "mine.json",
+            "obriva-pre-delete-notes.json",
+            "obriva-backup-20261227.json",
+            "obriva-backup-20261227-996000.json",
+            "obriva-auto-20261340.json",
+            "obriva-auto-2026122é.json",
+            "obriva-auto-20261227-x.json",
+        ] {
+            assert_eq!(backup_origin(other), None, "{other}");
+        }
     }
 
     #[test]

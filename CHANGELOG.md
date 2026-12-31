@@ -13,7 +13,7 @@ What changed in each version of Obriva. The app shows these notes after an updat
 - **Reminders.** Windows notifications before each appointment and once a day for due tasks. Closing the window leaves Obriva next to the clock.
 - **Search and quick capture.** `Ctrl+K` finds anything and runs commands. `Ctrl+N` creates a task from any view.
 - **Undo and redo.** `Ctrl+Z` and `Ctrl+Y` work on changes to your spaces, projects, tasks and appointments.
-- **Settings.** Choose the language, theme, startup view and defaults, and create or restore backups (`Ctrl+,`).
+- **Settings.** Organized by category, where you choose the language, theme, startup view and defaults, and create or restore backups (`Ctrl+,`).
 - **Assistants (MCP).** Optionally let an assistant such as Cursor or Claude read and change your workspace. Turn it on in Settings.
 
 ### Improvements
@@ -23,4 +23,4 @@ What changed in each version of Obriva. The app shows these notes after an updat
 - **Kanban.** Drop cards exactly where you want them, scroll the board while dragging, and set an optional card limit for each column.
 - **Keyboard and pickers.** Move through tasks with the arrow keys, open them with `Enter` and complete them with `Space`. Pick dates and times from a calendar or a list.
 - **Safer data.** Obriva saves a backup every day and before updating its database, runs only once at a time, and asks before deleting a project or discarding unsaved changes.
-- **What's new.** This window appears after each update. You can open it again from Settings.
+- **What's new.** This window appears after each update. You can turn it off, and open it again from Settings.

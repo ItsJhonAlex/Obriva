@@ -13,7 +13,7 @@ Lo que cambió en cada versión de Obriva. La aplicación muestra estas notas de
 - **Recordatorios.** Notificaciones de Windows antes de cada cita y una vez al día para las tareas que vencen. Al cerrar la ventana, Obriva se queda junto al reloj.
 - **Búsqueda y captura rápida.** `Ctrl+K` encuentra cualquier cosa y ejecuta comandos. `Ctrl+N` crea una tarea desde cualquier vista.
 - **Deshacer y rehacer.** `Ctrl+Z` y `Ctrl+Y` funcionan con los cambios en tus entornos, proyectos, tareas y citas.
-- **Configuración.** Elige el idioma, el tema, la vista al iniciar y los valores predeterminados, y crea o restaura copias de seguridad (`Ctrl+,`).
+- **Configuración.** Organizada por categorías, donde eliges el idioma, el tema, la vista al iniciar y los valores predeterminados, y creas o restauras copias de seguridad (`Ctrl+,`).
 - **Asistentes (MCP).** Si quieres, deja que un asistente como Cursor o Claude lea y cambie tus datos. Se activa en Configuración.
 
 ### Mejoras
@@ -23,4 +23,4 @@ Lo que cambió en cada versión de Obriva. La aplicación muestra estas notas de
 - **Kanban.** Suelta las tarjetas justo donde quieras, desplaza el tablero mientras arrastras y pon un límite opcional de tarjetas en cada columna.
 - **Teclado y selectores.** Muévete entre tareas con las flechas, ábrelas con `Enter` y complétalas con `Espacio`. Elige fechas y horas en un calendario o en una lista.
 - **Datos más seguros.** Obriva guarda una copia de seguridad cada día y antes de actualizar su base de datos, se abre una sola vez y pregunta antes de borrar un proyecto o descartar cambios sin guardar.
-- **Novedades.** Esta ventana aparece después de cada actualización. Puedes volver a abrirla desde Configuración.
+- **Novedades.** Esta ventana aparece después de cada actualización. Puedes desactivarla y volver a abrirla desde Configuración.

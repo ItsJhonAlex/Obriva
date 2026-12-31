@@ -11,5 +11,6 @@ pub mod navigation;
 pub mod palette;
 pub mod picker;
 pub mod ring;
+pub mod settings;
 pub mod shortcuts;
 pub mod sidebar;

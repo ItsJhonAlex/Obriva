@@ -267,6 +267,43 @@ pub(super) fn today_mark<'a>(color: Color, diameter: f32) -> Element<'a, Message
         .into()
 }
 
+/// The Obriva logo, redrawn from `assets/obriva.svg`. It keeps its own
+/// colours in every theme.
+pub(super) fn logo<'a>(size: f32) -> Element<'a, Message> {
+    // Measures of the 256 px drawing.
+    let unit = scaled(size) / 256.0;
+    let cyan = Color::from_rgb8(0x3C, 0xF8, 0xFC);
+    let lines = [
+        (84.0, Color::from_rgb8(0xE8, 0xFF, 0xFD)),
+        (62.0, Color::from_rgb8(0x9B, 0xED, 0xEA)),
+        (44.0, cyan),
+    ]
+    .map(|(width, color)| {
+        container(space())
+            .width(width * unit)
+            .height(12.0 * unit)
+            .style(move |_| fill_style(color, 6.0 * unit))
+            .into()
+    });
+    let ring = container(column(lines).spacing(12.0 * unit))
+        .center(158.0 * unit)
+        .style(move |_| container::Style {
+            border: border::rounded(79.0 * unit).color(cyan).width(18.0 * unit),
+            ..container::Style::default()
+        });
+    let background = iced::gradient::Linear::new(iced::Radians(2.4))
+        .add_stop(0.0, Color::from_rgb8(0x12, 0x34, 0x3A))
+        .add_stop(1.0, Color::from_rgb8(0x0B, 0x1C, 0x22));
+    container(ring)
+        .center(256.0 * unit)
+        .style(move |_| container::Style {
+            background: Some(background.into()),
+            border: border::rounded(56.0 * unit),
+            ..container::Style::default()
+        })
+        .into()
+}
+
 /// Solid coloured dot for projects and spaces.
 pub(super) fn dot<'a>(color: Color, size: f32) -> Element<'a, Message> {
     container(space())
@@ -298,7 +335,101 @@ pub(super) fn hairline<'a>(vertical: bool) -> Element<'a, Message> {
         .into()
 }
 
+// --- Icons ---------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Icon {
+    Settings,
+    Tasks,
+    Assistant,
+    Data,
+    Info,
+    Star,
+    Feedback,
+    Code,
+    External,
+    Copy,
+    Folder,
+    Refresh,
+    Undo,
+    Redo,
+}
+
+/// Icon that takes the colour of its button unless one is set.
+pub(super) fn icon<'a>(icon: Icon, size: f32) -> Text<'a> {
+    let (windows, other) = match icon {
+        Icon::Settings => ("\u{E713}", "⚙"),
+        Icon::Tasks => ("\u{E9D5}", "✓"),
+        Icon::Assistant => ("\u{E99A}", "☺"),
+        Icon::Data => ("\u{E74E}", "▤"),
+        Icon::Info => ("\u{E946}", "ⓘ"),
+        Icon::Star => ("\u{E735}", "★"),
+        Icon::Feedback => ("\u{E8BD}", "✎"),
+        Icon::Code => ("\u{E943}", "‹›"),
+        Icon::External => ("\u{E8A7}", "↗"),
+        Icon::Copy => ("\u{E8C8}", "⧉"),
+        Icon::Folder => ("\u{E8B7}", "▭"),
+        Icon::Refresh => ("\u{E72C}", "↻"),
+        Icon::Undo => ("\u{E7A7}", "↶"),
+        Icon::Redo => ("\u{E7A6}", "↷"),
+    };
+    text(if cfg!(windows) { windows } else { other })
+        .size(scaled(size))
+        .line_height(1.0)
+        .font(font_icons())
+}
+
 // --- Buttons -------------------------------------------------------------
+
+fn with_icon<'a>(glyph: Text<'a>, content: Text<'a>) -> Element<'a, Message> {
+    row![glyph, content].spacing(8).align_y(iced::Center).into()
+}
+
+/// Highlighted action beside a primary one.
+pub(super) fn accent_action<'a>(
+    glyph: Icon,
+    content: &'a str,
+    message: Message,
+) -> Button<'a, Message> {
+    button(with_icon(
+        icon(glyph, CONTROL).color(accent_mark()),
+        action_label(content),
+    ))
+    .padding([7, 12])
+    .on_press(message)
+    .style(|_, status| accent_button(status))
+}
+
+/// [`outline`] with an icon before the text.
+pub(super) fn outline_action<'a>(
+    glyph: Icon,
+    content: &'a str,
+    message: impl Into<Option<Message>>,
+) -> Button<'a, Message> {
+    button(with_icon(
+        icon(glyph, CONTROL),
+        text(content).size(scaled(CONTROL)).font(font()),
+    ))
+    .padding([7, 12])
+    .on_press_maybe(message.into())
+    .style(|_, status| outline_button(status))
+}
+
+/// [`quiet`] with an icon before the text.
+pub(super) fn quiet_action<'a>(
+    glyph: Icon,
+    content: &'a str,
+    color: Color,
+    message: Message,
+) -> Button<'a, Message> {
+    button(with_icon(
+        icon(glyph, CONTROL).color(color),
+        label(content, CONTROL, color),
+    ))
+    .padding([7, 10])
+    .on_press(message)
+    .style(|_, status| ghost_button(Color::TRANSPARENT, RADIUS_CONTROL, status))
+}
 
 /// Square button with a single glyph.
 pub(super) fn icon_button<'a>(
