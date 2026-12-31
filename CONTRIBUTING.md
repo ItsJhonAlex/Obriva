@@ -177,8 +177,8 @@ Releases are built by GitHub Actions (see [`.github/workflows/release.yml`](.git
    git push origin vX.Y.Z
    ```
 
-3. The workflow runs on `windows-latest`, checks that the tag matches `Cargo.toml` and has notes in both changelogs, builds `obriva.exe` for `x86_64-pc-windows-msvc` with `cargo build --release --locked -p desktop-ui`, packages `obriva-windows-x64.zip` with `obriva.exe` at the zip root, and publishes a GitHub Release containing the notes from `CHANGELOG.md`, the zip, and `assets/obriva.png`.
-4. Copy the **SHA-256** and **size in bytes** printed in the workflow log or job summary.
+3. The workflow runs on `windows-latest`, checks that the tag matches `Cargo.toml` and has notes in both changelogs, builds `obriva.exe` for `x86_64-pc-windows-msvc` with `cargo build --release --locked -p desktop-ui`, packages `obriva-windows-x64.zip` with `obriva.exe` at the zip root, writes `SHA256SUMS.txt`, and publishes a GitHub Release containing the notes from `CHANGELOG.md`, the zip, `assets/obriva.png`, and `SHA256SUMS.txt`.
+4. Copy the **SHA-256** from `SHA256SUMS.txt` and the **size in bytes** printed in the workflow log or job summary. The hash in that file is the one that belongs in `addons.json`.
 
 rustyfiles controls add-on updates from its `addons.json`; add-ons must not update themselves. After each release, open a pull request against [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles) following its [`docs/addons.md`](https://github.com/gelenmedya/rustyfiles/blob/main/docs/addons.md):
 

@@ -67,11 +67,13 @@ Until then, you can install Obriva from a GitHub Release or build it from source
 2. Extract the zip. It contains a single `obriva.exe` at its root.
 3. Run `obriva.exe`.
 
-Every release is built by GitHub Actions on `windows-latest`, and the workflow prints the archive's SHA-256 and size in bytes. To verify your download:
+Every release is built by GitHub Actions on `windows-latest` and publishes `SHA256SUMS.txt` with the zip's SHA-256. The workflow also prints that hash and the size in bytes. To verify your download:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\obriva-windows-x64.zip
 ```
+
+Compare the hash with the line for `obriva-windows-x64.zip` in `SHA256SUMS.txt`.
 
 ### 3. Build from source
 
@@ -258,7 +260,7 @@ Obriva/
 
 ## Releases and the rustyfiles add-on list
 
-Pushing a `v*` tag such as `v0.2.0` starts the release workflow. It checks that the tag matches the version in `Cargo.toml` and has notes in [CHANGELOG.md](CHANGELOG.md) and [CHANGELOG.es.md](CHANGELOG.es.md), builds `obriva.exe` for `x86_64-pc-windows-msvc`, packages `obriva-windows-x64.zip`, prints the SHA-256 and size, and publishes a GitHub Release with those notes, the zip, and `obriva.png`.
+Pushing a `v*` tag such as `v0.2.0` starts the release workflow. It checks that the tag matches the version in `Cargo.toml` and has notes in [CHANGELOG.md](CHANGELOG.md) and [CHANGELOG.es.md](CHANGELOG.es.md), builds `obriva.exe` for `x86_64-pc-windows-msvc`, packages `obriva-windows-x64.zip`, writes `SHA256SUMS.txt`, prints the SHA-256 and size, and publishes a GitHub Release with those notes, the zip, `obriva.png`, and `SHA256SUMS.txt`.
 
 The first time Obriva opens after an update, it shows what changed since the version you last used. **Don't show again** stops it from opening by itself; turn it back on in **Settings → General**. You can always read the notes from **Settings → About**.
 

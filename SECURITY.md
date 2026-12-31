@@ -45,10 +45,10 @@ Text stored in tasks, notes, or appointments reaches the assistant. The server t
 ## Release integrity
 
 - Release archives are built by this repository's [GitHub Actions workflow](.github/workflows/release.yml) on `windows-latest` for `x86_64-pc-windows-msvc`, using `cargo build --release --locked`.
-- Each release publishes `obriva-windows-x64.zip` and `obriva.png`, and the workflow records the zip's **SHA-256** and **size in bytes**.
+- Each release publishes `obriva-windows-x64.zip`, `obriva.png`, and `SHA256SUMS.txt`. The checksum file holds the zip's **SHA-256**, and the workflow also records that hash and the **size in bytes**.
 - The rustyfiles add-on list pins the SHA-256 and size of each Obriva release, and rustyfiles verifies the download before installing it.
 
-To verify a download yourself, compare the result with the value reported by the release workflow or by the GitHub release asset digest:
+To verify a download yourself, compare the result with the line for `obriva-windows-x64.zip` in the release `SHA256SUMS.txt`, or with the GitHub release asset digest:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\obriva-windows-x64.zip

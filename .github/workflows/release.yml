@@ -66,7 +66,9 @@ jobs:
           $size = (Get-Item $zip).Length
           Write-Host "SHA-256: $hash"
           Write-Host "Size (bytes): $size"
-          "sha256=$hash" | Out-File -FilePath sha256.txt -Encoding ascii
+          $sums = "$hash  $zip`n"
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "SHA256SUMS.txt"), $sums, [System.Text.Encoding]::ASCII)
+          Write-Host (Get-Content -Raw SHA256SUMS.txt)
           "size=$size" | Out-File -FilePath size.txt -Encoding ascii
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "SHA-256: ``$hash``"
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Size (bytes): $size"
@@ -81,4 +83,5 @@ jobs:
             --title "Obriva $($env:GITHUB_REF_NAME.TrimStart('v'))" `
             --notes-file (Join-Path $env:RUNNER_TEMP "notes.md") `
             obriva-windows-x64.zip `
-            assets/obriva.png
+            assets/obriva.png `
+            SHA256SUMS.txt
