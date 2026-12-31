@@ -11,6 +11,7 @@ By participating in this project you agree to keep discussions respectful and co
 - [Development commands](#development-commands)
 - [Workspace layout and crate boundaries](#workspace-layout-and-crate-boundaries)
 - [Project rules](#project-rules)
+- [Working on the MCP server](#working-on-the-mcp-server)
 - [Code style](#code-style)
 - [Commits and pull requests](#commits-and-pull-requests)
 - [Releases and the rustyfiles add-on list](#releases-and-the-rustyfiles-add-on-list)
@@ -86,12 +87,13 @@ Obriva is split into focused crates so that domain logic, storage, and UI stay i
 | Crate | Path | What belongs here |
 | --- | --- | --- |
 | `taskflow-core` | `crates/taskflow-core` | **Domain logic.** Spaces (`entorno`), projects (`proyecto`), tasks (`tarea`), appointments (`cita`), Kanban columns, Agenda/Calendar queries, recurrence, and the `Workspace` with its validation rules. Pure Rust: no SQLite, no `iced`. |
-| `taskflow-store` | `crates/taskflow-store` | **Persistence.** SQLite schema, migrations, loading and saving the workspace, UI preferences, database path resolution, and the TaskFlow → Obriva data migration. |
-| `taskflow-ui` | `crates/taskflow-ui` | **Framework-independent UI state.** Sidebar state and placement, menu positioning, Kanban drag-and-drop logic, Agenda/Calendar state, undo history, and keyboard shortcut mapping. No `iced`. |
-| `desktop-ui` | `crates/desktop-ui` | **Desktop shell.** The `iced` 0.14 application that produces `obriva`: messages, views, dialogs, persistence scheduling, settings, JSON backups, CLI parsing, window icon, Windows materials, and the live rustyfiles `look.json` integration. |
-| `mcp-server` | `crates/mcp-server` | **MCP entry point.** Currently a scaffold that links `taskflow-core` and `taskflow-store`; future MCP tools belong here. |
+| `taskflow-ops` | `crates/taskflow-ops` | **Assistant operations.** Request parameters, validation, query results, deletion summaries, and the confirmation code. `execute` applies one `Operation` to a copy of the `Workspace`. No SQLite, UI, or I/O. |
+| `taskflow-store` | `crates/taskflow-store` | **Persistence.** SQLite schema, migrations, loading and saving the workspace, UI preferences, JSON backups and their rotation, database path resolution, and the TaskFlow → Obriva data migration. |
+| `taskflow-ui` | `crates/taskflow-ui` | **Framework-independent UI state.** Sidebar state and placement, menu positioning, Kanban drag-and-drop logic, Agenda/Calendar state, undo history, keyboard shortcut mapping, and which items the user is working on. No `iced`. |
+| `desktop-ui` | `crates/desktop-ui` | **Desktop shell.** The `iced` 0.14 application that produces `obriva`: messages, views, dialogs, persistence scheduling, settings, backup actions, CLI parsing, window icon, Windows materials, the live rustyfiles `look.json` integration, and handling assistant requests while the app is open. |
+| `mcp-server` | `crates/mcp-server` | **MCP server.** A library that `obriva --mcp` starts: the tool table, the MCP protocol over stdio, the named pipe to the open app, database access while the app is closed, and shutdown on uninstall. |
 
-Dependencies flow inward: `desktop-ui` and `mcp-server` depend on the library crates, and `taskflow-core` depends on nothing else in the workspace.
+Dependencies flow inward: `desktop-ui` depends on every library crate, including `mcp-server`, and `taskflow-core` depends on nothing else in the workspace. `taskflow-ops` depends only on `taskflow-core`.
 
 ## Project rules
 
@@ -100,9 +102,48 @@ Dependencies flow inward: `desktop-ui` and `mcp-server` depend on the library cr
 - SQLite access and migrations live in `taskflow-store`. Never open the database from `taskflow-core`.
 - Avoid unnecessary blocking I/O in the UI `update()` path. Persist only when the workspace or UI preferences actually change. Keep settings, backup, and `look.json` disk work off that path.
 - Keep existing behaviour intact: keyboard shortcuts, the checklist, Kanban drag-and-drop, Agenda, Calendar, appointments, and the SQLite schema (add migrations rather than breaking existing databases).
-- Desktop UI tests must keep persistence disabled so they never write the real `%APPDATA%\Obriva` database.
+- Desktop UI tests must keep persistence disabled so they never write the real `%APPDATA%\Obriva` database. MCP server tests use a temporary folder.
 - UI text follows `look.json` and must be provided in both **English** and **Spanish**. The window title is **Obriva**.
 - Obriva must stay local-first: do not add network requests, telemetry, or OS integration such as Run keys or scheduled tasks.
+
+## Working on the MCP server
+
+Each call goes through `route::call` in `crates/mcp-server/src/route.rs`. It checks that access is on, then tries the open app over a named pipe (`update/remote.rs` in `desktop-ui`). If no app answers, `offline.rs` takes the instance lock and uses the database. Both paths run `taskflow_ops::execute`.
+
+### Adding a tool
+
+1. Add its parameters and an `Operation` variant in `crates/taskflow-ops/src/request.rs`. Update `reads` and `deletes` there, and `targets` in `target.rs`.
+2. Implement it in `query.rs` or `change.rs`, using the rules in `taskflow-core`, and dispatch it from `execute` in `lib.rs`.
+3. Add it to the table in `crates/mcp-server/src/tools.rs` with the same name. Its schema comes from the parameter type, so doc comments on fields become the descriptions the assistant reads.
+4. Update the tests and the tool list in `README.md`.
+
+Tool names, descriptions, and errors are in English. An error says what happened and what to do next.
+
+### Rules
+
+- Access stays off by default. Read it only through `mcp_server::is_allowed_by`, so the app and the server agree.
+- Every assistant change goes through `taskflow_ops::execute`, which is where the confirmation for `delete_space` and `delete_project` lives.
+- The confirmation code makes the assistant see what would be lost. It does not guarantee that the assistant asks the user, so never rely on it as a security check.
+- Before saving the result of an operation that deletes, write a backup with `write_pre_delete_backup`. If that fails, do not delete.
+- With the app closed, hold `acquire_instance_lock` for the whole call, queries included, and release it afterwards.
+- Do not retry a change when the connection to the app was lost after sending it.
+- The named pipe exists only while access is on, accepts only the current user, and rejects remote clients. Invalid input must return an error, because release builds use `panic = "abort"`. Raise `VERSION` in `channel/wire.rs` when the other side could misunderstand a message.
+- If you add an editor or a draft in the UI, include it in `in_use()` in `update/remote.rs` so an assistant cannot overwrite it.
+- In `--mcp` mode, stdout carries only the protocol. Write errors to stderr.
+- Keep `rmcp` with `default-features = false` and the stdio transport only. Do not add HTTP transports or network ports.
+
+### Trying it by hand
+
+Use a temporary data folder so you do not touch your own tasks. In PowerShell:
+
+```powershell
+$env:APPDATA = Join-Path $env:TEMP "obriva-dev"
+New-Item -ItemType Directory -Force (Join-Path $env:APPDATA "Obriva") | Out-Null
+Set-Content -Encoding ascii (Join-Path $env:APPDATA "Obriva\settings.json") '{"mcp_access": true}'
+cargo run -p desktop-ui
+```
+
+To connect an assistant to the same data, add `"env": { "APPDATA": "<that folder>" }` to its `obriva` entry. Check the change with Obriva closed, open, and in the tray.
 
 ## Code style
 
