@@ -178,12 +178,15 @@ Releases are built by GitHub Actions (see [`.github/workflows/release.yml`](.git
    ```
 
 3. The workflow runs on `windows-latest`, checks that the tag matches `Cargo.toml` and has notes in both changelogs, builds `obriva.exe` for `x86_64-pc-windows-msvc` with `cargo build --release --locked -p desktop-ui`, packages `obriva-windows-x64.zip` with `obriva.exe` at the zip root, writes `SHA256SUMS.txt`, and publishes a GitHub Release containing the notes from `CHANGELOG.md`, the zip, `assets/obriva.png`, and `SHA256SUMS.txt`.
-4. Copy the **SHA-256** from `SHA256SUMS.txt` and the **size in bytes** printed in the workflow log or job summary. The hash in that file is the one that belongs in `addons.json`.
+4. A second job uploads the zip and `obriva.exe` to VirusTotal, updates only `version`, `url`, `sha256`, `size`, and `icon` in the Obriva entry of `ItsJhonAlex/rustyfiles`, and pushes the branch `obriva-X.Y.Z`. The job summary contains the pull request title `Obriva in the add-on list is X.Y.Z`, the release hash and size, and both VirusTotal links. Open that pull request yourself against [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles). The job does not open it.
+5. The second job needs two repository secrets: `VIRUSTOTAL_API_KEY` and `RUSTYFILES_FORK_TOKEN` (a PAT that can push to the rustyfiles fork). If either secret is missing, the GitHub Release stays published and the second job fails.
+
+A manual `workflow_dispatch` run builds and packages the zip without publishing a release and without running the rustyfiles job.
 
 rustyfiles controls add-on updates from its `addons.json`; add-ons must not update themselves. After each release, open a pull request against [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles) following its [`docs/addons.md`](https://github.com/gelenmedya/rustyfiles/blob/main/docs/addons.md):
 
 - **First listing:** title `Obriva joins the add-on list`.
-- **Updates:** title `Obriva in the add-on list is X.Y.Z`, changing only `version`, `url`, `sha256`, and `size` in the Obriva entry.
+- **Updates:** title `Obriva in the add-on list is X.Y.Z`, changing only `version`, `url`, `sha256`, `size`, and `icon` in the Obriva entry.
 
 Manifest entry template (replace the version, SHA-256, and size):
 

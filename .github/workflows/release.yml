@@ -72,6 +72,7 @@ jobs:
           "size=$size" | Out-File -FilePath size.txt -Encoding ascii
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "SHA-256: ``$hash``"
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Size (bytes): $size"
+          Copy-Item "target/x86_64-pc-windows-msvc/release/obriva.exe" "obriva.exe"
 
       - name: Publish GitHub Release
         if: github.event_name == 'push'
@@ -85,3 +86,39 @@ jobs:
             obriva-windows-x64.zip `
             assets/obriva.png `
             SHA256SUMS.txt
+
+      - name: Upload release artifacts
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: obriva-release
+          path: |
+            obriva-windows-x64.zip
+            obriva.exe
+            SHA256SUMS.txt
+          if-no-files-found: error
+
+  prepare-rustyfiles-pr:
+    needs: windows-x64
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: obriva-release
+
+      - name: Prepare rustyfiles branch
+        env:
+          VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
+          RUSTYFILES_FORK_TOKEN: ${{ secrets.RUSTYFILES_FORK_TOKEN }}
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          ./scripts/prepare-rustyfiles-pr.ps1 `
+            -Version $version `
+            -ZipPath "obriva-windows-x64.zip" `
+            -ExePath "obriva.exe" `
+            -SumsPath "SHA256SUMS.txt"
