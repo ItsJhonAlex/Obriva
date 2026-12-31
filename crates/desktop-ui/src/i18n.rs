@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::sync::OnceLock;
 
 use taskflow_core::{
     AgendaBucket, AgendaScope, CitaError, CreateEntornoError, CreateProyectoError,
@@ -6,6 +7,7 @@ use taskflow_core::{
     RecurrenceUnit, SearchTarget, SubtareaError, UpdateTareaError,
 };
 use taskflow_store::{LoadError, SaveError};
+use taskflow_ui::changelog::{self, Release};
 use taskflow_ui::sidebar::SidebarPosition;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1064,6 +1066,34 @@ impl Strings {
 
     pub fn settings_version(self) -> &'static str {
         self.pick("Version", "Versión")
+    }
+
+    /// The release notes in this language. They ship inside the executable.
+    pub fn changelog(self) -> &'static [Release] {
+        static EN: OnceLock<Vec<Release>> = OnceLock::new();
+        static ES: OnceLock<Vec<Release>> = OnceLock::new();
+        let parsed = match self.language {
+            Language::En => &EN,
+            Language::Es => &ES,
+        };
+        parsed.get_or_init(|| {
+            changelog::parse(self.pick(
+                include_str!("../../../CHANGELOG.md"),
+                include_str!("../../../CHANGELOG.es.md"),
+            ))
+        })
+    }
+
+    pub fn changelog_title(self) -> &'static str {
+        self.pick("What's new", "Novedades")
+    }
+
+    pub fn changelog_open(self) -> &'static str {
+        self.pick("See what's new", "Ver novedades")
+    }
+
+    pub fn changelog_close(self) -> &'static str {
+        self.pick("Got it", "Entendido")
     }
 
     pub fn settings_license(self) -> &'static str {

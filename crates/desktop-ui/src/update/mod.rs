@@ -2,6 +2,7 @@ mod agenda;
 mod background;
 mod calendar;
 mod capture;
+mod changelog;
 mod cita;
 mod entorno;
 mod history;
@@ -18,6 +19,7 @@ mod tarea;
 
 use iced::Task;
 
+pub(crate) use changelog::ChangelogState;
 pub(crate) use kanban_scroll::KanbanScroll;
 pub(crate) use palette::PaletteRow;
 pub(crate) use remote::RemoteState;
@@ -27,6 +29,9 @@ use crate::message::Message;
 
 impl TaskflowApp {
     pub(crate) fn handle_message(&mut self, message: Message) -> Task<Message> {
+        if let Some(task) = self.changelog_key(&message) {
+            return task;
+        }
         if self.would_discard_changes(&message) {
             self.confirming_discard = Some(message);
             return Task::none();
@@ -254,6 +259,9 @@ impl TaskflowApp {
             | Message::UndoShortcut
             | Message::RedoShortcut
             | Message::HistoryFocusChecked { .. } => self.handle_history_message(message),
+            Message::OpenChangelog | Message::CloseChangelog => {
+                self.handle_changelog_message(message)
+            }
             Message::Remote(_) | Message::RemoteBackedUp { .. } => {
                 self.handle_remote_message(message)
             }
@@ -269,6 +277,7 @@ impl TaskflowApp {
                 Task::batch([
                     crate::app::apply_material(&self.look),
                     self.start_daily_backup(),
+                    self.remember_version_if_due(),
                 ])
             }
             Message::Frame(now) => {

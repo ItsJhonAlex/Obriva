@@ -479,6 +479,7 @@ fn about_section<'a>() -> Element<'a, Message> {
             ]
             .spacing(4)
             .into(),
+            outline(s.changelog_open(), Message::OpenChangelog).into(),
         ],
     )
 }

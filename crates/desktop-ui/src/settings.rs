@@ -9,6 +9,7 @@ pub use taskflow_store::{
     BackupEntry, BackupImportError, DAILY_BACKUPS_KEPT, ImportedBackup, import_json_backup,
     list_json_backups, local_timestamp, write_backup, write_daily_backup,
 };
+use taskflow_ui::changelog::Version;
 
 use crate::i18n::Language;
 
@@ -129,6 +130,8 @@ pub struct AppSettings {
     pub task_reminder_hour: Option<u8>,
     /// Whether an assistant can read and change the workspace through MCP.
     pub mcp_access: bool,
+    /// Newest version whose release notes the user has seen.
+    pub last_seen_version: Option<Version>,
 }
 
 /// Stored instead of an hour when the reminder is turned off.
@@ -145,6 +148,7 @@ impl Default for AppSettings {
             agenda_show_completed: false,
             task_reminder_hour: Some(9),
             mcp_access: false,
+            last_seen_version: None,
         }
     }
 }
@@ -169,6 +173,9 @@ struct SettingsFile {
     /// Only written here: `mcp_server::is_allowed_by` reads it.
     #[serde(default, skip_deserializing)]
     mcp_access: bool,
+    /// Any value, so that a wrong one does not discard the other settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_seen_version: Option<serde_json::Value>,
 }
 
 fn task_reminder_from_key(value: &str) -> Option<u8> {
@@ -195,6 +202,9 @@ impl AppSettings {
                 |hour| format!("{hour:02}:00"),
             )),
             mcp_access: self.mcp_access,
+            last_seen_version: self
+                .last_seen_version
+                .map(|version| version.to_string().into()),
         };
         let mut json = serde_json::to_string_pretty(&file).unwrap_or_else(|_| "{}".to_owned());
         json.push('\n');
@@ -245,6 +255,11 @@ impl AppSettings {
                 .as_deref()
                 .map_or(defaults.task_reminder_hour, task_reminder_from_key),
             mcp_access: defaults.mcp_access,
+            last_seen_version: file
+                .last_seen_version
+                .as_ref()
+                .and_then(serde_json::Value::as_str)
+                .and_then(Version::parse),
         }
     }
 }
@@ -266,6 +281,15 @@ pub fn load_settings(path: &Path) -> AppSettings {
     match fs::read_to_string(path) {
         Ok(raw) => AppSettings::from_json(raw.trim_start_matches('\u{feff}')),
         Err(_) => AppSettings::default(),
+    }
+}
+
+/// Whether saving on its own would not replace a file that could not be read,
+/// which the user may have written by hand.
+pub fn settings_can_be_updated(path: &Path) -> bool {
+    match fs::read_to_string(path) {
+        Ok(raw) => serde_json::from_str::<SettingsFile>(raw.trim_start_matches('\u{feff}')).is_ok(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     }
 }
 
@@ -433,6 +457,7 @@ mod tests {
             agenda_show_completed: true,
             task_reminder_hour: Some(18),
             mcp_access: true,
+            last_seen_version: Some(Version::new(0, 2, 0)),
         };
         assert_eq!(AppSettings::from_json(&settings.to_json()), settings);
 
@@ -484,9 +509,23 @@ mod tests {
         let dir = temp_dir("load");
         let path = dir.join(SETTINGS_FILE);
         assert_eq!(load_settings(&path), AppSettings::default());
+        assert!(settings_can_be_updated(&path));
         fs::write(&path, "garbage").unwrap();
         assert_eq!(load_settings(&path), AppSettings::default());
+        assert!(!settings_can_be_updated(&path));
+        fs::write(&path, "\u{feff}{}").unwrap();
+        assert!(settings_can_be_updated(&path));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_wrong_seen_version_keeps_the_other_settings() {
+        for value in [r#""soon""#, "2", "null"] {
+            let raw = format!(r#"{{ "language": "es", "last_seen_version": {value} }}"#);
+            let settings = AppSettings::from_json(&raw);
+            assert_eq!(settings.language, LanguageSetting::Spanish);
+            assert_eq!(settings.last_seen_version, None);
+        }
     }
 
     #[test]

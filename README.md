@@ -249,6 +249,8 @@ Obriva/
 │   └── mcp-server/         # MCP server for obriva --mcp
 ├── .github/workflows/      # release workflow
 ├── AGENTS.md
+├── CHANGELOG.md
+├── CHANGELOG.es.md
 ├── CONTRIBUTING.md
 ├── SECURITY.md
 └── LICENSE
@@ -256,7 +258,9 @@ Obriva/
 
 ## Releases and the rustyfiles add-on list
 
-Pushing a `v*` tag such as `v0.1.2` starts the release workflow. It builds `obriva.exe` for `x86_64-pc-windows-msvc`, packages `obriva-windows-x64.zip`, prints the SHA-256 and size, and publishes a GitHub Release with the zip and `obriva.png`.
+Pushing a `v*` tag such as `v0.2.0` starts the release workflow. It checks that the tag matches the version in `Cargo.toml` and has notes in [CHANGELOG.md](CHANGELOG.md) and [CHANGELOG.es.md](CHANGELOG.es.md), builds `obriva.exe` for `x86_64-pc-windows-msvc`, packages `obriva-windows-x64.zip`, prints the SHA-256 and size, and publishes a GitHub Release with those notes, the zip, and `obriva.png`.
+
+The first time Obriva opens after an update, it shows what changed since the version you last used. You can read the notes again from **Settings → About**.
 
 rustyfiles does not let add-ons update themselves; versions are pinned in its `addons.json`. Every new Obriva release therefore needs a pull request to [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles) that updates `version`, `url`, `sha256`, and `size` in the Obriva entry. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full process and the manifest template.
 

@@ -1,0 +1,218 @@
+//! Release notes shown after an update or from Settings.
+
+use iced::Task;
+use iced::widget::operation::{self, AbsoluteOffset};
+use taskflow_ui::changelog::{self, Shown, Startup, Version};
+use taskflow_ui::navigation::Direction;
+
+use crate::app::{CHANGELOG_LIST_ID, TaskflowApp};
+use crate::message::Message;
+use crate::theme::strings;
+
+/// Pixels moved by each press of an arrow key.
+const SCROLL_STEP: f32 = 60.0;
+
+#[derive(Default)]
+pub(crate) struct ChangelogState {
+    pub(crate) shown: Option<Shown>,
+    /// Version to remember once the notes of this update are closed.
+    unseen: Option<Version>,
+    /// Version to remember as soon as the window is ready.
+    to_remember: Option<Version>,
+}
+
+fn current_version() -> Option<Version> {
+    Version::parse(env!("CARGO_PKG_VERSION"))
+}
+
+impl TaskflowApp {
+    /// Decides whether this start follows an update. Call it after loading
+    /// the settings.
+    pub(crate) fn check_for_update(&mut self, used_before: bool) {
+        // The notes would cover the error.
+        if self.load_failed() {
+            return;
+        }
+        let Some(current) = current_version() else {
+            return;
+        };
+        match changelog::on_startup(
+            self.settings.last_seen_version,
+            used_before,
+            current,
+            strings().changelog(),
+        ) {
+            Startup::Nothing => {}
+            Startup::Remember => self.changelog.to_remember = Some(current),
+            Startup::Show(shown) => {
+                self.changelog.shown = Some(shown);
+                self.changelog.unseen = Some(current);
+            }
+        }
+    }
+
+    pub(crate) fn remember_version_if_due(&mut self) -> Task<Message> {
+        match self.changelog.to_remember.take() {
+            Some(version) => self.remember_version(version),
+            None => Task::none(),
+        }
+    }
+
+    fn remember_version(&mut self, version: Version) -> Task<Message> {
+        self.settings.last_seen_version = Some(version);
+        self.persist_settings()
+    }
+
+    pub(crate) fn handle_changelog_message(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::OpenChangelog => {
+                let shown = current_version().map(|up_to| Shown { after: None, up_to });
+                self.changelog.shown = shown.filter(|shown| !shown.is_empty(strings().changelog()));
+                Task::none()
+            }
+            Message::CloseChangelog => {
+                self.changelog.shown = None;
+                match self.changelog.unseen.take() {
+                    Some(version) => self.remember_version(version),
+                    None => Task::none(),
+                }
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Takes the keyboard while the notes are open, so that nothing changes
+    /// behind them. `None` leaves the message to its usual handler.
+    pub(crate) fn changelog_key(&mut self, message: &Message) -> Option<Task<Message>> {
+        self.changelog.shown?;
+        let scroll = |y| operation::scroll_by(CHANGELOG_LIST_ID, AbsoluteOffset { x: 0.0, y });
+        Some(match message {
+            Message::CloseOverlays | Message::ActivateItem => {
+                self.handle_changelog_message(Message::CloseChangelog)
+            }
+            Message::Navigate(Direction::Up) => scroll(-SCROLL_STEP),
+            Message::Navigate(Direction::Down) => scroll(SCROLL_STEP),
+            Message::Navigate(_)
+            | Message::ToggleItem
+            | Message::OpenPalette
+            | Message::OpenCapture
+            | Message::ToggleSidebar
+            | Message::SetSidebarPosition(_)
+            | Message::FocusSearch
+            | Message::OpenAgenda
+            | Message::OpenCalendar
+            | Message::OpenSettings
+            | Message::UndoShortcut
+            | Message::RedoShortcut => Task::none(),
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Dialog;
+    use crate::i18n::{Language, Strings};
+
+    fn updated_app() -> TaskflowApp {
+        let mut app = TaskflowApp::without_storage(None);
+        app.check_for_update(true);
+        app
+    }
+
+    #[test]
+    fn both_languages_describe_the_same_releases() {
+        let shape = |language| {
+            Strings::new(language)
+                .changelog()
+                .iter()
+                .map(|release| {
+                    let notes: Vec<usize> = release.groups.iter().map(|g| g.notes.len()).collect();
+                    (release.version, notes)
+                })
+                .collect::<Vec<_>>()
+        };
+        let english = shape(Language::En);
+        assert_eq!(english, shape(Language::Es));
+        assert!(
+            english
+                .iter()
+                .any(|(version, _)| Some(*version) == current_version()),
+            "CHANGELOG.md has no notes for {}",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+
+    #[test]
+    fn an_update_shows_the_notes_once() {
+        for close in [
+            Message::CloseChangelog,
+            Message::CloseOverlays,
+            Message::ActivateItem,
+        ] {
+            let mut app = updated_app();
+            assert_eq!(app.open_dialog(), Some(Dialog::Changelog));
+            let _ = app.view();
+            assert_eq!(app.settings.last_seen_version, None);
+
+            let _ = app.update(close);
+            assert_eq!(app.open_dialog(), None);
+            assert_eq!(app.settings.last_seen_version, current_version());
+
+            app.check_for_update(true);
+            assert_eq!(app.open_dialog(), None);
+        }
+    }
+
+    #[test]
+    fn closing_saves_the_version_in_the_background() {
+        let mut app = updated_app();
+        app.persist_enabled = true;
+        app.db_path = Some(std::env::temp_dir().join("obriva-never-written.db"));
+        assert_eq!(app.update(Message::CloseChangelog).units(), 1);
+    }
+
+    #[test]
+    fn a_new_installation_remembers_without_showing() {
+        let mut app = TaskflowApp::without_storage(None);
+        app.check_for_update(false);
+        assert_eq!(app.open_dialog(), None);
+        let _ = app.remember_version_if_due();
+        assert_eq!(app.settings.last_seen_version, current_version());
+    }
+
+    #[test]
+    fn nothing_covers_a_failed_load() {
+        let mut app = TaskflowApp::without_storage(Some("load failed"));
+        app.check_for_update(true);
+        assert_eq!(app.open_dialog(), None);
+    }
+
+    #[test]
+    fn shortcuts_wait_while_the_notes_are_open() {
+        let mut app = updated_app();
+        for shortcut in [
+            Message::OpenPalette,
+            Message::OpenCapture,
+            Message::OpenSettings,
+            Message::OpenAgenda,
+        ] {
+            let _ = app.update(shortcut);
+            assert_eq!(app.open_dialog(), Some(Dialog::Changelog));
+        }
+        assert!(!app.settings_open && !app.agenda.is_open());
+    }
+
+    #[test]
+    fn settings_reopen_the_notes_and_stay_behind_them() {
+        let mut app = TaskflowApp::without_storage(None);
+        app.settings_open = true;
+        let _ = app.update(Message::OpenChangelog);
+        assert_eq!(app.open_dialog(), Some(Dialog::Changelog));
+        let _ = app.update(Message::CloseOverlays);
+        assert_eq!(app.open_dialog(), None);
+        assert!(app.settings_open);
+        assert_eq!(app.settings.last_seen_version, None);
+    }
+}

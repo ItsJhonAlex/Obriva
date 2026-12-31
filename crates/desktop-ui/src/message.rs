@@ -254,6 +254,8 @@ pub enum Message {
     SetTaskReminderHour(Option<u8>),
     SetMcpAccess(bool),
     CopyMcpConfig,
+    OpenChangelog,
+    CloseChangelog,
     ReminderTick,
     Tray(TrayEvent),
     CloseRequested(window::Id),

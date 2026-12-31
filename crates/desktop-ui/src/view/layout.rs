@@ -4,6 +4,7 @@ use taskflow_ui::layout::content_padding;
 use taskflow_ui::menu::ContextMenu;
 use taskflow_ui::sidebar::{DIVIDER_THICKNESS, Sidebar, SidebarPosition};
 
+use super::changelog::changelog_dialog;
 use super::checklist;
 use super::components::{empty_state, error_text, hairline, page_title};
 use super::dialogs::{
@@ -66,6 +67,9 @@ fn overlay<'a>(
         window_height: sidebar.window_height,
     };
 
+    if let Some(shown) = menus.changelog {
+        return Some(changelog_dialog(frame, shown));
+    }
     if tareas.confirm_discard {
         return Some(discard_dialog(frame));
     }

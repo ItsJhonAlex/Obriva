@@ -89,7 +89,7 @@ Obriva is split into focused crates so that domain logic, storage, and UI stay i
 | `taskflow-core` | `crates/taskflow-core` | **Domain logic.** Spaces (`entorno`), projects (`proyecto`), tasks (`tarea`), appointments (`cita`), Kanban columns, Agenda/Calendar queries, recurrence, and the `Workspace` with its validation rules. Pure Rust: no SQLite, no `iced`. |
 | `taskflow-ops` | `crates/taskflow-ops` | **Assistant operations.** Request parameters, validation, query results, deletion summaries, and the confirmation code. `execute` applies one `Operation` to a copy of the `Workspace`. No SQLite, UI, or I/O. |
 | `taskflow-store` | `crates/taskflow-store` | **Persistence.** SQLite schema, migrations, loading and saving the workspace, UI preferences, JSON backups and their rotation, database path resolution, and the TaskFlow → Obriva data migration. |
-| `taskflow-ui` | `crates/taskflow-ui` | **Framework-independent UI state.** Sidebar state and placement, menu positioning, Kanban drag-and-drop logic, Agenda/Calendar state, undo history, keyboard shortcut mapping, and which items the user is working on. No `iced`. |
+| `taskflow-ui` | `crates/taskflow-ui` | **Framework-independent UI state.** Sidebar state and placement, menu positioning, Kanban drag-and-drop logic, Agenda/Calendar state, undo history, keyboard shortcut mapping, which items the user is working on, and which release notes to show after an update. No `iced`. |
 | `desktop-ui` | `crates/desktop-ui` | **Desktop shell.** The `iced` 0.14 application that produces `obriva`: messages, views, dialogs, persistence scheduling, settings, backup actions, CLI parsing, window icon, Windows materials, the live rustyfiles `look.json` integration, and handling assistant requests while the app is open. |
 | `mcp-server` | `crates/mcp-server` | **MCP server.** A library that `obriva --mcp` starts: the tool table, the MCP protocol over stdio, the named pipe to the open app, database access while the app is closed, and shutdown on uninstall. |
 
@@ -169,7 +169,7 @@ To connect an assistant to the same data, add `"env": { "APPDATA": "<that folder
 
 Releases are built by GitHub Actions (see [`.github/workflows/release.yml`](.github/workflows/release.yml)).
 
-1. Make sure `main` is green and the changes you want to ship are merged.
+1. Make sure `main` is green and the changes you want to ship are merged. Set the new `version` in `Cargo.toml` and describe it in both `CHANGELOG.md` and `CHANGELOG.es.md`.
 2. Create and push a version tag:
 
    ```bash
@@ -177,7 +177,7 @@ Releases are built by GitHub Actions (see [`.github/workflows/release.yml`](.git
    git push origin vX.Y.Z
    ```
 
-3. The workflow runs on `windows-latest`, builds `obriva.exe` for `x86_64-pc-windows-msvc` with `cargo build --release --locked -p desktop-ui`, packages `obriva-windows-x64.zip` with `obriva.exe` at the zip root, and publishes a GitHub Release containing the zip and `assets/obriva.png`.
+3. The workflow runs on `windows-latest`, checks that the tag matches `Cargo.toml` and has notes in both changelogs, builds `obriva.exe` for `x86_64-pc-windows-msvc` with `cargo build --release --locked -p desktop-ui`, packages `obriva-windows-x64.zip` with `obriva.exe` at the zip root, and publishes a GitHub Release containing the notes from `CHANGELOG.md`, the zip, and `assets/obriva.png`.
 4. Copy the **SHA-256** and **size in bytes** printed in the workflow log or job summary.
 
 rustyfiles controls add-on updates from its `addons.json`; add-ons must not update themselves. After each release, open a pull request against [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles) following its [`docs/addons.md`](https://github.com/gelenmedya/rustyfiles/blob/main/docs/addons.md):
@@ -211,6 +211,20 @@ Manifest entry template (replace the version, SHA-256, and size):
 ```
 
 To test the add-on locally before submitting, see [Testing the add-on locally](README.md#testing-the-add-on-locally) in the README.
+
+### Changelog
+
+Obriva embeds `CHANGELOG.md` (English) and `CHANGELOG.es.md` (Spanish) and shows them after an update. Write for users, and keep the same versions, groups, and number of notes in both files; a test checks this.
+
+```markdown
+## 0.2.0
+
+### New features
+
+- **Short title.** One or two sentences about the change.
+```
+
+The app understands `##` versions, `###` groups, `-` notes, a bold start, and backticks. Other Markdown is not rendered.
 
 ## Reporting bugs and requesting features
 

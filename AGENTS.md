@@ -9,7 +9,7 @@ Guía corta para agentes y personas que trabajan en este repositorio.
 | `crates/taskflow-core` | Modelo de dominio puro: `entorno`, `proyecto`, `tarea`, `cita`, Agenda/Calendar, recurrencia y `workspace`. Sin SQLite ni UI. |
 | `crates/taskflow-ops` | Operaciones que un asistente puede pedir sobre un `Workspace`: parámetros, validación, resúmenes y confirmación de borrados. Sin SQLite, UI ni I/O. |
 | `crates/taskflow-store` | Persistencia SQLite, migraciones de esquema (versión actual **9**), `UiPrefs` y copias JSON. Usa `%APPDATA%\Obriva\obriva.db` y copia `%APPDATA%\TaskFlow\taskflow.db` si hace falta. |
-| `crates/taskflow-ui` | Estado y geometría de UI independientes del framework: sidebar, colocación de menús, drag de Kanban, Agenda/Calendar, historial de undo, atajos, paleta, navegación con teclado y selectores de fecha y hora, y qué elementos está usando la persona (`in_use`). Sin `iced`. |
+| `crates/taskflow-ui` | Estado y geometría de UI independientes del framework: sidebar, colocación de menús, drag de Kanban, Agenda/Calendar, historial de undo, atajos, paleta, navegación con teclado y selectores de fecha y hora, qué elementos está usando la persona (`in_use`) y qué notas de versión mostrar (`changelog`). Sin `iced`. |
 | `crates/desktop-ui` | Shell `iced 0.14` del binario `obriva`. Orquesta mensajes, vistas, persistencia, `settings.json`, backups JSON, CLI, `look.json`, el icono de la bandeja, las notificaciones y las peticiones del MCP con la app abierta. |
 | `crates/mcp-server` | Biblioteca del servidor MCP que arranca con `obriva --mcp`: herramientas, named pipe hacia la app abierta, acceso a la base con la app cerrada y cierre al desinstalar. |
 
@@ -22,6 +22,7 @@ Guía corta para agentes y personas que trabajan en este repositorio.
 - Los tests de `desktop-ui` desactivan persistencia (`persist_enabled = false`, `db_path = None`) para no escribir `%APPDATA%\Obriva`. Los de `mcp-server` usan una carpeta temporal.
 - Conserva los atajos, el checklist, el drag-and-drop de Kanban, Agenda, Calendar, citas y el esquema SQLite (agrega migraciones; no rompas bases existentes).
 - El copy de la UI sigue `look.json` (`en` / `es`). El título de la ventana es **Obriva**.
+- Los cambios visibles para el usuario se anotan en `CHANGELOG.md` y `CHANGELOG.es.md`, con las mismas versiones y la misma cantidad de notas. La app los incluye al compilar y los muestra tras actualizar. La última versión vista se guarda como `last_seen_version` en `settings.json`.
 
 ## Build
 

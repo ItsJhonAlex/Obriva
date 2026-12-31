@@ -1,5 +1,6 @@
 pub mod agenda;
 pub mod calendar;
+pub mod changelog;
 pub mod edge_scroll;
 pub mod history;
 pub mod in_use;

@@ -26,7 +26,7 @@ use crate::message::Message;
 use crate::motion::Motion;
 use crate::persist::{PersistSnapshot, should_write, sidebar_position_from_key, snapshot};
 use crate::theme;
-use crate::update::KanbanScroll;
+use crate::update::{ChangelogState, KanbanScroll};
 use crate::view;
 
 /// How often due reminders are looked for.
@@ -34,6 +34,7 @@ const REMINDER_INTERVAL: std::time::Duration = std::time::Duration::from_secs(20
 
 pub const PALETTE_INPUT_ID: &str = "palette-input";
 pub const PALETTE_LIST_ID: &str = "palette-list";
+pub const CHANGELOG_LIST_ID: &str = "changelog-list";
 pub const CAPTURE_TITLE_ID: &str = "capture-title";
 pub const TASK_LIST_ID: &str = "task-list";
 pub const AGENDA_LIST_ID: &str = "agenda-list";
@@ -255,6 +256,7 @@ pub struct KanbanColumnMenu {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dialog {
+    Changelog,
     DiscardChanges,
     DeleteEntorno,
     DeleteProyecto,
@@ -360,6 +362,7 @@ pub struct TaskflowApp {
     pub(crate) last_reminder_check: Option<i64>,
     pub(crate) kanban_drag: KanbanDrag,
     pub(crate) remote: crate::update::RemoteState,
+    pub(crate) changelog: ChangelogState,
     pub(crate) motion: Motion,
     last_persisted: PersistSnapshot,
     pub(crate) persist_enabled: bool,
@@ -388,8 +391,11 @@ impl TaskflowApp {
     }
 
     pub fn boot_prepared(cli: CliArgs, look: Look, look_path: Option<std::path::PathBuf>) -> Self {
-        let settings =
-            crate::settings::load_settings(&crate::settings::settings_path(&default_db_path()));
+        let db_path = default_db_path();
+        let settings_path = crate::settings::settings_path(&db_path);
+        let settings = crate::settings::load_settings(&settings_path);
+        // The database only exists once something was saved.
+        let used_before = db_path.exists() || settings_path.exists();
         let look_file_active = look_path.as_deref().is_some_and(|path| path.is_file());
         let base_look = look;
         let look = crate::settings::apply_settings_to_look(base_look.clone(), &settings);
@@ -400,6 +406,9 @@ impl TaskflowApp {
         app.look_file_active = look_file_active;
         app.base_look = base_look;
         app.apply_startup_settings();
+        if crate::settings::settings_can_be_updated(&settings_path) {
+            app.check_for_update(used_before);
+        }
         app.widget_theme = crate::look::iced_theme(&look);
         set_tray_labels();
         app.look = look;
@@ -531,6 +540,7 @@ impl TaskflowApp {
             last_reminder_check: None,
             kanban_drag: KanbanDrag::default(),
             remote: crate::update::RemoteState::default(),
+            changelog: ChangelogState::default(),
             motion: Motion::default(),
             last_persisted,
             persist_enabled: true,
@@ -701,7 +711,9 @@ impl TaskflowApp {
 
     /// Which dialog is open, so `update` can tell when a new one appears.
     pub(crate) fn open_dialog(&self) -> Option<Dialog> {
-        if self.confirming_discard.is_some() {
+        if self.changelog.shown.is_some() {
+            Some(Dialog::Changelog)
+        } else if self.confirming_discard.is_some() {
             Some(Dialog::DiscardChanges)
         } else if self.confirming_delete_entorno.is_some() {
             Some(Dialog::DeleteEntorno)
@@ -989,6 +1001,7 @@ impl TaskflowApp {
             },
             self.task_panel(),
             view::layout::OverlayMenus {
+                changelog: self.changelog.shown,
                 palette: self.palette_panel(),
                 entorno_item: self.entorno_item_menu.map(|menu| {
                     entorno_item_menu_origin(

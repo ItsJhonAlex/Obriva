@@ -1,5 +1,6 @@
 pub mod agenda;
 pub mod calendar;
+mod changelog;
 pub mod checklist;
 mod components;
 pub mod dialogs;
