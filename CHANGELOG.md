@@ -24,3 +24,8 @@ What changed in each version of Obriva. The app shows these notes after an updat
 - **Keyboard and pickers.** Move through tasks with the arrow keys, open them with `Enter` and complete them with `Space`. Pick dates and times from a calendar or a list.
 - **Safer data.** Obriva saves a backup every day and before updating its database, runs only once at a time, and asks before deleting a project or discarding unsaved changes.
 - **What's new.** This window appears after each update. You can turn it off, and open it again from Settings.
+
+### Fixes
+
+- **Reminders.** A reminder that was already shown is not shown again after you restart Obriva.
+- **Appointments.** Deleting a one-time appointment removes it, and moving a series keeps its last date.

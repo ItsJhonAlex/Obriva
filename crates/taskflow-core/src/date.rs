@@ -45,6 +45,12 @@ pub fn today_iso() -> String {
 
 /// Local date and minutes since midnight.
 pub fn local_now() -> (String, u16) {
+    let (date, minutes, _) = local_now_seconds();
+    (date, minutes)
+}
+
+/// Local date, minutes since midnight and seconds, read in one step.
+pub fn local_now_seconds() -> (String, u16, u8) {
     #[cfg(windows)]
     {
         #[repr(C)]
@@ -78,6 +84,7 @@ pub fn local_now() -> (String, u16) {
         (
             format_iso_date(i32::from(now.year), u32::from(now.month), u32::from(now.day)),
             now.hour * 60 + now.minute,
+            now.second.min(59) as u8,
         )
     }
     #[cfg(not(windows))]
@@ -91,6 +98,7 @@ pub fn local_now() -> (String, u16) {
         (
             format_iso_date(year, month, day),
             (secs.rem_euclid(86_400) / 60) as u16,
+            secs.rem_euclid(60) as u8,
         )
     }
 }

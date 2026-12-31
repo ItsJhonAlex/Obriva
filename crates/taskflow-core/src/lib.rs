@@ -20,7 +20,8 @@ pub use calendar::{CalendarCell, CalendarCita, CalendarMonth, CalendarTask};
 pub use cita::{Cita, CitaDetails, CitaError, CitaId, CitaSchedule, TimeOfDay};
 pub use date::{
     DueStatus, add_days, add_months_clamped, add_months_on_day, classify_due_date, format_iso_date,
-    is_valid_iso_date, local_now, minute_stamp, month_length, parse_iso_date, today_iso,
+    is_valid_iso_date, local_now, local_now_seconds, minute_stamp, month_length, parse_iso_date,
+    today_iso,
     weekday_from_ymd,
 };
 pub use entorno::{CreateEntornoError, DeleteEntornoError, Entorno, EntornoId};

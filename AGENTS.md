@@ -8,7 +8,7 @@ Guía corta para agentes y personas que trabajan en este repositorio.
 | --- | --- |
 | `crates/taskflow-core` | Modelo de dominio puro: `entorno`, `proyecto`, `tarea`, `cita`, Agenda/Calendar, recurrencia y `workspace`. Sin SQLite ni UI. |
 | `crates/taskflow-ops` | Operaciones que un asistente puede pedir sobre un `Workspace`: parámetros, validación, resúmenes y confirmación de borrados. Sin SQLite, UI ni I/O. |
-| `crates/taskflow-store` | Persistencia SQLite, migraciones de esquema (versión actual **9**), `UiPrefs` y copias JSON. Usa `%APPDATA%\Obriva\obriva.db` y copia `%APPDATA%\TaskFlow\taskflow.db` si hace falta. |
+| `crates/taskflow-store` | Persistencia SQLite, migraciones de esquema (versión actual **10**), `UiPrefs` y copias JSON. Usa `%APPDATA%\Obriva\obriva.db` y copia `%APPDATA%\TaskFlow\taskflow.db` si hace falta. |
 | `crates/taskflow-ui` | Estado y geometría de UI independientes del framework: sidebar, colocación de menús, drag de Kanban, Agenda/Calendar, historial de undo, atajos, paleta, navegación con teclado y selectores de fecha y hora, qué elementos está usando la persona (`in_use`) y qué notas de versión mostrar (`changelog`). Sin `iced`. |
 | `crates/desktop-ui` | Shell `iced 0.14` del binario `obriva`. Orquesta mensajes, vistas, persistencia, `settings.json`, backups JSON, CLI, `look.json`, el icono de la bandeja, las notificaciones y las peticiones del MCP con la app abierta. |
 | `crates/mcp-server` | Biblioteca del servidor MCP que arranca con `obriva --mcp`: herramientas, named pipe hacia la app abierta, acceso a la base con la app cerrada y cierre al desinstalar. |
@@ -44,7 +44,7 @@ Perfiles:
 
 ## Persistencia
 
-La base por defecto es `%APPDATA%\Obriva\obriva.db`. Junto a ella viven `settings.json` y la carpeta `backups/`. Si `APPDATA` no existe, se usa `./Obriva/obriva.db`. Si esa base no existe y está `%APPDATA%\TaskFlow\taskflow.db`, se copia al directorio de Obriva. Las bases antiguas se migran al abrir hasta el esquema 9. Si la carga falla, la app no debe reescribir el archivo original.
+La base por defecto es `%APPDATA%\Obriva\obriva.db`. Junto a ella viven `settings.json` y la carpeta `backups/`. Si `APPDATA` no existe, se usa `./Obriva/obriva.db`. Si esa base no existe y está `%APPDATA%\TaskFlow\taskflow.db`, se copia al directorio de Obriva. Las bases antiguas se migran al abrir hasta el esquema 10. Si la carga falla, la app no debe reescribir el archivo original.
 
 Protecciones que hay que conservar:
 

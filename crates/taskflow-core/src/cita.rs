@@ -289,7 +289,8 @@ impl Cita {
     /// First date on or after `from` on which the appointment takes place.
     pub fn next_occurrence(&self, from: &str) -> Option<String> {
         if !self.is_recurring() {
-            return (self.date.as_str() >= from).then(|| self.date.clone());
+            let skipped = self.excluded.binary_search(&self.date).is_ok();
+            return (self.date.as_str() >= from && !skipped).then(|| self.date.clone());
         }
         // The longest gap is 99 months. Look a month ahead first, since almost
         // every series repeats sooner than that.
@@ -313,6 +314,13 @@ impl Cita {
             .binary_search_by(|excluded| excluded.as_str().cmp(date))
         {
             self.excluded.insert(index, date.to_owned());
+        }
+    }
+
+    /// Moves the last date of the series along with it.
+    pub(crate) fn shift_until(&mut self, days: i64) {
+        if let Some(until) = &self.schedule.until {
+            self.schedule.until = add_days(until, days);
         }
     }
 
@@ -551,5 +559,28 @@ mod tests {
             Some("2027-01-04")
         );
         assert_eq!(cita.next_occurrence("2027-01-19"), None);
+    }
+
+    #[test]
+    fn a_one_time_appointment_honors_a_skipped_date() {
+        let mut cita = Cita::restore(
+            CitaId::new(1),
+            EntornoId::new(1),
+            None,
+            "Dentist".to_owned(),
+            "2026-12-07".to_owned(),
+            TimeOfDay::parse("09:00").unwrap(),
+            TimeOfDay::parse("09:30").unwrap(),
+            String::new(),
+            String::new(),
+            AccentColor::Default,
+        );
+        assert_eq!(
+            cita.next_occurrence("2026-12-07").as_deref(),
+            Some("2026-12-07")
+        );
+        cita.exclude("2026-12-07");
+        assert_eq!(cita.next_occurrence("2026-12-07"), None);
+        assert!(!cita.occurs_on("2026-12-07"));
     }
 }

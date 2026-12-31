@@ -29,6 +29,8 @@ pub struct UiPrefs {
     pub sidebar_size: f32,
     /// Last day the reminder of due tasks was shown.
     pub task_reminder_date: Option<String>,
+    /// Minute up to which appointment reminders were delivered.
+    pub last_reminder_check: Option<i64>,
     /// Whether the user was told that closing keeps Obriva in the tray.
     pub tray_hint_shown: bool,
 }
@@ -42,6 +44,7 @@ impl Default for UiPrefs {
             sidebar_expanded: true,
             sidebar_size: 260.0,
             task_reminder_date: None,
+            last_reminder_check: None,
             tray_hint_shown: false,
         }
     }
@@ -479,7 +482,7 @@ fn read_app(connection: &Connection, backups: &Path) -> Result<LoadedApp, StoreE
     let prefs = connection
         .query_row(
             "SELECT selected_entorno, selected_proyecto, sidebar_position, sidebar_expanded, sidebar_size,
-                    task_reminder_date, tray_hint_shown
+                    task_reminder_date, tray_hint_shown, last_reminder_check
              FROM app_state WHERE id = 1",
             [],
             |row| {
@@ -495,6 +498,7 @@ fn read_app(connection: &Connection, backups: &Path) -> Result<LoadedApp, StoreE
                     sidebar_size: row.get(4)?,
                     task_reminder_date: row.get(5)?,
                     tray_hint_shown: row.get::<_, i64>(6)? != 0,
+                    last_reminder_check: row.get(7)?,
                 })
             },
         )
@@ -662,8 +666,8 @@ fn write_app(
     transaction.execute(
         "INSERT INTO app_state (
             id, selected_entorno, selected_proyecto, sidebar_position, sidebar_expanded, sidebar_size,
-            task_reminder_date, tray_hint_shown
-         ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            task_reminder_date, tray_hint_shown, last_reminder_check
+         ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(id) DO UPDATE SET
             selected_entorno = excluded.selected_entorno,
             selected_proyecto = excluded.selected_proyecto,
@@ -671,7 +675,8 @@ fn write_app(
             sidebar_expanded = excluded.sidebar_expanded,
             sidebar_size = excluded.sidebar_size,
             task_reminder_date = excluded.task_reminder_date,
-            tray_hint_shown = excluded.tray_hint_shown",
+            tray_hint_shown = excluded.tray_hint_shown,
+            last_reminder_check = excluded.last_reminder_check",
         (
             prefs.selected_entorno.map(|id| id.get() as i64),
             prefs.selected_proyecto.map(|id| id.get() as i64),
@@ -680,13 +685,14 @@ fn write_app(
             prefs.sidebar_size,
             &prefs.task_reminder_date,
             i64::from(prefs.tray_hint_shown),
+            prefs.last_reminder_check,
         ),
     )?;
     transaction.commit()?;
     Ok(())
 }
 
-const SCHEMA_VERSION: i32 = 9;
+const SCHEMA_VERSION: i32 = 10;
 
 fn schema_version(connection: &Connection) -> rusqlite::Result<i32> {
     connection.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -873,7 +879,7 @@ fn migrate_schema(connection: &Connection, current: i32) -> rusqlite::Result<()>
         "position",
         "INTEGER NOT NULL DEFAULT 0",
     )?;
-    if added_position && current > 0 {
+    if added_position {
         backfill_tarea_positions(connection)?;
     }
     ensure_column(
@@ -893,6 +899,7 @@ fn migrate_schema(connection: &Connection, current: i32) -> rusqlite::Result<()>
         ("citas", "reminder", "INTEGER"),
         ("app_state", "task_reminder_date", "TEXT"),
         ("app_state", "tray_hint_shown", "INTEGER NOT NULL DEFAULT 0"),
+        ("app_state", "last_reminder_check", "INTEGER"),
     ] {
         ensure_column(connection, table, column, declaration)?;
     }
@@ -1054,6 +1061,7 @@ mod tests {
             sidebar_expanded: false,
             sidebar_size: 312.0,
             task_reminder_date: Some("2026-12-29".to_owned()),
+            last_reminder_check: Some(29_000_000),
             tray_hint_shown: true,
         };
 
@@ -1250,6 +1258,34 @@ mod tests {
         let loaded = load(&path).expect("versioned database should still load");
         assert!(loaded.workspace.entornos().is_empty());
 
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_database_without_a_version_keeps_the_order_of_its_tasks() {
+        let path = temp_db("version-zero");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE entornos (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+                 CREATE TABLE proyectos (id INTEGER PRIMARY KEY, entorno_id INTEGER NOT NULL, name TEXT NOT NULL);
+                 CREATE TABLE tareas (id INTEGER PRIMARY KEY, proyecto_id INTEGER NOT NULL, title TEXT NOT NULL, done INTEGER NOT NULL);
+                 INSERT INTO entornos (id, name) VALUES (1, 'Trabajo');
+                 INSERT INTO proyectos (id, entorno_id, name) VALUES (1, 1, 'Alpha');
+                 INSERT INTO tareas (id, proyecto_id, title, done) VALUES (5, 1, 'First', 0), (2, 1, 'Second', 0), (9, 1, 'Third', 0);
+                 PRAGMA user_version = 0;",
+            )
+            .unwrap();
+        }
+
+        let loaded = load(&path).expect("a database without a version should migrate");
+        let titles: Vec<&str> = loaded
+            .workspace
+            .tareas_of(ProyectoId::new(1))
+            .iter()
+            .map(|tarea| tarea.title())
+            .collect();
+        assert_eq!(titles, ["Second", "First", "Third"]);
         let _ = std::fs::remove_file(&path);
     }
 }

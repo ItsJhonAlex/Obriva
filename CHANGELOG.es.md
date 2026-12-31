@@ -24,3 +24,8 @@ Lo que cambió en cada versión de Obriva. La aplicación muestra estas notas de
 - **Teclado y selectores.** Muévete entre tareas con las flechas, ábrelas con `Enter` y complétalas con `Espacio`. Elige fechas y horas en un calendario o en una lista.
 - **Datos más seguros.** Obriva guarda una copia de seguridad cada día y antes de actualizar su base de datos, se abre una sola vez y pregunta antes de borrar un proyecto o descartar cambios sin guardar.
 - **Novedades.** Esta ventana aparece después de cada actualización. Puedes desactivarla y volver a abrirla desde Configuración.
+
+### Correcciones
+
+- **Recordatorios.** Un aviso que ya se mostró no vuelve a salir al reiniciar Obriva.
+- **Citas.** Borrar una cita que no se repite la elimina, y mover una serie conserva su última fecha.

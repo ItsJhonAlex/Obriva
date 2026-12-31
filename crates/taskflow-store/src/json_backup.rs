@@ -19,11 +19,7 @@ pub const PRE_DELETE_BACKUPS_KEPT: usize = 20;
 
 /// Local timestamp formatted as `YYYYMMDD-HHMMSS`.
 pub fn local_timestamp() -> String {
-    let (date, minutes) = taskflow_core::local_now();
-    // Time zones are offset by whole minutes, so the seconds are the same.
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs() % 60);
+    let (date, minutes, seconds) = taskflow_core::local_now_seconds();
     format!(
         "{}-{:02}{:02}{seconds:02}",
         date.replace('-', ""),
@@ -1093,6 +1089,8 @@ mod tests {
                 .enumerate()
                 .all(|(i, c)| i == 8 || c.is_ascii_digit())
         );
+        let seconds: u8 = stamp[13..15].parse().expect("seconds");
+        assert!(seconds < 60);
     }
 
     #[test]

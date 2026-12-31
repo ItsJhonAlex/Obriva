@@ -229,6 +229,9 @@ impl From<MoveTareaError> for OpError {
             MoveTareaError::WrongBoard => {
                 invalid("That task is in a checklist, which has no columns. Leave out column_id.")
             }
+            MoveTareaError::Archived => invalid(
+                "The task is archived. Restore it first: call update_task with archived false.",
+            ),
         }
     }
 }

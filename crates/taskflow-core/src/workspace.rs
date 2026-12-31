@@ -1054,6 +1054,9 @@ impl Workspace {
             if tarea.board() != TaskBoard::Kanban {
                 return Err(MoveTareaError::WrongBoard);
             }
+            if tarea.is_archived() {
+                return Err(MoveTareaError::Archived);
+            }
             (tarea.proyecto_id(), self.is_tarea_completed(tarea))
         };
 
@@ -1092,6 +1095,9 @@ impl Workspace {
             };
             if tarea.board() != TaskBoard::Kanban {
                 return Err(MoveTareaError::WrongBoard);
+            }
+            if tarea.is_archived() {
+                return Err(MoveTareaError::Archived);
             }
             (tarea.proyecto_id(), self.is_tarea_completed(tarea))
         };
@@ -1375,11 +1381,17 @@ impl Workspace {
         let cita = self.cita(id).ok_or(CitaError::NotFound)?;
         let moved = days_between(occurrence, details.date.trim()).ok_or(CitaError::InvalidDate)?;
         details.date = add_days(cita.date(), moved).ok_or(CitaError::InvalidDate)?;
+        // An until that still matches the series moves with it. A new one is
+        // already the date the user asked for.
+        let shift_until = moved != 0 && details.schedule.until.as_deref() == cita.until();
         self.update_cita(id, details)?;
         if moved != 0
             && let Some(cita) = self.citas.iter_mut().find(|cita| cita.id() == id)
         {
             cita.shift_excluded(moved);
+            if shift_until {
+                cita.shift_until(moved);
+            }
         }
         Ok(())
     }
@@ -1408,6 +1420,9 @@ impl Workspace {
         id: CitaId,
         occurrence: &str,
     ) -> Result<(), CitaError> {
+        if !is_valid_iso_date(occurrence) {
+            return Err(CitaError::InvalidDate);
+        }
         let cita = self
             .citas
             .iter_mut()
@@ -1887,6 +1902,34 @@ mod ordering_and_archive_tests {
         // Moving to the same column keeps its place.
         ws.move_kanban_tarea_to_column(c, todo).unwrap();
         assert_eq!(column_titles(&ws, todo), vec!["T3", "T1", "T2", "D1"]);
+    }
+
+    #[test]
+    fn archived_kanban_cards_cannot_be_moved() {
+        let mut ws = Workspace::new();
+        let e = ws.create_entorno("Personal").unwrap();
+        let p = ws.create_proyecto(e, "Board").unwrap();
+        ws.set_proyecto_board(p, TaskBoard::Kanban).unwrap();
+        let cols = ws.kanban_columns_of(p);
+        let todo = cols[0].id();
+        let done = cols.iter().find(|col| col.is_done()).unwrap().id();
+        let card = ws.create_kanban_tarea_in_column(p, "Card", done).unwrap();
+        ws.set_tarea_archived(card, true).unwrap();
+
+        assert_eq!(
+            ws.move_kanban_tarea_on(card, KanbanColumn::Todo, "2026-12-29"),
+            Err(MoveTareaError::Archived)
+        );
+        assert_eq!(
+            ws.move_kanban_tarea_to_column_on(card, todo, "2026-12-29"),
+            Err(MoveTareaError::Archived)
+        );
+        assert_eq!(
+            ws.move_kanban_tarea_to_index_on(card, todo, 0, "2026-12-29"),
+            Err(MoveTareaError::Archived)
+        );
+        assert!(ws.tarea(card).unwrap().is_archived());
+        assert_eq!(ws.tareas().len(), 1);
     }
 
     #[test]
@@ -2531,6 +2574,31 @@ mod ordering_and_archive_tests {
         assert!(ws.cita(short).is_some());
         ws.exclude_cita_occurrence(short, "2026-12-14").unwrap();
         assert!(ws.cita(short).is_none());
+
+        // A one-time appointment that loses its only date is deleted, not left hidden.
+        let mut once_details = details("2026-12-20", "Once");
+        once_details.schedule.recurrence = Recurrence::None;
+        let once = ws.add_cita(once_details).unwrap();
+        assert_eq!(
+            ws.exclude_cita_occurrence(once, "not-a-date"),
+            Err(CitaError::InvalidDate)
+        );
+        assert!(ws.cita(once).is_some());
+        ws.exclude_cita_occurrence(once, "2026-12-20").unwrap();
+        assert!(ws.cita(once).is_none());
+
+        // Moving the series keeps the same length.
+        let mut bounded = details("2026-12-07", "Bounded");
+        bounded.schedule.until = Some("2026-12-21".into());
+        let bounded = ws.add_cita(bounded).unwrap();
+        let mut moved = details("2026-12-08", "Bounded");
+        moved.schedule.until = Some("2026-12-21".into());
+        ws.update_cita_series(bounded, "2026-12-07", moved).unwrap();
+        assert_eq!(ws.cita(bounded).unwrap().until(), Some("2026-12-22"));
+        assert_eq!(
+            dates(&ws, "Bounded"),
+            ["2026-12-08", "2026-12-15", "2026-12-22"]
+        );
     }
 
     #[test]

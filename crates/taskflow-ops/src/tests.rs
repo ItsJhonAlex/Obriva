@@ -411,6 +411,17 @@ fn tasks_move_within_a_list_to_a_column_and_to_another_project() {
     // The column is of project 2, and task 3 stays in project 1.
     fail(&ws, "move_task", json!({ "task_id": 3, "column_id": 5 }));
     fail(&ws, "move_task", json!({ "task_id": 3, "column_id": 1 }));
+
+    run(
+        &mut ws,
+        "update_task",
+        json!({ "task_id": 1, "archived": true }),
+    );
+    assert!(
+        fail(&ws, "move_task", json!({ "task_id": 1, "column_id": 5 }))
+            .message
+            .contains("archived")
+    );
 }
 
 #[test]

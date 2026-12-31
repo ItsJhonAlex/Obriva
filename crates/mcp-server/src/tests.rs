@@ -81,6 +81,7 @@ fn prefs() -> UiPrefs {
         sidebar_expanded: false,
         sidebar_size: 312.0,
         task_reminder_date: Some("2026-12-29".to_owned()),
+        last_reminder_check: Some(29_000_000),
         tray_hint_shown: true,
     }
 }

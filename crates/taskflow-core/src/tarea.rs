@@ -979,6 +979,7 @@ impl ArchiveTareaError {
 pub enum MoveTareaError {
     NotFound,
     WrongBoard,
+    Archived,
 }
 
 impl MoveTareaError {
@@ -986,6 +987,7 @@ impl MoveTareaError {
         match self {
             Self::NotFound => "Esa tarea ya no existe.",
             Self::WrongBoard => "Esa tarea no pertenece al Kanban.",
+            Self::Archived => "Esa tarea está archivada.",
         }
     }
 }

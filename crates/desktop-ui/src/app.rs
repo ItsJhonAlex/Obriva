@@ -457,6 +457,7 @@ impl TaskflowApp {
         let mut last_persisted =
             snapshot(&workspace, selected_entorno, selected_proyecto, &sidebar);
         last_persisted.prefs.task_reminder_date = prefs.task_reminder_date.clone();
+        last_persisted.prefs.last_reminder_check = prefs.last_reminder_check;
         last_persisted.prefs.tray_hint_shown = prefs.tray_hint_shown;
 
         Self {
@@ -540,7 +541,7 @@ impl TaskflowApp {
             tray_ready: false,
             tray_hint_shown: prefs.tray_hint_shown,
             task_reminder_date: prefs.task_reminder_date,
-            last_reminder_check: None,
+            last_reminder_check: prefs.last_reminder_check,
             kanban_drag: KanbanDrag::default(),
             remote: crate::update::RemoteState::default(),
             changelog: ChangelogState::default(),
@@ -566,6 +567,7 @@ impl TaskflowApp {
             &self.sidebar,
         );
         current.prefs.task_reminder_date = self.task_reminder_date.clone();
+        current.prefs.last_reminder_check = self.last_reminder_check;
         current.prefs.tray_hint_shown = self.tray_hint_shown;
         current
     }
@@ -2188,6 +2190,32 @@ mod tests {
         assert!(notices[0].1.contains("One") && notices[0].1.contains("Two"));
         assert!(app.due_notices(CITA_DATE, 10 * 60).is_empty());
         assert_eq!(app.due_notices("2026-12-29", 9 * 60).len(), 1);
+    }
+
+    #[test]
+    fn reminders_are_not_repeated_after_a_restart() {
+        let (mut app, id) = app_with_cita();
+        let _ = app.update(Message::OpenEditCita(id, CITA_DATE.to_owned()));
+        let _ = app.update(Message::CitaEditorReminderChanged(Some(15)));
+        let _ = app.update(Message::SaveCitaEditor);
+        let entorno = app.workspace.entornos()[0].id();
+        let proyecto = app.workspace.create_proyecto(entorno, "Obriva").unwrap();
+        let tarea = app.workspace.create_tarea(proyecto, "Due").unwrap();
+        app.change_tarea(tarea, |details| {
+            details.due_date = Some(CITA_DATE.to_owned());
+        });
+        app.settings.task_reminder_hour = Some(9);
+
+        assert_eq!(app.due_notices(CITA_DATE, 9 * 60).len(), 2);
+        let prefs = app.persist_snapshot().prefs;
+        assert_eq!(prefs.task_reminder_date.as_deref(), Some(CITA_DATE));
+        assert!(prefs.last_reminder_check.is_some());
+
+        let mut restarted = TaskflowApp::from_loaded(app.workspace.clone(), prefs, None);
+        restarted.persist_enabled = false;
+        restarted.db_path = None;
+        restarted.settings.task_reminder_hour = Some(9);
+        assert!(restarted.due_notices(CITA_DATE, 9 * 60 + 1).is_empty());
     }
 
     #[test]
