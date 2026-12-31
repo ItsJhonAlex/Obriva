@@ -28,6 +28,8 @@ pub enum Message {
         height: f32,
     },
     StartKanbanDrag(TareaId),
+    /// Press on a Kanban card. A still release opens the detail; a move starts the drag.
+    PressKanbanCard(TareaId),
     HoverKanbanColumn(KanbanColumnId),
     HoverKanbanSlot {
         column: KanbanColumnId,
@@ -118,6 +120,9 @@ pub enum Message {
     ClearTaskFilters,
     OpenTaskEditor(TareaId),
     CloseTaskEditor,
+    OpenTaskDetail(TareaId),
+    CloseTaskDetail,
+    TaskDetailToggleSubtask(SubtareaId),
     TaskEditorTitleChanged(String),
     TaskEditorPriorityChanged(Priority),
     TaskEditorDueDateChanged(String),

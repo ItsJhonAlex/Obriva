@@ -244,6 +244,12 @@ impl TaskflowApp {
             self.task_editor = None;
         }
         if self
+            .task_detail
+            .is_some_and(|id| self.workspace.tarea(id).is_none())
+        {
+            self.task_detail = None;
+        }
+        if self
             .confirming_delete_cita
             .as_ref()
             .is_some_and(|(id, _)| self.workspace.cita(*id).is_none())

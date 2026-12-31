@@ -102,7 +102,7 @@ fn archived_row<'a>(tarea: &'a Tarea, tareas: TaskPanel<'a>) -> Element<'a, Mess
     container(
         row![
             column![
-                linked_title(tarea.title(), true, BODY, Message::OpenTaskEditor(id)),
+                linked_title(tarea.title(), true, BODY, Message::OpenTaskDetail(id)),
                 caption(s.completed_on(date.as_deref())),
             ]
             .spacing(3)

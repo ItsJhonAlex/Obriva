@@ -652,7 +652,7 @@ pub(super) fn task_row<'a>(task: TaskRow<'a>) -> Element<'a, Message> {
         task.tarea.title(),
         task.completed,
         BODY,
-        Message::OpenTaskEditor(id)
+        Message::OpenTaskDetail(id)
     )]
     .spacing(3)
     .width(Fill);

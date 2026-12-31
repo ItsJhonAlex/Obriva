@@ -9,7 +9,8 @@ use super::checklist;
 use super::components::{empty_state, error_text, hairline, page_title};
 use super::dialogs::{
     AppearanceEditor, DialogFrame, appearance_editor_dialog, capture_dialog, cita_editor_dialog,
-    confirm_dialog, delete_series_dialog, discard_dialog, save_series_dialog, task_editor_dialog,
+    confirm_dialog, delete_series_dialog, discard_dialog, save_series_dialog, task_detail_dialog,
+    task_editor_dialog,
 };
 use super::kanban::kanban_drag_ghost;
 use super::menus::{
@@ -159,6 +160,11 @@ fn overlay<'a>(
             .map(taskflow_core::Tarea::subtareas)
             .unwrap_or(&[]);
         return Some(task_editor_dialog(frame, editor, subtareas, tareas));
+    }
+    if let Some(id) = tareas.task_detail
+        && let Some(tarea) = tareas.tareas.iter().find(|tarea| tarea.id() == id)
+    {
+        return Some(task_detail_dialog(frame, tarea, tareas));
     }
     if let Some(editor) = tareas.cita_editor {
         return Some(cita_editor_dialog(

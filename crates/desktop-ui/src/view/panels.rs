@@ -105,6 +105,7 @@ pub struct TaskPanel<'a> {
     pub search_input_id: &'static str,
     pub today: &'a str,
     pub task_editor: Option<&'a TaskEditor>,
+    pub task_detail: Option<TareaId>,
     pub editor_title_input_id: &'static str,
     pub editor_tag_input_id: &'static str,
     pub cita_editor: Option<&'a CitaEditor>,

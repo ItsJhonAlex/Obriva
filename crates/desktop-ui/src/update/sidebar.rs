@@ -23,9 +23,21 @@ impl TaskflowApp {
             Message::CursorMoved { x, y } => {
                 self.cursor = Point::new(x, y);
                 self.sidebar.drag_to(x, y);
+                if let Some((id, start)) = self.kanban_press {
+                    let dx = x - start.x;
+                    let dy = y - start.y;
+                    if dx * dx + dy * dy >= 16.0 {
+                        self.kanban_press = None;
+                        let _ = self.handle_message(Message::StartKanbanDrag(id));
+                    }
+                }
             }
             Message::PointerReleased => {
                 self.sidebar.stop_drag();
+                if let Some((id, _)) = self.kanban_press.take() {
+                    self.open_task_detail(id);
+                    return Task::none();
+                }
                 if let Some((id, column, index)) = self.kanban_drag.finish() {
                     let column_of = |workspace: &taskflow_core::Workspace| {
                         workspace.tarea(id).and_then(|tarea| tarea.column_id())

@@ -2,7 +2,7 @@ use iced::widget::{
     Column, Row, button, column, container, mouse_area, opaque, row, space, stack, text_editor,
 };
 use iced::{Border, Color, Element, Fill, Length, Padding};
-use taskflow_core::{AccentColor, PRESET_ICONS, Priority, Subtarea};
+use taskflow_core::{AccentColor, PRESET_ICONS, Priority, Subtarea, Tarea};
 use taskflow_ui::picker::{DateField, Picker, TimeField};
 
 use super::agenda::quick_add_projects;
@@ -503,6 +503,119 @@ fn subtasks_section<'a>(editor: &'a TaskEditor, subtareas: &'a [Subtarea]) -> El
             .align_y(iced::Center),
         )
         .into()
+}
+
+pub(super) fn task_detail_dialog<'a>(
+    frame: DialogFrame<'a>,
+    tarea: &'a Tarea,
+    tareas: TaskPanel<'a>,
+) -> Element<'a, Message> {
+    let s = strings();
+    let workspace = tareas.workspace();
+    let completed = workspace.is_tarea_completed(tarea);
+    let archived = tarea.is_archived();
+    let status = if archived {
+        s.task_status_archived()
+    } else if completed {
+        s.task_status_done()
+    } else {
+        s.task_status_open()
+    };
+
+    let mut fields = column![
+        task_title(tarea.title(), completed, BODY),
+        labeled(s.status_label(), label(status, CONTROL, text_color())),
+    ]
+    .spacing(16)
+    .width(Fill);
+
+    if let Some(proyecto) = workspace.proyecto(tarea.proyecto_id()) {
+        fields = fields.push(labeled(
+            s.project_label(),
+            label(proyecto.name(), CONTROL, text_color()),
+        ));
+    }
+    if let Some(column) = tarea.column_id().and_then(|id| workspace.kanban_column(id)) {
+        fields = fields.push(labeled(
+            s.column_label(),
+            label(s.display_column_name(column.name()), CONTROL, text_color()),
+        ));
+    }
+    if tarea.priority() != Priority::None {
+        fields = fields.push(labeled(
+            s.priority_label(),
+            label(s.priority(tarea.priority()), CONTROL, text_color()),
+        ));
+    }
+    if let Some(date) = tarea.due_date() {
+        fields = fields.push(labeled(
+            s.due_date_label(),
+            label(s.short_date(date, tareas.today), CONTROL, text_color()),
+        ));
+    }
+    if tarea.recurrence().is_recurring() {
+        fields = fields.push(labeled(
+            s.recurrence_label(),
+            label(
+                s.recurrence(tarea.recurrence()).into_owned(),
+                CONTROL,
+                text_color(),
+            ),
+        ));
+    }
+    if !tarea.tags().is_empty() {
+        let tags = tarea
+            .tags()
+            .iter()
+            .map(|tag| format!("#{tag}"))
+            .collect::<Vec<_>>()
+            .join("  ");
+        fields = fields.push(labeled(s.tags_label(), label(tags, CONTROL, text_color())));
+    }
+    if !tarea.subtareas().is_empty() {
+        let mut section = column![caption(s.subtasks_label())].spacing(4).width(Fill);
+        for sub in tarea.subtareas() {
+            let fill = if sub.done() { 1.0 } else { 0.0 };
+            section = section.push(
+                row![
+                    ring_toggle(fill, None, Message::TaskDetailToggleSubtask(sub.id())),
+                    container(task_title(sub.title(), sub.done(), CONTROL)).width(Fill),
+                ]
+                .spacing(4)
+                .align_y(iced::Center),
+            );
+        }
+        fields = fields.push(section);
+    }
+    if !tarea.notes().is_empty() {
+        fields = fields.push(labeled(
+            s.notes_label(),
+            label(tarea.notes(), CONTROL, text_color()).width(Fill),
+        ));
+    }
+
+    let mut actions = row![quiet(s.close(), text_color(), Message::CloseTaskDetail)]
+        .spacing(8)
+        .align_y(iced::Center)
+        .width(Fill)
+        .push(space().width(Fill));
+    if !archived {
+        let toggle = if completed {
+            s.reopen_task()
+        } else {
+            s.complete_task()
+        };
+        actions = actions.push(outline(toggle, Message::ToggleTarea(tarea.id())));
+    }
+    actions = actions.push(primary(s.edit(), Message::OpenTaskEditor(tarea.id())));
+
+    let body = column![
+        section_title(s.task_detail_title()),
+        container(scroll(fields)).max_height(frame.body_max_height()),
+        actions,
+    ]
+    .spacing(16);
+    frame.present(540.0, Message::CloseTaskDetail, body)
 }
 
 pub(super) fn task_editor_dialog<'a>(

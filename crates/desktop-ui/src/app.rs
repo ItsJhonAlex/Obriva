@@ -268,6 +268,7 @@ pub(crate) enum Dialog {
     EditEntorno,
     EditProyecto,
     Tarea,
+    TareaDetail,
     Cita,
 }
 
@@ -320,6 +321,8 @@ pub struct TaskflowApp {
     pub(crate) tarea_rename_error: Option<String>,
     pub(crate) task_filter: TaskFilter,
     pub(crate) task_editor: Option<TaskEditor>,
+    /// Task shown in the read-only detail, if any.
+    pub(crate) task_detail: Option<TareaId>,
     pub(crate) cita_editor: Option<CitaEditor>,
     pub(crate) today: String,
     pub(crate) agenda: AgendaState,
@@ -363,6 +366,8 @@ pub struct TaskflowApp {
     /// Minute up to which appointment reminders were delivered.
     pub(crate) last_reminder_check: Option<i64>,
     pub(crate) kanban_drag: KanbanDrag,
+    /// Card pressed and not yet moved far enough to drag.
+    pub(crate) kanban_press: Option<(TareaId, iced::Point)>,
     pub(crate) remote: crate::update::RemoteState,
     pub(crate) changelog: ChangelogState,
     pub(crate) motion: Motion,
@@ -509,6 +514,7 @@ impl TaskflowApp {
             tarea_rename_error: None,
             task_filter: TaskFilter::default(),
             task_editor: None,
+            task_detail: None,
             cita_editor: None,
             today: today_iso(),
             agenda: AgendaState::default(),
@@ -543,6 +549,7 @@ impl TaskflowApp {
             task_reminder_date: prefs.task_reminder_date,
             last_reminder_check: prefs.last_reminder_check,
             kanban_drag: KanbanDrag::default(),
+            kanban_press: None,
             remote: crate::update::RemoteState::default(),
             changelog: ChangelogState::default(),
             motion: Motion::default(),
@@ -738,6 +745,8 @@ impl TaskflowApp {
             Some(Dialog::EditProyecto)
         } else if self.task_editor.is_some() {
             Some(Dialog::Tarea)
+        } else if self.task_detail.is_some() {
+            Some(Dialog::TareaDetail)
         } else if self.cita_editor.is_some() {
             Some(Dialog::Cita)
         } else {
@@ -891,6 +900,7 @@ impl TaskflowApp {
             search_input_id: SEARCH_INPUT_ID,
             today: &self.today,
             task_editor: self.task_editor.as_ref(),
+            task_detail: self.task_detail,
             editor_title_input_id: TASK_EDITOR_TITLE_ID,
             editor_tag_input_id: TASK_EDITOR_TAG_ID,
             cita_editor: self.cita_editor.as_ref(),
@@ -1641,6 +1651,129 @@ mod tests {
         let _ = app.update(Message::SaveTaskEditor);
         assert!(app.task_editor.is_none());
         assert!(!app.motion.is_active());
+    }
+
+    #[test]
+    fn clicking_a_task_opens_its_detail() {
+        let (mut app, _, [one, ..]) = app_with_tasks();
+        let _ = app.update(Message::OpenTaskDetail(one));
+        assert_eq!(app.task_detail, Some(one));
+        assert!(app.task_editor.is_none());
+        assert_eq!(app.open_dialog(), Some(Dialog::TareaDetail));
+        draw(&app);
+    }
+
+    #[test]
+    fn the_pencil_and_enter_still_open_the_editor() {
+        let (mut app, _, [one, ..]) = app_with_tasks();
+        let _ = app.update(Message::OpenTaskEditor(one));
+        assert_eq!(app.task_editor.as_ref().map(|editor| editor.id), Some(one));
+        assert!(app.task_detail.is_none());
+
+        let _ = app.update(Message::CloseTaskEditor);
+        app.nav_tarea = Some(one);
+        let _ = app.update(Message::ActivateItem);
+        assert_eq!(app.task_editor.as_ref().map(|editor| editor.id), Some(one));
+        assert!(app.task_detail.is_none());
+    }
+
+    #[test]
+    fn escape_closes_the_task_detail() {
+        let (mut app, _, [one, ..]) = app_with_tasks();
+        let _ = app.update(Message::OpenTaskDetail(one));
+        let _ = app.update(Message::CloseOverlays);
+        assert!(app.task_detail.is_none());
+        assert_eq!(app.open_dialog(), None);
+    }
+
+    #[test]
+    fn a_click_outside_closes_the_task_detail() {
+        let (mut app, _, [one, ..]) = app_with_tasks();
+        let _ = app.update(Message::OpenTaskDetail(one));
+        let _ = app.update(Message::CloseTaskDetail);
+        assert!(app.task_detail.is_none());
+    }
+
+    #[test]
+    fn edit_from_the_detail_opens_the_editor() {
+        let (mut app, _, [one, ..]) = app_with_tasks();
+        let _ = app.update(Message::OpenTaskDetail(one));
+        let _ = app.update(Message::OpenTaskEditor(one));
+        assert!(app.task_detail.is_none());
+        assert_eq!(app.task_editor.as_ref().map(|editor| editor.id), Some(one));
+    }
+
+    #[test]
+    fn a_quiet_kanban_click_opens_the_detail_without_dragging() {
+        let (mut app, id) = app_with_kanban_task();
+        let _ = app.update(Message::CursorMoved { x: 40.0, y: 40.0 });
+        let _ = app.update(Message::PressKanbanCard(id));
+        let _ = app.update(Message::PointerReleased);
+        assert_eq!(app.task_detail, Some(id));
+        assert!(app.kanban_drag.dragged().is_none());
+        assert!(app.task_editor.is_none());
+    }
+
+    #[test]
+    fn moving_the_pointer_after_pressing_a_card_starts_the_drag() {
+        let (mut app, id) = app_with_kanban_task();
+        let _ = app.update(Message::CursorMoved { x: 40.0, y: 40.0 });
+        let _ = app.update(Message::PressKanbanCard(id));
+        let _ = app.update(Message::CursorMoved { x: 56.0, y: 40.0 });
+        assert_eq!(app.kanban_drag.dragged(), Some(id));
+        assert!(app.task_detail.is_none());
+        let _ = app.update(Message::PointerReleased);
+        assert!(app.task_detail.is_none());
+        assert!(app.kanban_drag.dragged().is_none());
+    }
+
+    #[test]
+    fn completing_from_the_detail_can_be_undone() {
+        let (mut app, _, [one, ..]) = app_with_tasks();
+        let _ = app.update(Message::OpenTaskDetail(one));
+        let _ = app.update(Message::ToggleTarea(one));
+        assert!(app.workspace.tarea(one).unwrap().done());
+        assert_eq!(app.task_detail, Some(one));
+        let _ = app.update(Message::Undo);
+        assert!(!app.workspace.tarea(one).unwrap().done());
+        assert_eq!(app.task_detail, Some(one));
+    }
+
+    #[test]
+    fn toggling_a_subtask_from_the_detail_can_be_undone() {
+        let (mut app, _, [one, ..]) = app_with_tasks();
+        let sub = app.workspace.create_subtarea(one, "Paso").unwrap();
+        let _ = app.update(Message::OpenTaskDetail(one));
+        let _ = app.update(Message::TaskDetailToggleSubtask(sub));
+        assert!(
+            app.workspace
+                .tarea(one)
+                .unwrap()
+                .subtareas()
+                .iter()
+                .any(|item| item.id() == sub && item.done())
+        );
+        let _ = app.update(Message::Undo);
+        assert!(
+            app.workspace
+                .tarea(one)
+                .unwrap()
+                .subtareas()
+                .iter()
+                .any(|item| item.id() == sub && !item.done())
+        );
+        assert_eq!(app.task_detail, Some(one));
+    }
+
+    #[test]
+    fn an_archived_task_can_be_opened() {
+        let (mut app, _, [one, ..]) = app_with_tasks();
+        let _ = app.update(Message::ToggleTarea(one));
+        app.workspace.set_tarea_archived(one, true).unwrap();
+        let _ = app.update(Message::ToggleArchivedTareas);
+        let _ = app.update(Message::OpenTaskDetail(one));
+        assert_eq!(app.task_detail, Some(one));
+        draw(&app);
     }
 
     #[test]

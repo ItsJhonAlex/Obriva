@@ -458,7 +458,7 @@ fn kanban_card<'a>(
     };
 
     let card = mouse_area(with_hover_actions(base, actions, true))
-        .on_press(Message::StartKanbanDrag(id))
+        .on_press(Message::PressKanbanCard(id))
         .on_right_press(Message::OpenTareaItemMenu(id))
         .interaction(if dragging {
             mouse::Interaction::Grabbing

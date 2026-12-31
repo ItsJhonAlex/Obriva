@@ -151,6 +151,7 @@ impl TaskflowApp {
             | Message::MoveKanbanColumn(_, _)
             | Message::DeleteKanbanColumn(_)
             | Message::StartKanbanDrag(_)
+            | Message::PressKanbanCard(_)
             | Message::HoverKanbanColumn(_)
             | Message::HoverKanbanSlot { .. }
             | Message::LeaveKanbanColumn(_)
@@ -162,6 +163,9 @@ impl TaskflowApp {
             | Message::ClearTaskFilters
             | Message::OpenTaskEditor(_)
             | Message::CloseTaskEditor
+            | Message::OpenTaskDetail(_)
+            | Message::CloseTaskDetail
+            | Message::TaskDetailToggleSubtask(_)
             | Message::TaskEditorTitleChanged(_)
             | Message::TaskEditorPriorityChanged(_)
             | Message::TaskEditorDueDateChanged(_)

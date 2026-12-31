@@ -394,6 +394,42 @@ impl Strings {
         self.pick("Edit task", "Editar tarea")
     }
 
+    pub fn task_detail_title(self) -> &'static str {
+        self.pick("Task", "Tarea")
+    }
+
+    pub fn task_status_open(self) -> &'static str {
+        self.pick("Open", "Abierta")
+    }
+
+    pub fn task_status_done(self) -> &'static str {
+        self.pick("Completed", "Completada")
+    }
+
+    pub fn task_status_archived(self) -> &'static str {
+        self.pick("Archived", "Archivada")
+    }
+
+    pub fn complete_task(self) -> &'static str {
+        self.pick("Complete", "Completar")
+    }
+
+    pub fn reopen_task(self) -> &'static str {
+        self.pick("Reopen", "Reabrir")
+    }
+
+    pub fn close(self) -> &'static str {
+        self.pick("Close", "Cerrar")
+    }
+
+    pub fn column_label(self) -> &'static str {
+        self.pick("Column", "Columna")
+    }
+
+    pub fn status_label(self) -> &'static str {
+        self.pick("Status", "Estado")
+    }
+
     pub fn save(self) -> &'static str {
         self.pick("Save", "Guardar")
     }
@@ -1987,6 +2023,12 @@ mod tests {
         assert_eq!(es.add_column(), "+ Nueva columna");
         assert_eq!(en.subtasks_label(), "Subtasks");
         assert_eq!(es.subtasks_label(), "Subtareas");
+        assert_eq!(en.task_detail_title(), "Task");
+        assert_eq!(es.task_detail_title(), "Tarea");
+        assert_eq!(en.complete_task(), "Complete");
+        assert_eq!(es.reopen_task(), "Reabrir");
+        assert_eq!(en.close(), "Close");
+        assert_eq!(es.task_status_archived(), "Archivada");
     }
 
     #[test]

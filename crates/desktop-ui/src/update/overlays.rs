@@ -84,6 +84,8 @@ impl TaskflowApp {
             return self.handle_message(Message::CloseCapture);
         } else if self.task_editor.is_some() {
             return self.handle_message(Message::CloseTaskEditor);
+        } else if self.task_detail.is_some() {
+            self.task_detail = None;
         } else if self.cita_editor.is_some() {
             return self.handle_message(Message::CloseCitaEditor);
         } else if self.kanban_column_menu.is_some() {
@@ -132,6 +134,7 @@ impl TaskflowApp {
     pub(crate) fn close_overlays(&mut self) {
         self.menu = None;
         self.kanban_drag.cancel();
+        self.kanban_press = None;
         self.close_entorno_overlays();
         self.close_proyecto_overlays();
         self.close_tarea_overlays();
@@ -193,6 +196,7 @@ impl TaskflowApp {
     pub(crate) fn close_tarea_overlays(&mut self) {
         self.tarea_item_menu = None;
         self.task_editor = None;
+        self.task_detail = None;
         self.cita_editor = None;
         self.palette = None;
         self.capture = None;

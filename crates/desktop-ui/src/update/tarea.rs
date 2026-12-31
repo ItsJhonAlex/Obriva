@@ -103,8 +103,30 @@ impl TaskflowApp {
         iced::widget::operation::focus(TASK_EDITOR_TITLE_ID)
     }
 
+    pub(crate) fn open_task_detail(&mut self, id: TareaId) {
+        let any_project = self.agenda.is_open() || self.calendar.is_open();
+        if !any_project && !self.tarea_belongs_to_selected_proyecto(id) {
+            return;
+        }
+        if self.workspace.tarea(id).is_none() {
+            return;
+        }
+        self.close_overlays();
+        self.task_detail = Some(id);
+    }
+
     pub(crate) fn handle_tarea_message(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::PressKanbanCard(id) => {
+                if self
+                    .workspace
+                    .tarea(id)
+                    .is_some_and(|tarea| tarea.board() == TaskBoard::Kanban)
+                    && self.tarea_belongs_to_selected_proyecto(id)
+                {
+                    self.kanban_press = Some((id, self.cursor));
+                }
+            }
             Message::StartKanbanDrag(id) => {
                 if self
                     .workspace
@@ -112,6 +134,7 @@ impl TaskflowApp {
                     .is_some_and(|tarea| tarea.board() == TaskBoard::Kanban)
                     && self.tarea_belongs_to_selected_proyecto(id)
                 {
+                    self.kanban_press = None;
                     self.close_overlays();
                     self.kanban_scroll.begin(self.cursor);
                     self.kanban_drag.start(id);
@@ -221,7 +244,7 @@ impl TaskflowApp {
                 }
             }
             Message::ToggleTarea(id) => {
-                if self.tarea_belongs_to_selected_proyecto(id) {
+                if self.tarea_belongs_to_selected_proyecto(id) || self.task_detail == Some(id) {
                     let _ = self.workspace.toggle_tarea_on(id, &self.today);
                     self.tarea_item_menu = None;
                 }
@@ -252,6 +275,17 @@ impl TaskflowApp {
             }
             Message::CloseTaskEditor => {
                 self.task_editor = None;
+            }
+            Message::OpenTaskDetail(id) => {
+                self.open_task_detail(id);
+            }
+            Message::CloseTaskDetail => {
+                self.task_detail = None;
+            }
+            Message::TaskDetailToggleSubtask(sub_id) => {
+                if let Some(id) = self.task_detail {
+                    let _ = self.workspace.toggle_subtarea(id, sub_id);
+                }
             }
             Message::TaskEditorTitleChanged(title) => {
                 if let Some(editor) = self.task_editor.as_mut() {

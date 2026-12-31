@@ -208,6 +208,7 @@ impl TaskflowApp {
                 .map(Target::Space),
             self.creating_kanban_column.map(Target::Column),
             self.kanban_drag.hovered().map(Target::Column),
+            self.task_detail.map(Target::Task),
         ];
         for target in containers.into_iter().flatten() {
             in_use.keep(target);
