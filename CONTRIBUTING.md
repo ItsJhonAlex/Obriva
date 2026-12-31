@@ -88,7 +88,7 @@ Obriva is split into focused crates so that domain logic, storage, and UI stay i
 | --- | --- | --- |
 | `taskflow-core` | `crates/taskflow-core` | **Domain logic.** Spaces (`entorno`), projects (`proyecto`), tasks (`tarea`), appointments (`cita`), Kanban columns, Agenda/Calendar queries, recurrence, and the `Workspace` with its validation rules. Pure Rust: no SQLite, no `iced`. |
 | `taskflow-ops` | `crates/taskflow-ops` | **Assistant operations.** Request parameters, validation, query results, deletion summaries, and the confirmation code. `execute` applies one `Operation` to a copy of the `Workspace`. No SQLite, UI, or I/O. |
-| `taskflow-store` | `crates/taskflow-store` | **Persistence.** SQLite schema, migrations, loading and saving the workspace, UI preferences, JSON backups and their rotation, database path resolution, and the TaskFlow → Obriva data migration. |
+| `taskflow-store` | `crates/taskflow-store` | **Persistence.** SQLite schema, migrations, loading and saving the workspace, UI preferences, JSON backups and their rotation, and database path resolution. |
 | `taskflow-ui` | `crates/taskflow-ui` | **Framework-independent UI state.** Sidebar state and placement, menu positioning, Kanban drag-and-drop logic, Agenda/Calendar state, undo history, keyboard shortcut mapping, which items the user is working on, and which release notes to show after an update. No `iced`. |
 | `desktop-ui` | `crates/desktop-ui` | **Desktop shell.** The `iced` 0.14 application that produces `obriva`: messages, views, dialogs, persistence scheduling, settings, backup actions, CLI parsing, window icon, Windows materials, the live rustyfiles `look.json` integration, and handling assistant requests while the app is open. |
 | `mcp-server` | `crates/mcp-server` | **MCP server.** A library that `obriva --mcp` starts: the tool table, the MCP protocol over stdio, the named pipe to the open app, database access while the app is closed, and shutdown on uninstall. |
@@ -178,7 +178,7 @@ Releases are built by GitHub Actions (see [`.github/workflows/release.yml`](.git
    ```
 
 3. The workflow runs on `windows-latest`, checks that the tag matches `Cargo.toml` and has notes in both changelogs, builds `obriva.exe` for `x86_64-pc-windows-msvc` with `cargo build --release --locked -p desktop-ui`, packages `obriva-windows-x64.zip` with `obriva.exe` at the zip root, writes `SHA256SUMS.txt`, and publishes a GitHub Release containing the notes from `CHANGELOG.md`, the zip, `assets/obriva.png`, and `SHA256SUMS.txt`.
-4. A second job uploads the zip and `obriva.exe` to VirusTotal, updates only `version`, `url`, `sha256`, `size`, and `icon` in the Obriva entry of `ItsJhonAlex/rustyfiles`, and pushes the branch `obriva-X.Y.Z`. The job summary contains the pull request title `Obriva in the add-on list is X.Y.Z`, the release hash and size, and both VirusTotal links. Open that pull request yourself against [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles). The job does not open it.
+4. A second job uploads the zip and `obriva.exe` to VirusTotal, starts a branch from `gelenmedya/rustyfiles` `main`, updates only `version`, `url`, `sha256`, `size`, and `icon` in the Obriva entry, and pushes `obriva-X.Y.Z` to `ItsJhonAlex/rustyfiles`. The job summary contains the pull request title `Obriva in the add-on list is X.Y.Z`, the release hash and size, and both VirusTotal links. Open that pull request yourself against [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles). The job does not open it. A prerelease tag skips this job.
 5. The second job needs two repository secrets: `VIRUSTOTAL_API_KEY` and `RUSTYFILES_FORK_TOKEN` (a PAT that can push to the rustyfiles fork). If either secret is missing, the GitHub Release stays published and the second job fails.
 
 A manual `workflow_dispatch` run builds and packages the zip without publishing a release and without running the rustyfiles job.
@@ -209,7 +209,7 @@ Manifest entry template (replace the version, SHA-256, and size):
   },
   "uninstall": "--uninstall",
   "icon": "https://github.com/ItsJhonAlex/Obriva/releases/download/vX.Y.Z/obriva.png",
-  "summary": "A local task workspace with spaces, projects, checklists, and Kanban boards."
+  "summary": "A local planner for tasks, projects, Kanban boards, a calendar and appointments, with reminders."
 }
 ```
 

@@ -7,8 +7,8 @@ use taskflow_ui::picker::{DateField, Picker, TimeField};
 
 use super::agenda::quick_add_projects;
 use super::components::{
-    Choice, caption, destructive, dot, error_text, field, icon_button, label, labeled, outline,
-    pick, primary, quiet, ring_toggle, scroll, section_title, segmented, task_title,
+    Choice, RING, caption, destructive, dot, error_text, field, icon_button, label, labeled,
+    outline, pick, primary, quiet, ring, ring_toggle, scroll, section_title, segmented, task_title,
 };
 use super::panels::{EntornoPanel, ProjectPanel, TaskPanel};
 use super::pickers::{date_button, date_panel, recurrence_control, time_button, time_panel};
@@ -576,9 +576,14 @@ pub(super) fn task_detail_dialog<'a>(
         let mut section = column![caption(s.subtasks_label())].spacing(4).width(Fill);
         for sub in tarea.subtareas() {
             let fill = if sub.done() { 1.0 } else { 0.0 };
+            let mark: Element<'a, Message> = if archived {
+                ring(fill, None, RING)
+            } else {
+                ring_toggle(fill, None, Message::TaskDetailToggleSubtask(sub.id()))
+            };
             section = section.push(
                 row![
-                    ring_toggle(fill, None, Message::TaskDetailToggleSubtask(sub.id())),
+                    mark,
                     container(task_title(sub.title(), sub.done(), CONTROL)).width(Fill),
                 ]
                 .spacing(4)

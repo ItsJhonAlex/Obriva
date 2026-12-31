@@ -1740,6 +1740,24 @@ mod tests {
     }
 
     #[test]
+    fn completing_a_kanban_card_from_the_detail_can_be_undone() {
+        let (mut app, id) = app_with_kanban_task();
+        let _ = app.update(Message::OpenTaskDetail(id));
+        let _ = app.update(Message::ToggleTarea(id));
+        assert!(
+            app.workspace
+                .is_tarea_completed(app.workspace.tarea(id).unwrap())
+        );
+        assert_eq!(app.task_detail, Some(id));
+        let _ = app.update(Message::Undo);
+        assert!(
+            !app.workspace
+                .is_tarea_completed(app.workspace.tarea(id).unwrap())
+        );
+        assert_eq!(app.task_detail, Some(id));
+    }
+
+    #[test]
     fn toggling_a_subtask_from_the_detail_can_be_undone() {
         let (mut app, _, [one, ..]) = app_with_tasks();
         let sub = app.workspace.create_subtarea(one, "Paso").unwrap();
@@ -1774,6 +1792,26 @@ mod tests {
         let _ = app.update(Message::OpenTaskDetail(one));
         assert_eq!(app.task_detail, Some(one));
         draw(&app);
+    }
+
+    #[test]
+    fn an_archived_task_detail_does_not_toggle_subtasks() {
+        let (mut app, _, [one, ..]) = app_with_tasks();
+        let sub = app.workspace.create_subtarea(one, "Paso").unwrap();
+        let _ = app.update(Message::ToggleTarea(one));
+        app.workspace.set_tarea_archived(one, true).unwrap();
+        let _ = app.update(Message::ToggleArchivedTareas);
+        let _ = app.update(Message::OpenTaskDetail(one));
+        let _ = app.update(Message::TaskDetailToggleSubtask(sub));
+        assert!(
+            app.workspace
+                .tarea(one)
+                .unwrap()
+                .subtareas()
+                .iter()
+                .any(|item| item.id() == sub && !item.done())
+        );
+        assert_eq!(app.task_detail, Some(one));
     }
 
     #[test]

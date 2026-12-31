@@ -40,7 +40,6 @@ The desktop binary is `obriva` (`obriva.exe` on Windows), and the add-on id is `
 - ↩️ **Undo, backups, and settings.** `Ctrl+Z` / `Ctrl+Y` undo workspace edits. Settings (`Ctrl+,`) cover language, theme, startup view, defaults, JSON backups, and import.
 - 🤖 **Optional assistant access.** A built-in [MCP server](#assistants-mcp) lets assistants such as Cursor or Claude read and change your workspace. It is off by default.
 - 💾 **Local SQLite storage.** All data lives in `%APPDATA%\Obriva\obriva.db`, outside the install folder, so removing the app never touches your data.
-- 🔁 **TaskFlow migration.** On first launch, an existing `%APPDATA%\TaskFlow\taskflow.db` is copied into the Obriva folder automatically. The original file is left untouched.
 - 🔒 **Private by design.** Obriva makes no network requests and collects no telemetry. If you connect an assistant, what it reads may be sent to its AI provider.
 - 🎨 **Live rustyfiles look.** Reads rustyfiles' `look.json` and applies theme, colours, accent, font, text size, language, and window material while the window is open.
 - 🪟 **Native Windows materials.** Supports `mica`, `mica_alt`, `acrylic`, `solid`, and `glass` backdrops, with graceful fallback when a material is unavailable.
@@ -214,9 +213,7 @@ Settings and the database stay outside the add-on install folder:
 | App settings | `%APPDATA%\Obriva\settings.json` |
 | Backups | `%APPDATA%\Obriva\backups\` |
 | Single-instance lock | `%APPDATA%\Obriva\obriva.lock` |
-| Legacy TaskFlow database | `%APPDATA%\TaskFlow\taskflow.db` |
 
-- If `obriva.db` does not exist and `taskflow.db` does, Obriva copies the legacy file into the Obriva folder and keeps the original in place. If the copy fails, it keeps reading the legacy file so no data is lost.
 - If `APPDATA` is not set, Obriva falls back to `./Obriva/obriva.db`.
 - Older databases are migrated automatically when opened, including `board` / `kanban_column`, Kanban column definitions, task details, subtasks, appointments, monthly recurrence day, repeating appointments, reminders, archived tasks, and column limits. The current schema version is **10**. The previous database is first copied to `backups\obriva-pre-migration-v<version>.db`; if that copy fails, nothing is migrated.
 - A database written by a newer version of Obriva is not opened or changed. Update Obriva to use it.
@@ -234,7 +231,7 @@ Obriva is a Cargo workspace. Each crate has one responsibility, and dependencies
 | --- | --- | --- |
 | `taskflow-core` | `crates/taskflow-core` | Pure domain model: spaces (`entorno`), projects (`proyecto`), tasks (`tarea`), appointments (`cita`), Agenda/Calendar queries, recurrence, search, reminders, and the `workspace`. No SQLite, no UI. |
 | `taskflow-ops` | `crates/taskflow-ops` | Operations an assistant can run on a workspace: parameters, validation, summaries, and deletion confirmation. Shared by the app and the MCP server. No SQLite, UI, or I/O. |
-| `taskflow-store` | `crates/taskflow-store` | SQLite persistence with `rusqlite` (bundled SQLite), schema migrations, UI preferences, JSON backups, and the TaskFlow → Obriva data migration. |
+| `taskflow-store` | `crates/taskflow-store` | SQLite persistence with `rusqlite` (bundled SQLite), schema migrations, UI preferences, and JSON backups. |
 | `taskflow-ui` | `crates/taskflow-ui` | Framework-independent UI state and geometry: sidebar, menu placement, Kanban drag-and-drop, Agenda/Calendar state, undo history, and keyboard shortcuts. No `iced`. |
 | `desktop-ui` | `crates/desktop-ui` | The `iced` 0.14 desktop shell that builds the `obriva` binary. Handles messages, views, persistence, settings, backups, CLI parsing, icons, the live `look.json` integration, and assistant requests while the app is open. |
 | `mcp-server` | `crates/mcp-server` | MCP server library started by `obriva --mcp`, built with `rmcp`. Serves the tools over stdio, talks to the open app through a named pipe, and uses the database while the app is closed. |

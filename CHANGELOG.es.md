@@ -2,12 +2,17 @@
 
 Lo que cambió en cada versión de Obriva. La aplicación muestra estas notas después de una actualización. Las notas en inglés están en [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased
+
+### Funciones nuevas
+
+- **Detalle de tarea.** Haz clic en una tarea para leerla completa. El lápiz y `Enter` siguen abriendo el editor.
+
 ## 0.2.0
 
 ### Funciones nuevas
 
 - **Hoy / Agenda.** Mira las tareas vencidas y las que vienen, y reprográmalas con un clic (`Ctrl+Shift+T`).
-- **Detalle de tarea.** Haz clic en una tarea para leerla completa. El lápiz y `Enter` siguen abriendo el editor.
 - **Calendario.** Una vista mensual de tus tareas y citas, donde puedes agregar una tarea a cualquier día (`Ctrl+Shift+C`).
 - **Citas.** Dales una hora, un lugar y notas. Pueden repetirse, y tú eliges si un cambio es para una fecha o para toda la serie.
 - **Tareas más completas.** Agrega prioridad, vencimiento, notas, etiquetas, subtareas y repetición, y filtra por prioridad, vencimiento o etiqueta.

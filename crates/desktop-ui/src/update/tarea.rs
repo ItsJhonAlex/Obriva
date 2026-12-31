@@ -245,7 +245,7 @@ impl TaskflowApp {
             }
             Message::ToggleTarea(id) => {
                 if self.tarea_belongs_to_selected_proyecto(id) || self.task_detail == Some(id) {
-                    let _ = self.workspace.toggle_tarea_on(id, &self.today);
+                    let _ = self.workspace.toggle_tarea_completion_on(id, &self.today);
                     self.tarea_item_menu = None;
                 }
             }
@@ -283,7 +283,12 @@ impl TaskflowApp {
                 self.task_detail = None;
             }
             Message::TaskDetailToggleSubtask(sub_id) => {
-                if let Some(id) = self.task_detail {
+                if let Some(id) = self.task_detail
+                    && self
+                        .workspace
+                        .tarea(id)
+                        .is_some_and(|tarea| !tarea.is_archived())
+                {
                     let _ = self.workspace.toggle_subtarea(id, sub_id);
                 }
             }
