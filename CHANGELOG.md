@@ -2,7 +2,7 @@
 
 What changed in each version of Obriva. The app shows these notes after an update, and the release workflow publishes them on GitHub. Spanish notes live in [CHANGELOG.es.md](CHANGELOG.es.md).
 
-## Unreleased
+## 0.2.7
 
 ### New features
 

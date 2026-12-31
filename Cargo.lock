@@ -631,7 +631,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "desktop-ui"
-version = "0.2.0"
+version = "0.2.7"
 dependencies = [
  "iced",
  "image",
@@ -1686,7 +1686,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-server"
-version = "0.2.0"
+version = "0.2.7"
 dependencies = [
  "futures",
  "rmcp",
@@ -3129,11 +3129,11 @@ dependencies = [
 
 [[package]]
 name = "taskflow-core"
-version = "0.2.0"
+version = "0.2.7"
 
 [[package]]
 name = "taskflow-ops"
-version = "0.2.0"
+version = "0.2.7"
 dependencies = [
  "schemars",
  "serde",
@@ -3143,7 +3143,7 @@ dependencies = [
 
 [[package]]
 name = "taskflow-store"
-version = "0.2.0"
+version = "0.2.7"
 dependencies = [
  "rusqlite",
  "serde_json",
@@ -3152,7 +3152,7 @@ dependencies = [
 
 [[package]]
 name = "taskflow-ui"
-version = "0.2.0"
+version = "0.2.7"
 dependencies = [
  "taskflow-core",
  "taskflow-ops",

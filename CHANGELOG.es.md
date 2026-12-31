@@ -2,7 +2,7 @@
 
 Lo que cambió en cada versión de Obriva. La aplicación muestra estas notas después de una actualización. Las notas en inglés están en [CHANGELOG.md](CHANGELOG.md).
 
-## Unreleased
+## 0.2.7
 
 ### Funciones nuevas
 
