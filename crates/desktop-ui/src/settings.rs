@@ -284,6 +284,49 @@ pub fn save_settings(path: &Path, settings: &AppSettings) -> std::io::Result<()>
     Ok(())
 }
 
+/// Saves settings in the background, one write at a time. A write that a newer
+/// one overtook is skipped: it could turn the access of assistants back on.
+#[derive(Debug, Clone, Default)]
+pub struct SettingsWriter {
+    latest: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    writing: std::sync::Arc<std::sync::Mutex<()>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsWrite {
+    /// Written, or left to a newer write.
+    Done,
+    /// `mcp_access` is what the file still says.
+    Failed { mcp_access: bool },
+}
+
+impl SettingsWriter {
+    /// Call it when the settings change and run the result anywhere.
+    pub fn save(
+        &self,
+        path: PathBuf,
+        settings: AppSettings,
+    ) -> impl FnOnce() -> SettingsWrite + Send + 'static {
+        use std::sync::atomic::Ordering::SeqCst;
+
+        let writer = self.clone();
+        let turn = writer.latest.fetch_add(1, SeqCst) + 1;
+        move || {
+            let _writing = writer
+                .writing
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if writer.latest.load(SeqCst) != turn || save_settings(&path, &settings).is_ok() {
+                SettingsWrite::Done
+            } else {
+                SettingsWrite::Failed {
+                    mcp_access: load_settings(&path).mcp_access,
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WorkspaceStats {
     pub espacios: usize,
@@ -466,6 +509,32 @@ mod tests {
         save_settings(&path, &second).unwrap();
         assert_eq!(load_settings(&path), second);
         assert!(!path.with_extension("json.tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_older_write_does_not_replace_a_newer_one() {
+        let dir = temp_dir("order");
+        let path = dir.join(SETTINGS_FILE);
+        let writer = SettingsWriter::default();
+        let on = AppSettings {
+            mcp_access: true,
+            ..AppSettings::default()
+        };
+        let older = writer.save(path.clone(), on);
+        let newer = writer.save(path.clone(), AppSettings::default());
+        assert_eq!(newer(), SettingsWrite::Done);
+        assert_eq!(older(), SettingsWrite::Done);
+        assert!(!load_settings(&path).mcp_access);
+
+        assert_eq!(writer.save(path.clone(), on)(), SettingsWrite::Done);
+        assert!(load_settings(&path).mcp_access);
+        // A folder in the way of the temporary file makes the write fail.
+        fs::create_dir(path.with_extension("json.tmp")).unwrap();
+        assert_eq!(
+            writer.save(path.clone(), AppSettings::default())(),
+            SettingsWrite::Failed { mcp_access: true }
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

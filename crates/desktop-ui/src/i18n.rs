@@ -766,6 +766,56 @@ impl Strings {
         self.pick("Off", "Desactivado")
     }
 
+    pub fn settings_assistants(self) -> &'static str {
+        self.pick("Assistants (MCP)", "Asistentes (MCP)")
+    }
+
+    pub fn settings_mcp_access(self) -> &'static str {
+        self.pick(
+            "Allow access for assistants",
+            "Permitir acceso a asistentes",
+        )
+    }
+
+    pub fn settings_mcp_hint(self) -> &'static str {
+        self.pick(
+            "Assistants such as Cursor or Claude can read, create, edit and delete your spaces, projects, tasks and appointments, even while Obriva is closed. Obriva saves a backup before each deletion.",
+            "Asistentes como Cursor o Claude pueden leer, crear, editar y borrar tus entornos, proyectos, tareas y citas, incluso con Obriva cerrado. Obriva guarda una copia de seguridad antes de cada borrado.",
+        )
+    }
+
+    pub fn settings_mcp_copy(self) -> &'static str {
+        self.pick("Copy configuration", "Copiar configuración")
+    }
+
+    pub fn settings_mcp_copy_hint(self) -> &'static str {
+        self.pick(
+            "Paste it into the MCP settings of your assistant.",
+            "Pégala en la configuración de MCP de tu asistente.",
+        )
+    }
+
+    pub fn settings_mcp_copied(self) -> &'static str {
+        self.pick(
+            "Configuration copied. Paste it into the MCP settings of your assistant.",
+            "Configuración copiada. Pégala en la configuración de MCP de tu asistente.",
+        )
+    }
+
+    pub fn settings_mcp_copy_failed(self) -> &'static str {
+        self.pick(
+            "The path of Obriva could not be found, so there is no configuration to copy.",
+            "No se encontró la ruta de Obriva, así que no hay configuración para copiar.",
+        )
+    }
+
+    pub fn settings_mcp_still_allowed(self) -> &'static str {
+        self.pick(
+            "Settings could not be saved. Assistants may still have access after you quit Obriva. Choose Off again to retry.",
+            "No se pudo guardar la configuración. Los asistentes podrían seguir teniendo acceso cuando salgas de Obriva. Elige Desactivado otra vez para reintentar.",
+        )
+    }
+
     pub fn settings_data(self) -> &'static str {
         self.pick("Data & backups", "Datos y copias de seguridad")
     }
@@ -1693,6 +1743,29 @@ mod tests {
         assert_eq!(Language::resolve("es"), Language::Es);
         assert_eq!(Language::resolve("es-MX"), Language::Es);
         assert_eq!(Language::resolve("es_ES"), Language::Es);
+    }
+
+    #[test]
+    fn assistant_settings_are_translated() {
+        let en = Strings::new(Language::En);
+        let es = Strings::new(Language::Es);
+        let texts: [fn(Strings) -> &'static str; 8] = [
+            Strings::settings_assistants,
+            Strings::settings_mcp_access,
+            Strings::settings_mcp_hint,
+            Strings::settings_mcp_copy,
+            Strings::settings_mcp_copy_hint,
+            Strings::settings_mcp_copied,
+            Strings::settings_mcp_copy_failed,
+            Strings::settings_mcp_still_allowed,
+        ];
+        for text in texts {
+            assert_ne!(text(en), text(es));
+        }
+        // The warning names the option to choose.
+        for s in [en, es] {
+            assert!(s.settings_mcp_still_allowed().contains(s.settings_off()));
+        }
     }
 
     #[test]

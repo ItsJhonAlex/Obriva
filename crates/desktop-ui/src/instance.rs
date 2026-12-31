@@ -39,12 +39,19 @@ pub fn claim(strings: Strings) -> Claim {
     Claim::AlreadyRunning
 }
 
-/// Before an uninstall: asks the Obriva running from this same executable to
-/// quit and waits for it. rustyfiles gives `--uninstall` 120 seconds and then
-/// stops whatever is left, which would lose unsaved edits.
+/// Before an uninstall: asks the MCP servers and the Obriva running from this
+/// same executable to quit and waits for them. rustyfiles gives `--uninstall`
+/// 120 seconds and then stops whatever is left, which would lose unsaved edits.
 pub fn close_running_copy() {
     #[cfg(windows)]
-    windows_impl::close_running_copy(Duration::from_secs(100));
+    {
+        let started = std::time::Instant::now();
+        // First, so that a change they sent to the app can still finish.
+        mcp_server::stop_servers(Duration::from_secs(15));
+        windows_impl::close_running_copy(
+            Duration::from_secs(105).saturating_sub(started.elapsed()),
+        );
+    }
 }
 
 /// The window may be hidden, so its tray icon is asked first.

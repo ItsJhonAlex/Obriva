@@ -488,3 +488,59 @@ fn speaks_the_protocol_from_start_to_end() {
     });
     assert_eq!(titles(&root.db()), ["Milk", "Reunión"]);
 }
+
+#[test]
+fn leaving_waits_for_the_call_in_progress_and_starts_no_other() {
+    let turns = tools::Turns::default();
+    let (started, running) = std::sync::mpsc::channel();
+    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let call = {
+        let (turns, finished) = (turns.clone(), finished.clone());
+        std::thread::spawn(move || {
+            turns.take(|| {
+                started.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(150));
+                finished.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            })
+        })
+    };
+    running.recv().unwrap();
+    turns.close();
+    assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
+    call.join().unwrap().unwrap();
+    let refused = turns.take(|| Ok(())).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::AppBusy);
+}
+
+#[test]
+fn a_server_leaves_even_before_the_assistant_speaks() {
+    let root = Root::new("leave");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (_client, server) = tokio::io::duplex(1024);
+        let (ask, leave) = futures::channel::oneshot::channel();
+        ask.send(()).unwrap();
+        let served = crate::serve_until(
+            ObrivaServer::new(root.0.clone()),
+            tokio::io::split(server),
+            leave,
+        );
+        let left = tokio::time::timeout(Duration::from_secs(10), served).await;
+        assert!(left.unwrap().unwrap());
+    });
+}
+
+#[test]
+fn the_client_config_starts_this_executable() {
+    let path = r#"C:\Users\Ana María\Apps "x"\obriva.exe"#;
+    let config = crate::client_config(Path::new(path)).unwrap();
+    let config: Value = serde_json::from_str(&config).unwrap();
+    assert_eq!(
+        config,
+        json!({ "mcpServers": { "obriva": { "command": path, "args": ["--mcp"] } } })
+    );
+}

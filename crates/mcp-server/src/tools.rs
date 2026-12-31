@@ -267,30 +267,55 @@ pub(crate) fn parse(name: &str, arguments: Option<JsonObject>) -> Result<Operati
     })
 }
 
+/// Calls can arrive together, and only one can hold the data.
+#[derive(Clone, Default)]
+pub(crate) struct Turns {
+    /// True once no more calls may start.
+    closed: Arc<Mutex<bool>>,
+}
+
+impl Turns {
+    pub(crate) fn take<T>(&self, call: impl FnOnce() -> Result<T, OpError>) -> Result<T, OpError> {
+        let closed = self.closed.lock().unwrap_or_else(PoisonError::into_inner);
+        if *closed {
+            return Err(OpError::new(
+                ErrorCode::AppBusy,
+                "Obriva is being uninstalled, so nothing was done.",
+            ));
+        }
+        call()
+    }
+
+    /// Waits for the call in progress and lets no other one start.
+    pub(crate) fn close(&self) {
+        *self.closed.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    }
+}
+
 pub(crate) struct ObrivaServer {
     root: PathBuf,
-    /// Calls can arrive together, and only one can hold the data.
-    turn: Arc<Mutex<()>>,
+    turns: Turns,
 }
 
 impl ObrivaServer {
     pub(crate) fn new(root: PathBuf) -> Self {
         Self {
             root,
-            turn: Arc::default(),
+            turns: Turns::default(),
         }
+    }
+
+    pub(crate) fn turns(&self) -> Turns {
+        self.turns.clone()
     }
 
     /// Outside the async thread, so that a slow disk does not stop the protocol.
     async fn run(&self, operation: Operation) -> Result<Result<Value, OpError>, ErrorData> {
         let root = self.root.clone();
-        let turn = Arc::clone(&self.turn);
-        tokio::task::spawn_blocking(move || {
-            let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
-            route::call(&root, &operation, PATIENCE)
-        })
-        .await
-        .map_err(|error| ErrorData::internal_error(error.to_string(), None))
+        let turns = self.turns();
+        tokio::task::spawn_blocking(move || turns.take(|| route::call(&root, &operation, PATIENCE)))
+            .await
+            .map_err(|error| ErrorData::internal_error(error.to_string(), None))
     }
 }
 

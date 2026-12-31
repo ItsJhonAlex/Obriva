@@ -202,7 +202,7 @@ pub enum Message {
     ImportPathChanged(String),
     ImportBackupFromPath,
     BackupsListed(Vec<BackupEntry>),
-    SettingsSaved(bool),
+    SettingsSaved(crate::settings::SettingsWrite),
     BackupCreated(Result<String, ()>),
     /// The automatic backup of the day finished; false when it failed.
     DailyBackupFinished(bool),
@@ -252,6 +252,8 @@ pub enum Message {
     /// Where a column, or the whole board, is on screen.
     KanbanViewport(Option<usize>, Rectangle),
     SetTaskReminderHour(Option<u8>),
+    SetMcpAccess(bool),
+    CopyMcpConfig,
     ReminderTick,
     Tray(TrayEvent),
     CloseRequested(window::Id),

@@ -1,7 +1,7 @@
 use crate::app::TaskflowApp;
 use crate::message::Message;
 use crate::settings::{
-    data_dir, import_json_backup, list_json_backups, local_timestamp, save_settings, settings_path,
+    SettingsWrite, data_dir, import_json_backup, list_json_backups, local_timestamp, settings_path,
     write_backup, write_daily_backup,
 };
 use crate::view::settings::SettingsNotice;
@@ -44,6 +44,37 @@ impl TaskflowApp {
             Message::SetTaskReminderHour(hour) => {
                 self.settings.task_reminder_hour = hour;
                 self.persist_settings()
+            }
+            Message::SetMcpAccess(allowed) => {
+                // The server reads the file, which cannot be written now.
+                if self.load_failed() {
+                    self.settings_notice = Some(SettingsNotice::SettingsSaveFailed);
+                    return Task::none();
+                }
+                self.settings.mcp_access = allowed;
+                if matches!(
+                    self.settings_notice,
+                    Some(SettingsNotice::McpConfigCopied | SettingsNotice::McpStillAllowed)
+                ) {
+                    self.settings_notice = None;
+                }
+                // Saved even if unchanged: this is how a failed write is retried.
+                self.persist_settings()
+            }
+            Message::CopyMcpConfig => {
+                let config = std::env::current_exe()
+                    .ok()
+                    .and_then(|path| mcp_server::client_config(&path));
+                match config {
+                    Some(config) => {
+                        self.settings_notice = Some(SettingsNotice::McpConfigCopied);
+                        iced::clipboard::write(config)
+                    }
+                    None => {
+                        self.settings_notice = Some(SettingsNotice::McpConfigFailed);
+                        Task::none()
+                    }
+                }
             }
             Message::OpenDataFolder => {
                 let Some(dir) = self.settings_data_dir() else {
@@ -139,9 +170,19 @@ impl TaskflowApp {
                 }
             }
             Message::BackupImported { path, result } => self.finish_backup_import(path, result),
-            Message::SettingsSaved(ok) => {
-                if !ok {
-                    self.settings_notice = Some(SettingsNotice::SettingsSaveFailed);
+            Message::SettingsSaved(result) => {
+                if let SettingsWrite::Failed {
+                    mcp_access: on_disk,
+                } = result
+                {
+                    // Access stays off here whichever side disagrees.
+                    let still_allowed = on_disk && !self.settings.mcp_access;
+                    self.settings.mcp_access &= on_disk;
+                    self.settings_notice = Some(if still_allowed {
+                        SettingsNotice::McpStillAllowed
+                    } else {
+                        SettingsNotice::SettingsSaveFailed
+                    });
                 }
                 Task::none()
             }
@@ -160,12 +201,10 @@ impl TaskflowApp {
         let Some(db_path) = self.db_path.clone() else {
             return Task::none();
         };
-        let path = settings_path(&db_path);
-        let settings = self.settings;
-        Task::perform(
-            async move { save_settings(&path, &settings).is_ok() },
-            Message::SettingsSaved,
-        )
+        let save = self
+            .settings_writer
+            .save(settings_path(&db_path), self.settings);
+        Task::perform(async move { save() }, Message::SettingsSaved)
     }
 
     /// Recomputes the active look from the base look plus settings overrides.
@@ -250,5 +289,68 @@ impl TaskflowApp {
                 self.refresh_backups()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_switch_opens_and_closes_the_channel() {
+        let mut app = TaskflowApp::without_storage(None);
+        assert_eq!(app.remote_subscription().units(), 0);
+        let _ = app.update(Message::SetMcpAccess(true));
+        assert!(app.settings.mcp_access);
+        assert_eq!(app.remote_subscription().units(), 1);
+        let _ = app.update(Message::SetMcpAccess(false));
+        assert!(!app.settings.mcp_access);
+        assert_eq!(app.remote_subscription().units(), 0);
+    }
+
+    #[test]
+    fn the_switch_saves_in_the_background() {
+        let mut app = TaskflowApp::without_storage(None);
+        app.persist_enabled = true;
+        app.db_path = Some(std::env::temp_dir().join("obriva-never-written.db"));
+        assert_eq!(app.update(Message::SetMcpAccess(true)).units(), 1);
+    }
+
+    #[test]
+    fn the_switch_does_not_move_after_a_failed_load() {
+        let mut app = TaskflowApp::without_storage(Some("load failed"));
+        let _ = app.update(Message::SetMcpAccess(true));
+        assert!(!app.settings.mcp_access);
+        assert_eq!(
+            app.settings_notice,
+            Some(SettingsNotice::SettingsSaveFailed)
+        );
+    }
+
+    #[test]
+    fn access_that_was_not_saved_stays_off() {
+        let mut app = TaskflowApp::without_storage(None);
+        let _ = app.update(Message::SetMcpAccess(true));
+        let _ = app.update(Message::SettingsSaved(SettingsWrite::Failed {
+            mcp_access: false,
+        }));
+        assert!(!app.settings.mcp_access);
+        assert_eq!(
+            app.settings_notice,
+            Some(SettingsNotice::SettingsSaveFailed)
+        );
+
+        let _ = app.update(Message::SettingsSaved(SettingsWrite::Failed {
+            mcp_access: true,
+        }));
+        assert!(!app.settings.mcp_access);
+        assert_eq!(app.settings_notice, Some(SettingsNotice::McpStillAllowed));
+    }
+
+    #[test]
+    fn copying_the_config_says_so() {
+        let mut app = TaskflowApp::without_storage(None);
+        assert_eq!(app.update(Message::CopyMcpConfig).units(), 1);
+        assert_eq!(app.settings_notice, Some(SettingsNotice::McpConfigCopied));
     }
 }

@@ -47,12 +47,17 @@ pub enum SettingsNotice {
     ImportRestored { file: String, safety_backup: String },
     ImportFailed(crate::settings::BackupImportError),
     ImportPathEmpty,
+    McpConfigCopied,
+    McpConfigFailed,
+    /// Turning access off could not be saved.
+    McpStillAllowed,
 }
 
 pub(super) fn settings_view<'a>(panel: SettingsPanel<'a>) -> Element<'a, Message> {
     let sections = [
         general_section(panel),
         tasks_section(panel),
+        assistants_section(panel),
         data_section(panel),
         history_section(panel),
         shortcuts_section(),
@@ -67,14 +72,19 @@ pub(super) fn settings_view<'a>(panel: SettingsPanel<'a>) -> Element<'a, Message
     }
 
     // The notice stays outside the scroll area: the action that caused it may
-    // be far below.
+    // be far below. It shares a slot with the title, because moving the scroll
+    // area to another slot would send it back to the top.
     container(
-        column![page_title(strings().settings_title())]
-            .push(panel.notice.map(notice_banner))
-            .push(scroll(content).height(Fill))
-            .spacing(16)
-            .width(Fill)
-            .height(Fill),
+        column![
+            column![page_title(strings().settings_title())]
+                .push(panel.notice.map(notice_banner))
+                .spacing(16)
+                .width(Fill),
+            scroll(content).height(Fill),
+        ]
+        .spacing(16)
+        .width(Fill)
+        .height(Fill),
     )
     .max_width(scaled(SETTINGS_WIDTH))
     .into()
@@ -235,6 +245,33 @@ fn task_reminder_pick<'a>(current: Option<u8>) -> Element<'a, Message> {
         false,
         Message::SetTaskReminderHour,
     )
+}
+
+fn assistants_section<'a>(panel: SettingsPanel<'a>) -> Element<'a, Message> {
+    let s = strings();
+    let allowed = panel.settings.mcp_access;
+    let mut rows = vec![
+        setting(
+            panel,
+            s.settings_mcp_access(),
+            segmented([
+                (s.settings_off(), !allowed, Message::SetMcpAccess(false)),
+                (s.settings_on(), allowed, Message::SetMcpAccess(true)),
+            ]),
+        ),
+        caption(s.settings_mcp_hint()).into(),
+    ];
+    if allowed {
+        rows.push(
+            column![
+                outline(s.settings_mcp_copy(), Message::CopyMcpConfig),
+                caption(s.settings_mcp_copy_hint()),
+            ]
+            .spacing(6)
+            .into(),
+        );
+    }
+    section(s.settings_assistants(), rows)
 }
 
 fn data_section<'a>(panel: SettingsPanel<'a>) -> Element<'a, Message> {
@@ -460,6 +497,9 @@ fn notice_banner(notice: &SettingsNotice) -> Element<'_, Message> {
         } => (s.settings_import_restored(file, safety_backup), false),
         SettingsNotice::ImportFailed(error) => (s.settings_import_failed(error), true),
         SettingsNotice::ImportPathEmpty => (s.settings_import_path_empty().to_owned(), true),
+        SettingsNotice::McpConfigCopied => (s.settings_mcp_copied().to_owned(), false),
+        SettingsNotice::McpConfigFailed => (s.settings_mcp_copy_failed().to_owned(), true),
+        SettingsNotice::McpStillAllowed => (s.settings_mcp_still_allowed().to_owned(), true),
     };
     let (mark, ink) = if failed {
         (danger(), danger())

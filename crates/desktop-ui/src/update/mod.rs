@@ -232,6 +232,8 @@ impl TaskflowApp {
             | Message::SetDefaultPriority(_)
             | Message::SetAgendaShowCompletedDefault(_)
             | Message::SetTaskReminderHour(_)
+            | Message::SetMcpAccess(_)
+            | Message::CopyMcpConfig
             | Message::OpenDataFolder
             | Message::CreateJsonBackup
             | Message::DismissSettingsNotice
