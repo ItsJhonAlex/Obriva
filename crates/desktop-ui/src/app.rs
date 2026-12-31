@@ -1001,7 +1001,10 @@ impl TaskflowApp {
             },
             self.task_panel(),
             view::layout::OverlayMenus {
-                changelog: self.changelog.shown,
+                changelog: self
+                    .changelog
+                    .shown
+                    .map(|shown| (shown, self.changelog.link_failed)),
                 palette: self.palette_panel(),
                 entorno_item: self.entorno_item_menu.map(|menu| {
                     entorno_item_menu_origin(

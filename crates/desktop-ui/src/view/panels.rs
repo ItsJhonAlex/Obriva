@@ -55,7 +55,8 @@ pub struct ProjectPanel<'a> {
 
 /// Menus and the palette, which float over the whole window.
 pub struct OverlayMenus<'a> {
-    pub changelog: Option<taskflow_ui::changelog::Shown>,
+    /// Releases to list, and whether a link could not be opened.
+    pub changelog: Option<(taskflow_ui::changelog::Shown, bool)>,
     pub palette: Option<PalettePanel<'a>>,
     pub entorno_item: Option<(f32, f32)>,
     pub proyecto_item: Option<(f32, f32)>,

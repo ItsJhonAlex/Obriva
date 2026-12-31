@@ -256,6 +256,8 @@ pub enum Message {
     CopyMcpConfig,
     OpenChangelog,
     CloseChangelog,
+    OpenProjectLink(crate::links::ProjectLink),
+    ProjectLinkOpened(bool),
     ReminderTick,
     Tray(TrayEvent),
     CloseRequested(window::Id),

@@ -9,6 +9,7 @@ mod cli;
 mod i18n;
 mod icon;
 mod instance;
+mod links;
 mod look;
 mod material;
 mod message;

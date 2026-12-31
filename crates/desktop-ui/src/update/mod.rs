@@ -259,9 +259,10 @@ impl TaskflowApp {
             | Message::UndoShortcut
             | Message::RedoShortcut
             | Message::HistoryFocusChecked { .. } => self.handle_history_message(message),
-            Message::OpenChangelog | Message::CloseChangelog => {
-                self.handle_changelog_message(message)
-            }
+            Message::OpenChangelog
+            | Message::CloseChangelog
+            | Message::OpenProjectLink(_)
+            | Message::ProjectLinkOpened(_) => self.handle_changelog_message(message),
             Message::Remote(_) | Message::RemoteBackedUp { .. } => {
                 self.handle_remote_message(message)
             }

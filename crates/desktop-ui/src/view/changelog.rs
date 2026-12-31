@@ -5,16 +5,28 @@ use iced::widget::{column, container, rich_text, row, space, span};
 use iced::{Element, Fill, Font, Padding};
 use taskflow_ui::changelog::{Group, Note, Release, Shown};
 
-use super::components::{caption, dot, hairline, primary, scroll, section_title, strong};
+use super::components::{
+    caption, dot, error_text, hairline, label, outline, primary, scroll, section_title, strong,
+};
 use super::dialogs::DialogFrame;
 use crate::app::CHANGELOG_LIST_ID;
+use crate::links::{ProjectLink, repository_label};
 use crate::message::Message;
 use crate::theme::*;
 
 const WIDTH: f32 = 560.0;
-const LIST_HEIGHT: f32 = 440.0;
+const LIST_HEIGHT: f32 = 360.0;
+/// Room taken by the support section, with some to spare.
+const SUPPORT_HEIGHT: f32 = 170.0;
+/// With less than this left for the notes, the support section scrolls with
+/// them.
+const MIN_LIST_HEIGHT: f32 = 160.0;
 
-pub(super) fn changelog_dialog<'a>(frame: DialogFrame<'a>, shown: Shown) -> Element<'a, Message> {
+pub(super) fn changelog_dialog<'a>(
+    frame: DialogFrame<'a>,
+    shown: Shown,
+    link_failed: bool,
+) -> Element<'a, Message> {
     let s = strings();
     let releases: Vec<&'static Release> = shown.releases(s.changelog()).collect();
 
@@ -50,20 +62,73 @@ pub(super) fn changelog_dialog<'a>(frame: DialogFrame<'a>, shown: Shown) -> Elem
         list = list.push(body);
     }
 
-    let height = scaled(LIST_HEIGHT).min(frame.body_max_height());
+    let support = support_view(link_failed);
+    let left = frame.body_max_height() - scaled(SUPPORT_HEIGHT);
+    let (height, pinned) = if left >= scaled(MIN_LIST_HEIGHT) {
+        (scaled(LIST_HEIGHT).min(left), Some(support))
+    } else {
+        list = list.push(support);
+        (frame.body_max_height(), None)
+    };
     frame.present(
         WIDTH,
         Message::CloseChangelog,
         column![
             header,
             container(scroll(list).id(CHANGELOG_LIST_ID)).max_height(height),
-            row![
-                space().width(Fill),
-                primary(s.changelog_close(), Message::CloseChangelog)
-            ],
         ]
+        .push(pinned)
+        .push(row![
+            space().width(Fill),
+            primary(s.changelog_close(), Message::CloseChangelog)
+        ])
         .spacing(16),
     )
+}
+
+/// Where the project lives and how to help it.
+fn support_view<'a>(link_failed: bool) -> Element<'a, Message> {
+    let s = strings();
+    let open = |text, link| outline(text, Message::OpenProjectLink(link));
+    let repository: Vec<Span<'a, Message, Font>> = vec![
+        span(repository_label())
+            .color(accent_ink())
+            .underline(true)
+            .link(Message::OpenProjectLink(ProjectLink::Repository)),
+    ];
+    let heading = row![
+        strong(s.support_title(), BODY, text_color()),
+        rich_text(repository)
+            .on_link_click(|message| message)
+            .font(font())
+            .size(scaled(META)),
+    ]
+    .spacing(12)
+    .align_y(iced::Center)
+    .wrap()
+    .vertical_spacing(4);
+    let actions = row![
+        open(s.support_star(), ProjectLink::Repository),
+        open(s.support_feedback(), ProjectLink::NewIssue),
+        open(s.support_contribute(), ProjectLink::Contribute),
+    ]
+    .spacing(8)
+    .wrap()
+    .vertical_spacing(8);
+
+    container(
+        column![
+            heading,
+            label(s.support_detail(), CONTROL, muted()),
+            actions
+        ]
+        .push(link_failed.then(|| error_text(s.support_link_failed())))
+        .spacing(10),
+    )
+    .width(Fill)
+    .padding(14)
+    .style(|_| well_style(RADIUS_CONTROL))
+    .into()
 }
 
 fn group_view<'a>(group: &'static Group) -> Element<'a, Message> {

@@ -1096,6 +1096,36 @@ impl Strings {
         self.pick("Got it", "Entendido")
     }
 
+    pub fn support_title(self) -> &'static str {
+        self.pick("Support Obriva", "Apoya a Obriva")
+    }
+
+    pub fn support_detail(self) -> &'static str {
+        self.pick(
+            "Obriva is open source. Star it on GitHub, share an idea, report a bug or help build it.",
+            "Obriva es de código abierto. Dale una estrella en GitHub, comparte una idea, reporta un error o ayuda a construirlo.",
+        )
+    }
+
+    pub fn support_star(self) -> &'static str {
+        self.pick("★ Give a star", "★ Dar una estrella")
+    }
+
+    pub fn support_feedback(self) -> &'static str {
+        self.pick("Feedback & issues", "Comentarios y errores")
+    }
+
+    pub fn support_contribute(self) -> &'static str {
+        self.pick("Contribute", "Contribuir")
+    }
+
+    pub fn support_link_failed(self) -> &'static str {
+        self.pick(
+            "The browser could not be opened. Visit the address above to find the repository.",
+            "No se pudo abrir el navegador. Visita la dirección de arriba para encontrar el repositorio.",
+        )
+    }
+
     pub fn settings_license(self) -> &'static str {
         self.pick("License", "Licencia")
     }

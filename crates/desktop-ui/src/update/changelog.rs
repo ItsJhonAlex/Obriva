@@ -15,6 +15,8 @@ const SCROLL_STEP: f32 = 60.0;
 #[derive(Default)]
 pub(crate) struct ChangelogState {
     pub(crate) shown: Option<Shown>,
+    /// The browser could not be opened.
+    pub(crate) link_failed: bool,
     /// Version to remember once the notes of this update are closed.
     unseen: Option<Version>,
     /// Version to remember as soon as the window is ready.
@@ -66,16 +68,27 @@ impl TaskflowApp {
     pub(crate) fn handle_changelog_message(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::OpenChangelog => {
+                self.changelog.link_failed = false;
                 let shown = current_version().map(|up_to| Shown { after: None, up_to });
                 self.changelog.shown = shown.filter(|shown| !shown.is_empty(strings().changelog()));
                 Task::none()
             }
             Message::CloseChangelog => {
                 self.changelog.shown = None;
+                self.changelog.link_failed = false;
                 match self.changelog.unseen.take() {
                     Some(version) => self.remember_version(version),
                     None => Task::none(),
                 }
+            }
+            // The notes stay open for when the user comes back.
+            Message::OpenProjectLink(link) => Task::perform(
+                async move { crate::links::open(link) },
+                Message::ProjectLinkOpened,
+            ),
+            Message::ProjectLinkOpened(ok) => {
+                self.changelog.link_failed = !ok && self.changelog.shown.is_some();
+                Task::none()
             }
             _ => Task::none(),
         }
@@ -202,6 +215,24 @@ mod tests {
             assert_eq!(app.open_dialog(), Some(Dialog::Changelog));
         }
         assert!(!app.settings_open && !app.agenda.is_open());
+    }
+
+    #[test]
+    fn a_link_opens_in_the_background_and_reports_failure() {
+        let mut app = updated_app();
+        let open = Message::OpenProjectLink(crate::links::ProjectLink::Repository);
+        assert_eq!(app.update(open).units(), 1);
+        assert_eq!(app.open_dialog(), Some(Dialog::Changelog));
+
+        let _ = app.update(Message::ProjectLinkOpened(false));
+        assert!(app.changelog.link_failed);
+        let _ = app.view();
+        let _ = app.update(Message::ProjectLinkOpened(true));
+        assert!(!app.changelog.link_failed);
+
+        let _ = app.update(Message::CloseChangelog);
+        let _ = app.update(Message::ProjectLinkOpened(false));
+        assert!(!app.changelog.link_failed);
     }
 
     #[test]
